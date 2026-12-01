@@ -157,7 +157,7 @@ When any node selector is used (`labels`, `id_prefix`, or `ids`), the export tri
 {
   "meta": {
     "server_id": 1,
-    "bank_id": "Mozart-API",
+    "bank_id": "Demo-API",
     "format": "json",
     "include_entity_content": true,
     "include_edge_content": true,
@@ -166,7 +166,7 @@ When any node selector is used (`labels`, `id_prefix`, or `ids`), the export tri
   },
   "nodes": [
     {
-      "id": "svc:SVC-005",
+      "id": "svc:SVC-AAG",
       "labels": ["service"],
       "properties": {
         "provenance": {
@@ -174,7 +174,7 @@ When any node selector is used (`labels`, `id_prefix`, or `ids`), the export tri
           "model_refs": [
             {
               "role": "sys_entity_summary",
-              "ext_id": "summary-svc-005",
+              "ext_id": "summary-svc-AAG",
               "content": {
                 "narratives": [{ "narrative_name": "Summary", "narrative": "..." }],
                 "graph": { "name": "...", "nodes": [], "edges": [] },
@@ -190,8 +190,8 @@ When any node selector is used (`labels`, `id_prefix`, or `ids`), the export tri
   "edges": [
     {
       "id": "e1",
-      "source_id": "svc:SVC-005",
-      "target_id": "com:COM-001",
+      "source_id": "svc:SVC-AAG",
+      "target_id": "com:COM-AAA",
       "type": null,
       "properties": {
         "directed": false,

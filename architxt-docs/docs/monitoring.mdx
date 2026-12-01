@@ -1,0 +1,85 @@
+---
+sidebar_position: 4
+---
+
+# Monitoring
+
+The **Monitoring** page is the live operations view of your architxt instance. It shows whether the architxt server itself and every external service it depends on are healthy, which background daemons are running, how much work is queued, and a live trace of MCP tool calls made by connected agents.
+
+Open it from the sidebar (**Monitoring**). The page auto-refreshes every 10 seconds; click **Refresh** to update immediately. The header line shows how many services are healthy, when the page last refreshed, and the auto-refresh interval.
+
+## Status strip
+
+Four cards across the top summarize the server at a glance:
+
+| Card | What it means |
+|---|---|
+| **Server** | Server status and environment, plus the running version and commit when available. |
+| **Uptime** | How long the architxt server process has been running. |
+| **Documents processing** | Number of documents currently in extraction. |
+| **Pending operations** | Number of pending async MCP operations, with the MCP error count over the trace window as a sub-line. |
+
+## Services
+
+The **Services** table lists every external dependency architxt checks, plus the architxt server itself as the last row (**architxt server (self)**).
+
+| Column | What it means |
+|---|---|
+| **Service** | Name of the service — `docling-serve`, `gotenberg`, `gitdiagram-serve`, or one row per registered Hindsight server. A status icon shows health at a glance. |
+| **URL** | The configured endpoint for the service (blank for Hindsight servers, which are managed on the [Servers](./getting-started/servers) page). |
+| **Status** | A **healthy** / **down** badge. Each check runs with a 5-second timeout, so one unreachable service only marks its own row as down. |
+| **Detail** | Extra information — `ok` or `unreachable` for external services, the Hindsight version for healthy Hindsight servers, and the protocol plus response time for the self-check row. |
+
+Use this table to answer "is the problem architxt or one of its dependencies?" before digging into daemons or the call trace.
+
+## Daemons
+
+The **Daemons** table lists the background worker processes architxt spawns as child processes:
+
+| Column | What it means |
+|---|---|
+| **Daemon** | `extract daemon` (document extraction), `hindsight poll daemon` (Hindsight operations polling), or `contextual graph sync daemon`. |
+| **Status** | **running**, **down** (spawned but not responding), or **disabled** (not spawned in this environment). |
+| **PID** | Operating-system process id when the daemon is spawned, otherwise `—`. |
+
+A daemon showing **disabled** simply means it is not running in this deployment — not that something failed.
+
+## MCP call trace
+
+The **MCP call trace** table records tool calls made against architxt's MCP endpoint, newest first. It is the fastest way to see what connected agents are actually doing — and to debug a call that returned an error.
+
+| Column | What it means |
+|---|---|
+| **When** | Timestamp with milliseconds; hover for a relative time ("3 minutes ago"). |
+| **Client** | The caller, taken from the `x-architxt-client` header. Calls without the header show `—` (hover explains "unattributed caller"). |
+| **Tool** | The MCP tool or method name. Repeated `get_operation` polls for the same operation are collapsed into one row with a ×N badge. |
+| **Question** | A short preview of the request (for example the Reflect question). |
+| **Params** | The call's parameters, excluding `question`/`query`, rendered as `key=value` pairs. |
+| **Result** | A preview of the response. |
+| **Duration** | Wall-clock time of the call (`ms` under a second, otherwise seconds with one decimal). |
+| **Status** | HTTP-style status, plus the result size in bytes when known. Error rows are highlighted in the Tool column. |
+
+Click the chevron at the end of a row to expand it and see the full JSON record of that call.
+
+### Filtering and collapsing
+
+- **Client filter** — a dropdown (shown when at least one caller has identified itself) narrows the trace to a single client; **all clients** clears the filter.
+- **collapse polls** — a slider, enabled by default; turn it off to see every `get_operation` poll as its own row.
+
+The footer line summarizes the view: how many rows are shown versus raw calls, the number of calls in the last 24 hours, and the error count.
+
+### Clearing the trace
+
+Click **Clear trace** (disabled when the trace is empty) to delete all recorded MCP call rows. A confirmation dialog shows how many rows will be deleted; the action cannot be undone. Clearing the trace removes history only — it does not affect servers, daemons, or queued work.
+
+## Where monitoring fits into architxt
+
+```text
+   Monitoring  ──►  services (Hindsight, docling-serve, Gotenberg, gitdiagram-serve)
+      │
+      ├──►  daemons (extract / Hindsight poll / graph sync)
+      ├──►  queues (documents processing, pending MCP operations)
+      └──►  MCP call trace  ◄──  agents calling the /mcp endpoint
+```
+
+Server health is also checked per registered server on the [Servers](./getting-started/servers) page; the Monitoring page aggregates those checks together with everything else in one place.

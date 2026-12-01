@@ -44,7 +44,6 @@ interface NodeLayout extends NodeStyle {
   verticalAlign: VerticalAlign;
   idText?: string;
   labelText?: string;
-  noteText?: string;
   showNodeColorBar?: boolean;
 }
 
@@ -167,7 +166,6 @@ function readNodeLayouts(container: HTMLElement, nodes: Node[]): NodeLayout[] {
 
     let idText: string | undefined;
     let labelText: string | undefined;
-    let noteText: string | undefined;
 
     if (nodeType === 'entity') {
       // EntityNode renders [side bar, handles, optional id div, label div].
@@ -177,8 +175,6 @@ function readNodeLayouts(container: HTMLElement, nodes: Node[]): NodeLayout[] {
       } else if (textDivs.length === 1) {
         labelText = textDivs[0].textContent || undefined;
       }
-    } else if (nodeType === 'note') {
-      noteText = textDivs[0]?.textContent || undefined;
     } else {
       labelText = textDivs[0]?.textContent || undefined;
     }
@@ -194,7 +190,6 @@ function readNodeLayouts(container: HTMLElement, nodes: Node[]): NodeLayout[] {
       verticalAlign: readVerticalAlign(style.justifyContent),
       idText,
       labelText,
-      noteText,
       showNodeColorBar: nodeData?.showNodeColorBar,
       backgroundColor: bgColor,
       borderColor: style.borderColor,
@@ -376,71 +371,6 @@ function renderEntityNode(node: ViewNode, layout: NodeLayout): string {
   `;
 }
 
-function renderGroupNode(node: ViewNode, layout: NodeLayout): string {
-  const status = nodeStatus(node);
-  const fontFamily = safeFontFamily(layout.fontFamily || FONT_FAMILY);
-  const borderColor = statusColor(status) || layout.borderColor || resolveColor('var(--border-default)', '#e2e8f0', undefined);
-  const bgColor = layout.backgroundColor || resolveColor('var(--surface-inset)', '#f8fafc', undefined);
-  const fgColor = layout.color || resolveColor('var(--foreground-subtle)', '#64748b', undefined);
-  const label = layout.labelText ?? node.label ?? 'Group';
-
-  return `
-    <g class="react-flow__node-group">
-      <rect x="${layout.x}" y="${layout.y}" width="${layout.width}" height="${layout.height}" rx="6" fill="${bgColor}" stroke="${borderColor}" stroke-width="2" stroke-dasharray="6,4"/>
-      <text x="${layout.x + 10}" y="${layout.y + 16}" font-family="${fontFamily}" font-size="10" fill="${fgColor}" font-weight="500">${escapeXml(label)}</text>
-    </g>
-  `;
-}
-
-function renderNoteNode(node: ViewNode, layout: NodeLayout): string {
-  const status = nodeStatus(node);
-  const fontFamily = safeFontFamily(layout.fontFamily || FONT_FAMILY);
-  const borderColor = statusColor(status) || layout.borderColor || resolveColor('var(--border-default)', '#e2e8f0', undefined);
-  const bgColor = layout.backgroundColor || resolveColor('var(--surface-panel)', '#ffffff', undefined);
-  const fgColor = layout.color || resolveColor('var(--foreground-default)', '#0f172a', undefined);
-  const text = layout.noteText ?? node.text ?? node.label ?? 'Note';
-  const lines = wrapLines(text, 26);
-
-  let textContent = '';
-  lines.forEach((line, i) => {
-    textContent += `<text x="${layout.x + 8}" y="${layout.y + 16 + i * 15}" font-family="${fontFamily}" font-size="11" fill="${fgColor}">${escapeXml(line)}</text>`;
-  });
-
-  return `
-    <g class="react-flow__node-note">
-      <rect x="${layout.x}" y="${layout.y}" width="${layout.width}" height="${layout.height}" rx="4" fill="${bgColor}" stroke="${borderColor}" stroke-width="1"/>
-      ${textContent}
-    </g>
-  `;
-}
-
-function renderShapeNode(node: ViewNode, layout: NodeLayout): string {
-  const shape = node.shape || 'rectangle';
-  const status = nodeStatus(node);
-  const fontFamily = safeFontFamily(layout.fontFamily || FONT_FAMILY);
-  const borderColor = statusColor(status) || layout.borderColor || resolveColor('var(--border-default)', '#e2e8f0', undefined);
-  const bgColor = node.style?.backgroundColor || layout.backgroundColor || resolveColor('var(--surface-card)', '#ffffff', undefined);
-  const fgColor = layout.color || resolveColor('var(--foreground-default)', '#0f172a', undefined);
-  const label = layout.labelText ?? node.label ?? 'Shape';
-
-  let shapeEl: string;
-  if (shape === 'circle') {
-    const r = Math.min(layout.width, layout.height) / 2;
-    const cx = layout.x + layout.width / 2;
-    const cy = layout.y + layout.height / 2;
-    shapeEl = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${bgColor}" stroke="${borderColor}" stroke-width="2"/>`;
-  } else {
-    shapeEl = `<rect x="${layout.x}" y="${layout.y}" width="${layout.width}" height="${layout.height}" rx="4" fill="${bgColor}" stroke="${borderColor}" stroke-width="2"/>`;
-  }
-
-  return `
-    <g class="react-flow__node-shape">
-      ${shapeEl}
-      <text x="${layout.x + layout.width / 2}" y="${layout.y + layout.height / 2 + 4}" text-anchor="middle" font-family="${fontFamily}" font-size="10" fill="${fgColor}" font-weight="500">${escapeXml(label)}</text>
-    </g>
-  `;
-}
-
 function renderEdge(el: EdgeElement, colorId: string): string {
   const { path } = el;
   const style = window.getComputedStyle(path);
@@ -504,18 +434,7 @@ function renderEdgeLabel({ label, labelTransform, labelBg }: EdgeElement): strin
 
 function renderNode(node: ViewNode, layout: NodeLayout | undefined): string {
   if (!layout) return '';
-  switch (node.type) {
-    case 'entity':
-      return renderEntityNode(node, layout);
-    case 'group':
-      return renderGroupNode(node, layout);
-    case 'note':
-      return renderNoteNode(node, layout);
-    case 'shape':
-      return renderShapeNode(node, layout);
-    default:
-      return renderEntityNode(node, layout);
-  }
+  return renderEntityNode(node, layout);
 }
 
 function buildSvg(options: Required<Pick<ViewExportOptions, 'nodes' | 'edges' | 'container' | 'padding' | 'backgroundColor'>>): string {

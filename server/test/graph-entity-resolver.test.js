@@ -49,72 +49,72 @@ describe('graph-entity-resolver', () => {
 
       createEntity(db, {
         type_id: typeId,
-        entity_id: 'COM-127',
-        name: 'Order Management',
-        aliases: ['OM'],
+        entity_id: 'COM-AAV',
+        name: 'Demo System',
+        aliases: ['DM'],
       });
       createEntity(db, {
         type_id: typeId,
-        entity_id: 'COM-002',
+        entity_id: 'COM-AAB',
         name: 'Resource Order',
         aliases: [],
       });
 
       const result = await resolveGraphEntities(db, [
-        { id: 'OM' },
-        { id: 'COM-002' },
+        { id: 'DM' },
+        { id: 'COM-AAB' },
       ]);
 
       assert.equal(result.success, true, result.error);
       assert.equal(result.nodes.length, 2);
       assert.deepEqual(
         result.nodes.map((n) => n.canonical_id).sort(),
-        ['a-com:COM-002', 'a-com:COM-127']
+        ['a-com:COM-AAB', 'a-com:COM-AAV']
       );
 
-      assert.equal(result.aliases['om'], 'a-com:COM-127');
-      assert.equal(result.aliases['order management'], 'a-com:COM-127');
-      assert.equal(result.aliases['com-127'], 'a-com:COM-127');
-      assert.equal(result.aliases['com-002'], 'a-com:COM-002');
+      assert.equal(result.aliases['dm'], 'a-com:COM-AAV');
+      assert.equal(result.aliases['demo system'], 'a-com:COM-AAV');
+      assert.equal(result.aliases['com-aav'], 'a-com:COM-AAV');
+      assert.equal(result.aliases['com-aab'], 'a-com:COM-AAB');
     });
   });
 
   describe('rewriteEdgeEndpoints', () => {
     it('rewrites endpoints using normalized alias keys', () => {
       const edges = [
-        { from: 'OM', to: 'COM-002', label: 'status' },
-        { from: 'Order Management', to: 'a-com:COM-002', label: 'create' },
-        { from: 'Unknown', to: 'COM-002', label: 'orphan' },
+        { from: 'OM', to: 'COM-AAB', label: 'status' },
+        { from: 'Demo System', to: 'a-com:COM-AAB', label: 'create' },
+        { from: 'Unknown', to: 'COM-AAB', label: 'orphan' },
       ];
 
       const aliases = {
-        om: 'a-com:COM-127',
-        'order management': 'a-com:COM-127',
-        'com-002': 'a-com:COM-002',
-        'a-com:com-002': 'a-com:COM-002',
+        om: 'a-com:COM-AAV',
+        'demo system': 'a-com:COM-AAV',
+        'com-AAB': 'a-com:COM-AAB',
+        'a-com:com-aab': 'a-com:COM-AAB',
       };
 
       const rewritten = rewriteEdgeEndpoints(edges, aliases);
 
-      assert.equal(rewritten[0].from, 'a-com:COM-127');
-      assert.equal(rewritten[0].to, 'a-com:COM-002');
+      assert.equal(rewritten[0].from, 'a-com:COM-AAV');
+      assert.equal(rewritten[0].to, 'a-com:COM-AAB');
       assert.equal(rewritten[0].label, 'status');
 
-      assert.equal(rewritten[1].from, 'a-com:COM-127');
-      assert.equal(rewritten[1].to, 'a-com:COM-002');
+      assert.equal(rewritten[1].from, 'a-com:COM-AAV');
+      assert.equal(rewritten[1].to, 'a-com:COM-AAB');
 
       assert.equal(rewritten[2].from, 'Unknown');
-      assert.equal(rewritten[2].to, 'a-com:COM-002');
+      assert.equal(rewritten[2].to, 'a-com:COM-AAB');
     });
 
     it('is case-insensitive and ignores extra whitespace', () => {
-      const edges = [{ from: '  OM  ', to: 'com-002' }];
-      const aliases = { OM: 'a-com:COM-127', 'COM-002': 'a-com:COM-002' };
+      const edges = [{ from: '  OM  ', to: 'com-AAB' }];
+      const aliases = { OM: 'a-com:COM-AAV', 'COM-AAB': 'a-com:COM-AAB' };
 
       const rewritten = rewriteEdgeEndpoints(edges, aliases);
 
-      assert.equal(rewritten[0].from, 'a-com:COM-127');
-      assert.equal(rewritten[0].to, 'a-com:COM-002');
+      assert.equal(rewritten[0].from, 'a-com:COM-AAV');
+      assert.equal(rewritten[0].to, 'a-com:COM-AAB');
     });
   });
 
@@ -129,23 +129,23 @@ describe('graph-entity-resolver', () => {
 
       createEntity(db, {
         type_id: typeId,
-        entity_id: 'COM-127',
-        name: 'Order Management',
-        aliases: ['OM'],
+        entity_id: 'COM-AAV',
+        name: 'Demo System',
+        aliases: ['DM'],
       });
       createEntity(db, {
         type_id: typeId,
-        entity_id: 'COM-002',
+        entity_id: 'COM-AAB',
         name: 'Resource Order',
         aliases: [],
       });
 
-      const result = await resolveTextEntitiesToGraphNodes(db, 'Order Management creates a Resource Order.');
+      const result = await resolveTextEntitiesToGraphNodes(db, 'Demo System creates a Resource Order.');
 
       assert.equal(result.success, true, result.error);
       assert.equal(result.nodes.length, 2);
       const ids = result.nodes.map((n) => n.canonical_id).sort();
-      assert.deepEqual(ids, ['a-com:COM-002', 'a-com:COM-127']);
+      assert.deepEqual(ids, ['a-com:COM-AAB', 'a-com:COM-AAV']);
       assert.ok(result.nodes.every((n) => n.db_id && n.entity_id && n.canonical_reference));
     });
   });

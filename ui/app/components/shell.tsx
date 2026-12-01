@@ -6,7 +6,7 @@
 
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useState, type ReactNode, type ElementType } from 'react';
 import Link from 'next/link';
 import { ArchitxtIcon } from '@/components/icons/architxt-icon';
 import { usePathname } from 'next/navigation';
@@ -18,6 +18,7 @@ import {
   Settings,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Users,
   Layers,
   Network,
@@ -26,6 +27,7 @@ import {
   Database,
   Map,
   Activity,
+  Gauge,
 } from "lucide-react";
 import { HindsightIcon } from '@/components/icons/hindsight-icon';
 import { MetadataIcon } from '@/components/icons/metadata-icon';
@@ -36,21 +38,37 @@ import { ThemeToggle } from '@/components/theme-toggle';
 import { useVersion } from '@/lib/use-version';
 import { useServerEnv } from '@/lib/use-server-env';
 
-const navItems = [
+type NavIcon = ElementType;
+type NavChild = { href: string; label: string; icon: NavIcon };
+type NavItem =
+  | { href: string; label: string; icon: NavIcon; children?: undefined }
+  | { label: string; icon: NavIcon; href: string; children: NavChild[] };
+
+const navItems: NavItem[] = [
   { href: '/views', label: 'Views', icon: Map },
   { href: '/workspace', label: 'Workspace', icon: LayoutTemplate },
-  { href: '/contextual-graph/manager', label: 'Context Patches', icon: Network },
-  { href: '/models', label: 'Mental Models', icon: Layers },
-  { href: '/documents', label: 'Documents', icon: FileText },
-  { href: '/trace-profiles', label: 'Trace Profiles', icon: Activity },
-  { href: '/hindsight', label: 'Hindsight Sync', icon: HindsightIcon },
-  { href: '/entities', label: 'Entities', icon: Users },
-  { href: '/tags', label: 'Tags', icon: Tags },
-  { href: '/contexts', label: 'Contexts', icon: FolderOpen },
-  { href: '/metadata', label: 'Metadata', icon: MetadataIcon },
-  { href: '/bank-settings', label: 'Bank Settings', icon: Database },
-  { href: '/servers', label: 'Servers', icon: Server },
-  { href: '/template-roles', label: 'Template Roles', icon: Puzzle },
+  { href: '/contextual-graph/manager', label: 'Context Graph', icon: Network },
+  { href: '/models', label: 'Mental Models', icon: Layers, children: [
+    { href: '/template-roles', label: 'Template Roles', icon: Puzzle },
+  ] },
+  {
+    href: '/documents',
+    label: 'Documents',
+    icon: FileText,
+    children: [
+      { href: '/entities', label: 'Entities', icon: Users },
+      { href: '/tags', label: 'Tags', icon: Tags },
+      { href: '/contexts', label: 'Contexts', icon: FolderOpen },
+      { href: '/metadata', label: 'Metadata', icon: MetadataIcon },
+      { href: '/trace-profiles', label: 'Trace Profiles', icon: Activity },
+    ],
+  },
+  { href: '/hindsight', label: 'Hindsight Sync', icon: HindsightIcon, children: [
+    { href: '/bank-settings', label: 'Bank Settings', icon: Database },
+    { href: '/servers', label: 'Servers', icon: Server },
+    { href: '/directives', label: 'Directives', icon: DirectiveIcon },
+  ] },
+  { href: '/monitoring', label: 'Monitoring', icon: Gauge },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
 
@@ -63,6 +81,19 @@ export function Shell({ children }: ShellProps) {
   const pathname = usePathname();
   const version = useVersion();
   const serverEnv = useServerEnv();
+
+  // Groups start expanded when one of their children is the active route.
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    for (const item of navItems) {
+      if (item.children) {
+        initial[item.href] = item.children.some(
+          (c) => pathname === c.href || pathname.startsWith(c.href + '/')
+        );
+      }
+    }
+    return initial;
+  });
 
   return (
     <div className="h-screen flex flex-col overflow-hidden">
@@ -128,23 +159,78 @@ export function Shell({ children }: ShellProps) {
         <aside className={`border-r border-border-default bg-surface-panel flex flex-col transition-all duration-200 ${collapsed ? 'w-16' : 'w-64'}`}>
           <div className="h-px bg-surface-panel" />
           
-          <nav className="p-2 space-y-1 flex-1">
+          <nav className="p-2 space-y-1 flex-1 min-h-0 overflow-y-auto">
             {navItems.map((item) => {
               const isActive = pathname === item.href || pathname.startsWith(item.href + '/');
+              if (!item.children) {
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`flex items-center gap-3 px-3 py-3 rounded-lg text-sm font-medium transition-colors mx-1 ${
+                      isActive
+                        ? 'bg-gradient-to-r from-accent-primary-bd to-accent-primary-fg text-foreground-default'
+                        : 'text-foreground-faint hover:text-foreground-default hover:bg-surface-panel'
+                    } ${collapsed ? 'justify-center px-2' : ''}`}
+                    title={collapsed ? item.label : undefined}
+                  >
+                    <item.icon className="h-5 w-5 shrink-0" />
+                    {!collapsed && <span>{item.label}</span>}
+                  </Link>
+                );
+              }
+              const groupOpen = openGroups[item.href] ?? false;
+              const childActive = item.children.some(
+                (c) => pathname === c.href || pathname.startsWith(c.href + '/')
+              );
               return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`flex items-center gap-3 px-3 py-3 rounded-lg text-sm font-medium transition-colors mx-1 ${
-                    isActive 
-                      ? 'bg-gradient-to-r from-accent-primary-bd to-accent-primary-fg text-foreground-default' 
-                      : 'text-foreground-faint hover:text-foreground-default hover:bg-surface-panel'
-                  } ${collapsed ? 'justify-center px-2' : ''}`}
-                  title={collapsed ? item.label : undefined}
-                >
-                  <item.icon className="h-5 w-5 shrink-0" />
-                  {!collapsed && <span>{item.label}</span>}
-                </Link>
+                <div key={item.href}>
+                  <div
+                    className={`flex items-center gap-3 px-3 py-3 rounded-lg text-sm font-medium transition-colors mx-1 ${
+                      isActive || childActive
+                        ? 'bg-gradient-to-r from-accent-primary-bd to-accent-primary-fg text-foreground-default'
+                        : 'text-foreground-faint hover:text-foreground-default hover:bg-surface-panel'
+                    } ${collapsed ? 'justify-center px-2' : ''}`}
+                    title={collapsed ? item.label : undefined}
+                  >
+                    <Link href={item.href} className="flex items-center gap-3 flex-1 min-w-0">
+                      <item.icon className="h-5 w-5 shrink-0" />
+                      {!collapsed && <span className="truncate">{item.label}</span>}
+                    </Link>
+                    {!collapsed && (
+                      <button
+                        type="button"
+                        aria-label={groupOpen ? `Collapse ${item.label}` : `Expand ${item.label}`}
+                        onClick={() => setOpenGroups((prev) => ({ ...prev, [item.href]: !groupOpen }))}
+                        className="shrink-0 rounded p-0.5 hover:bg-surface-hover"
+                      >
+                        <ChevronDown className={`h-4 w-4 transition-transform ${groupOpen ? '' : '-rotate-90'}`} />
+                      </button>
+                    )}
+                  </div>
+                  {groupOpen && (
+                    <div className={collapsed ? 'mt-1 space-y-1' : 'ml-4 mt-1 space-y-1 border-l border-border-default pl-2'}>
+                      {item.children.map((child) => {
+                        const cActive = pathname === child.href || pathname.startsWith(child.href + '/');
+                        return (
+                          <Link
+                            key={child.href}
+                            href={child.href}
+                            title={collapsed ? child.label : undefined}
+                            className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors mx-1 ${
+                              cActive
+                                ? 'bg-gradient-to-r from-accent-primary-bd to-accent-primary-fg text-foreground-default'
+                                : 'text-foreground-faint hover:text-foreground-default hover:bg-surface-panel'
+                            } ${collapsed ? 'justify-center px-2' : ''}`}
+                          >
+                            <child.icon className="h-5 w-5 shrink-0" />
+                            {!collapsed && <span className="truncate">{child.label}</span>}
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </nav>

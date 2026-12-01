@@ -38,6 +38,8 @@ export async function deployMentalModel(db, serverId, bankId, spec, composed) {
       name: spec.name || null,
       composed_query: composed,
       max_tokens: spec.max_tokens || 2048,
+      budget: spec.budget || 'mid',
+      fact_types: Array.isArray(spec.fact_types) ? spec.fact_types : [],
       refresh_mode: spec.refresh_mode || 'delta',
       refresh_after_consolidation: spec.refresh_after_consolidation ?? false,
       exclude_all_mental_models: spec.exclude_all_mental_models ?? false,
@@ -55,6 +57,12 @@ export async function deployMentalModel(db, serverId, bankId, spec, composed) {
         name: hind.name || null,
         source_query: hind.source_query || null,
         max_tokens: hind.max_tokens,
+        budget: hind.budget ?? hind.trigger?.budget ?? 'mid',
+        fact_types: Array.isArray(hind.fact_types) && hind.fact_types.length > 0
+          ? hind.fact_types
+          : (Array.isArray(hind.trigger?.fact_types) && hind.trigger.fact_types.length > 0
+              ? hind.trigger.fact_types
+              : null),
         refresh_mode: hind.trigger?.mode || 'delta',
         refresh_after_consolidation: !!hind.trigger?.refresh_after_consolidation,
         exclude_all_mental_models: !!hind.trigger?.exclude_mental_models,

@@ -4,13 +4,13 @@ sidebar_position: 1
 
 # Overview
 
-**Context Patches** is the part of architxt that builds and maintains a **contextual graph** on top of a Hindsight memory bank. It imports the bank's skeleton, discovers candidate nodes and edges, deploys contextual mental models, and keeps everything in sync through background jobs.
+**Context Graph** is the part of architxt that builds and maintains a **contextual graph** on top of a Hindsight memory bank. It imports the bank's skeleton, discovers candidate nodes and edges, deploys contextual mental models, and keeps everything in sync through background jobs.
 
-Think of it as the ongoing bridge between Hindsight's raw memory data and architxt's structured graph view. While Hindsight Sync moves documents, entities, mental models, directives, and settings between architxt and a bank, Context Patches keeps the graph itself alive: importing what Hindsight knows, proposing new candidates, deploying role-based models, and rerunning patches when config changes.
+Think of it as the ongoing bridge between Hindsight's raw memory data and architxt's structured graph view. While Hindsight Sync moves documents, entities, mental models, directives, and settings between architxt and a bank, Context Graph keeps the graph itself alive: importing what Hindsight knows, proposing new candidates, deploying role-based models, and rerunning patches when config changes.
 
-## What Context Patches does
+## What Context Graph does
 
-When you open the **Context Patches** page and choose a server and bank, you can:
+When you open the **Context Graph** page and choose a server and bank, you can:
 
 - Inspect the grounded **Graph** of entities and relationships already imported from Hindsight.
 - Review **Candidates** — nodes and edges the system discovered but has not yet promoted into the graph.
@@ -62,14 +62,14 @@ The page is organized into four tabs:
 - [Mental Models](./mental-models) — contextual mental models attached to the graph and their content.
 - [Sync Jobs](./sync-jobs) — history, status, and manual triggers for contextual sync jobs.
 
-## How Context Patches fits into architxt
+## How Context Graph fits into architxt
 
 ```text
    Hindsight Memory Bank
           │
           │  skeleton (entities / relationships)
           ▼
-   Context Patches  ──►  Contextual Graph
+   Context Graph  ──►  Contextual Graph
           │                     │
           │                     ▼
           │            Contextual Mental Models
@@ -78,8 +78,8 @@ The page is organized into four tabs:
    Sync Jobs  ◄──────────  Retain / Observe / Reflect
 ```
 
-Context Patches takes the bank's skeleton, builds the graph, proposes candidates, and deploys the contextual models that feed back into Hindsight's retention, observation, and reflection pipeline.
+Context Graph takes the bank's skeleton, builds the graph, proposes candidates, and deploys the contextual models that feed back into Hindsight's retention, observation, and reflection pipeline.
 
 ## Summary
 
-Context Patches is where you manage the living graph on top of a Hindsight bank. Choose a server and bank, read the config badges, run or monitor sync jobs, and inspect the graph, candidates, mental models, and job history across the four tabs.
+Context Graph is where you manage the living graph on top of a Hindsight bank. Choose a server and bank, read the config badges, run or monitor sync jobs, and inspect the graph, candidates, mental models, and job history across the four tabs.

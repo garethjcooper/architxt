@@ -800,14 +800,8 @@ export default function HindsightPage() {
   return (
     <PageShell
       title="Hindsight Sync"
-      subtitle={isEntityMode
-        ? "Compare and synchronise entity labels with a remote Hindsight server."
-        : isMentalModelMode
-        ? "Compare mental models with a remote Hindsight server."
-        : isDirectiveMode
-        ? "Compare directives with a remote Hindsight server."
-        : "Compare and synchronise documents with a remote Hindsight server."}
       loading={loadingServers}
+      compactHeader
     >
       {/* Controls */}
       <div className="flex items-center gap-3 mb-4 pb-4 border-b border-border-default">

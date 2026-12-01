@@ -40,7 +40,7 @@ function setAlias(aliases, rawKey, canonicalId) {
  *   2. Name/alias match via the entity matcher over the node's id + name
  *
  * The result is deduplicated by canonical entity_id, so two raw node ids that
- * point to the same entity (e.g. "sparkcrm" and "a-com:COM-024") collapse to a
+ * point to the same entity (e.g. "vendorcrm" and "a-com:COM-AAQ") collapse to a
  * single row.
  *
  * @param {Object} db

@@ -52,6 +52,8 @@ const toApiServer = (dbRow) => ({
   api_key: dbRow.svr_api_key,
   api_version: dbRow.svr_api_version,
   contextual_graph_banks: normaliseAllowedModelTypes(dbRow.svr_contextual_graph_banks || []),
+  mcp_default: dbRow.svr_mcp_default ? 1 : 0,
+  mcp_default_bank: dbRow.svr_mcp_default_bank ?? null,
   created_at: dbRow.svr_created_at,
   updated_at: dbRow.svr_updated_at
 });
@@ -272,7 +274,9 @@ router.put('/:id', async (req, res) => {
     svr_name: req.body.name,
     svr_api_key: req.body.api_key,
     svr_api_version: req.body.api_version,
-    svr_contextual_graph_banks: req.body.contextual_graph_banks
+    svr_contextual_graph_banks: req.body.contextual_graph_banks,
+    svr_mcp_default: req.body.mcp_default,
+    svr_mcp_default_bank: req.body.mcp_default_bank
   });
   
   handleCrudResult({

@@ -1,0 +1,45 @@
+---
+sidebar_position: 3
+---
+
+# Async Operations (Handles)
+
+LLM-costly work — the `ask` tool — takes 40–90s live. Instead of holding the HTTP request open (which risks client timeouts; the Hermes client default is 120s), `query` uses the **fire-and-track handle pattern**:
+
+1. The tool starts the work **without awaiting it**, inserts a row into the local `pending_operations` table (`pop_action = mcp:ask`, `pop_status = 'running'`), and returns immediately — typically **under 100ms**:
+
+   ```json
+   { "operation_id": "mcp-ask-18000c80-…", "pop_id": 2800, "status": "running",
+     "server_id": 1, "bank_id": "architxt-v16",
+     "hint": "poll get_operation with this operation_id until status is completed/failed" }
+   ```
+
+2. When the Hindsight call settles, the server updates the same row to `completed` (result in `pop_result`) or `failed` (`pop_error_message`). This works because the architxt process is long-running and the promise lives on the server — under the stateless MCP pattern the HTTP request has already returned while the work continues. The ops table only tracks *state*; it does not care how the work was executed.
+
+3. The caller polls with a cheap, synchronous MCP call:
+
+   ```
+   get_operation { "operation_id": "mcp-ask-18000c80-…" }
+   ```
+
+   until `operation.pop_status` is `completed` or `failed`, then reads `operation.pop_result` (for `ask`: `pop_result.data.envelope` holds the UnifiedEnvelope).
+
+`list_operations { "limit": 10 }` shows recent `mcp:*` operations for the current scope.
+
+## Caller flow
+
+```
+ask            →  { operation_id, status: "running" }     (instant)
+get_operation  →  { status: "running" }                    (poll, ms each)
+get_operation  →  { status: "completed", result: … }       (terminal)
+```
+
+`ask` is async-only; there is no sync escape hatch (a blocking call can exceed client timeouts).
+
+## Timing expectations (live, dev01)
+
+| Tool class | Latency |
+|---|---|
+| Local graph / catalogs / evidence GETs | under 100ms |
+| `get_context_artifact` synthesis `detail=summary` (78KB storage GET) | ~70ms — prefer `format=content` (~5KB) |
+| `ask` (via handle) | handle under 100ms; completion 40–90s |

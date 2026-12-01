@@ -24,6 +24,10 @@ import contextualGraphRoute from './routes/contextual-graph.js';
 import templateRolesRoute from './routes/template-roles.js';
 import bankSettingsRoute from './routes/bank-settings.js';
 import viewsRoute from './routes/views.js';
+import viewGroupsRoute from './routes/view-groups.js';
+import mcpRoute, { mcpManageRoute } from './routes/mcp.js';
+import mcpTraceRoute from './routes/mcp-trace.js';
+import monitoringRoute from './routes/monitoring.js';
 import swaggerSpecs, { swaggerUi } from './swagger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -69,8 +73,12 @@ function spawnDaemon() {
 
   logger.info('Daemon spawned', { pid: child.pid, path: daemonPath });
 
+  app.locals.daemonState.extract = { spawned: true, running: true, pid: child.pid };
+
   child.on('exit', (code, signal) => {
     logger.warn('Daemon exited', { code, signal, pid: child.pid });
+
+    app.locals.daemonState.extract = { spawned: true, running: false, pid: null };
 
     // Clear reference if this was the current daemon
     if (daemon === child) {
@@ -111,8 +119,12 @@ function spawnHindsightPollDaemon() {
 
   logger.info('Hindsight poll daemon spawned', { pid: child.pid, path: daemonPath });
 
+  app.locals.daemonState.hindsightPoll = { spawned: true, running: true, pid: child.pid };
+
   child.on('exit', (code, signal) => {
     logger.warn('Hindsight poll daemon exited', { code, signal, pid: child.pid });
+
+    app.locals.daemonState.hindsightPoll = { spawned: true, running: false, pid: null };
 
     if (hindsightPollDaemon === child) {
       hindsightPollDaemon = null;
@@ -151,8 +163,12 @@ function spawnContextualGraphSyncDaemon() {
 
   logger.info('Contextual-graph sync daemon spawned', { pid: child.pid, path: daemonPath });
 
+  app.locals.daemonState.contextualGraphSync = { spawned: true, running: true, pid: child.pid };
+
   child.on('exit', (code, signal) => {
     logger.warn('Contextual-graph sync daemon exited', { code, signal, pid: child.pid });
+
+    app.locals.daemonState.contextualGraphSync = { spawned: true, running: false, pid: null };
 
     if (contextualGraphSyncDaemon === child) {
       contextualGraphSyncDaemon = null;
@@ -222,6 +238,13 @@ function stopDaemon(signal = 'SIGTERM') {
 // Make config available to routes
 const app = express();
 app.locals.config = config;
+// Daemon liveness (child processes spawned below); read by /api/v1/monitoring.
+app.locals.daemonState = {
+  extract: { spawned: false, running: false, pid: null },
+  hindsightPoll: { spawned: false, running: false, pid: null },
+  contextualGraphSync: { spawned: false, running: false, pid: null },
+};
+app.locals.version = { version: pkgVersion, commit: commitHash };
 
 // Middleware
 app.use(cors());
@@ -245,6 +268,14 @@ app.use('/api/v1/research', researchRoute);
 app.use('/api/v1/contextual-graph', contextualGraphRoute);
 app.use('/api/v1/bank-settings', bankSettingsRoute);
 app.use('/api/v1/servers/:serverId/banks/:bankId/views', viewsRoute);
+app.use('/api/v1/servers/:serverId/banks/:bankId/view-groups', viewGroupsRoute);
+
+// Stateless MCP endpoints (2026-07-28 spec) — must precede the SPA catch-all below.
+// Query surface on /mcp; instance administration (health, documents) on /mcp/manage.
+app.use('/mcp', mcpRoute);
+app.use('/mcp/manage', mcpManageRoute);
+app.use('/api/v1/mcp', mcpTraceRoute);
+app.use('/api/v1/monitoring', monitoringRoute);
 
 // Health check
 app.get('/health', (req, res) => {

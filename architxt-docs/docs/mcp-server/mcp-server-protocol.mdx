@@ -1,0 +1,67 @@
+---
+sidebar_position: 4
+---
+
+# Protocol, Envelopes, and Conventions
+
+## Transport and request shape
+
+- **Endpoints:** `POST /mcp` (query surface) and `POST /mcp/manage` (manage surface: `health`, `list_documents`), both mounted at the server root, *not* under `/api/v1`. REST API remains `/api/v1/*`. Both report `serverInfo.name: "architxt"`.
+- **Protocol revision:** `2026-07-28`, stateless Streamable HTTP. Send header `mcp-protocol-version: 2026-07-28`.
+- **Routing headers:** `mcp-method: tools/list | tools/call` and `mcp-name: \<tool-or-resource\>`.
+- **Per-request envelope:** every request body must carry `params._meta` with:
+
+  ```json
+  {
+    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+    "params": {
+      "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {}
+      },
+      "name": "ask",
+      "arguments": { "question": "..." }
+    }
+  }
+  ```
+
+  Missing envelope keys are rejected with `-32602` naming the missing keys.
+
+- **Statelessness:** a fresh MCP server instance handles each request; nothing is retained between calls. All scope is explicit arguments (`server_id`, `bank_id`), falling back to the server's configured MCP defaults.
+
+## Result envelope
+
+List-like results use a uniform shape:
+
+```json
+{ "count": 3, "server_id": 1, "bank_id": "architxt-v16", "itemsKey": [ … ] }
+```
+
+`itemsKey` is tool-specific (`memories`, `nodes`, `paths`, `edge_types`, `entity_types`, `mental_models`, `operations`, …). Item objects are flat and documented in each tool's description.
+
+## Errors
+
+- Tool-level failures return HTTP 200 with `result.isError: true` and a JSON body `{ "error": "…" }` (per-request logging records these as `[tool isError]`).
+- Protocol/validation failures return JSON-RPC errors (`-32602` invalid params, `-32600` bad request, `-32603` internal).
+- Unresolvable local entities return `count: 0` with a `hint` pointing at the right next step (e.g. "run search_entities first").
+
+## Scope resolution
+
+Every tool resolves scope as: **explicit `server_id`/`bank_id` argument → the server row's MCP default (`mcp_default` / `mcp_default_bank`) → structured error**. Defaults are managed in the Servers UI / REST API (`/api/v1/servers`).
+
+## Payload trimming (token economy)
+
+Long payloads are trimmed by default to keep caller context small:
+
+| Knob | Effect |
+|---|---|
+| `detail=summary` on `get_memory` | Drops `scores`, `metadata`, timestamps; keeps `id/type/text/entities/tags` + `chunk_id`/`document_id` (~50% smaller) |
+| `format=content` on `get_context_artifact` (synthesis) | Always on — strips the Hindsight payload to just the model content (~300KB → ~5KB); no raw mode exists |
+| `detail=provenance` on `get_context_artifact` (synthesis) | Derivation metadata instead of content: source_query, trigger, outcome, based_on evidence ids, delta ops — the reflect_response text blob is dropped |
+| `include_chunks=false` on `resolve_memory_evidence` | Evidence rollup returns ids/indexes only, not raw chunk text |
+| `max_memory_ids` on `resolve_memory_evidence` | Caps batch size (default 10, reports `truncated_count`) |
+| `detail=full` on `get_memory` | Opts into the complete memory payload (chunk_id, document_id, source_memory_ids) |
+
+## Provenance and grounding
+
+Claims are traceable end-to-end: graph edges and ask envelopes carry evidence **memory ids** → `get_memory` / `resolve_memory_evidence` resolve them to documents and chunks → `get_chunk` returns the raw ingested text. The `ask` tool description instructs callers to cite provenance per claim (mental-model ext_id / evidence memory ids) and to fold model content forward into follow-up answers. The `architxt://envelope` resource documents the UnifiedEnvelope output shape.

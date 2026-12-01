@@ -61,7 +61,7 @@ Edge-context models can be discovered from both endpoints of a relationship. The
 In other parts of architxt, mental models are managed in different places:
 
 - **Plain and derived** models are created and edited on the main **Mental Models** page and in the Hindsight sync flows.
-- **Contextual** models are produced automatically by the Context Patches sync job.
+- **Contextual** models are produced automatically by the Context Graph sync job.
 - **Edge-context** models are built from the relationships in the contextual graph.
 
 The Contextual data panel is the only place where all of these are brought together under the entity they describe. This makes it the right surface for:
@@ -86,10 +86,9 @@ All four rows appear when you expand **Acme Corp** in the Contextual data panel,
 
 ## Relationship to other surfaces
 
-- **Context Patches → Mental Models tab** shows every contextual/role-based model for the bank at once. The Contextual data panel filters that same information to a single entity and mixes in plain and derived models. That tab now also supports scope filters (**All / Empty / Failed**) and search, which mirrors the filtering behavior in the Contextual data panel.
+- **Context Graph → Mental Models tab** shows every contextual/role-based model for the bank at once. The Contextual data panel filters that same information to a single entity and mixes in plain and derived models. That tab now also supports scope filters (**All / Empty / Failed**) and search, which mirrors the filtering behavior in the Contextual data panel.
 - **Mental Models (main page)** is where you create and edit plain and derived models; their content flows here.
 - **Workspace → Preview / View tabs** is where you land when you click or open a model from this panel.
-- **Workspace → Chat** reuses the same contextual-item list, scoped to the entities the agent resolved in a reply.
 - **Curated pages** let you copy content from previewed models into a composed page.
 
 ## Summary

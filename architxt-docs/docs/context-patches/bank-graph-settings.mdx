@@ -14,11 +14,11 @@ This page explains each setting and destructive action in the **Graph Banks** di
 2. Find the Hindsight server that owns the bank.
 3. Click **Banks** in the rightmost column.
 
-The dialog lists every bank on that server. Each bank can be enabled or disabled for contextual-graph management. Only enabled banks appear in the **Context Patches** page selectors.
+The dialog lists every bank on that server. Each bank can be enabled or disabled for contextual-graph management. Only enabled banks appear in the **Context Graph** page selectors.
 
 ## Enabling a bank
 
-Use the checkbox on each bank row to include it in contextual-graph management. Disabling a bank removes it from the Context Patches selectors but does **not** delete any data.
+Use the checkbox on each bank row to include it in contextual-graph management. Disabling a bank removes it from the Context Graph selectors but does **not** delete any data.
 
 ## Mode
 
@@ -26,7 +26,7 @@ Each enabled bank runs in one of two modes.
 
 | Mode | What it does |
 |---|---|
-| **Manual** | The bank appears in Context Patches, but nothing happens automatically. You run sync jobs by clicking **Run sync job** in the Context Manager. |
+| **Manual** | The bank appears in Context Graph, but nothing happens automatically. You run sync jobs by clicking **Run sync job** in the Context Manager. |
 | **Auto** | A background sync job runs repeatedly on the configured refresh interval. Requires the sync daemon to be running. |
 
 Switching to **Auto** also reveals the **Interval** field.
@@ -114,7 +114,7 @@ Click **Save Changes** to write the configuration back to the server record. The
                     └── clean / clear actions
                           │
                           ▼
-                   Context Patches  ◄──►  Hindsight bank
+                   Context Graph  ◄──►  Hindsight bank
 ```
 
 Bank graph settings are the control plane for contextual graphs. They decide which banks are managed, how aggressively they sync, and give you the tools to reset a bank's graph, views, or mental models when needed.

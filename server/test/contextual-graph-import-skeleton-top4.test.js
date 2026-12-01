@@ -47,48 +47,49 @@ describe('importHindsightSkeleton top_k_nodes ranking', () => {
   it('imports the top 4 nodes by mentionCount, including the highest-mention node', async () => {
     const fetchGraph = makeFetchGraph({
       nodes: [
-        { data: { id: 'a-com:COM-001', label: 'a-com:COM-001', mentionCount: 3864 } },
-        { data: { id: 'a-com:COM-002', label: 'a-com:COM-002', mentionCount: 3406 } },
-        { data: { id: 'a-com:COM-003', label: 'a-com:COM-003', mentionCount: 1 } },
-        { data: { id: 'a-com:COM-004', label: 'a-com:COM-004', mentionCount: 1 } },
-        { data: { id: 'a-com:COM-005', label: 'a-com:COM-005', mentionCount: 1 } },
-        { data: { id: 'a-com:COM-024', label: 'a-com:COM-024', mentionCount: 1056 } },
+        { data: { id: 'a-com:COM-AAA', label: 'a-com:COM-AAA', mentionCount: 3864 } },
+        { data: { id: 'a-com:COM-AAB', label: 'a-com:COM-AAB', mentionCount: 3406 } },
+        { data: { id: 'a-com:COM-AAI', label: 'a-com:COM-AAI', mentionCount: 1 } },
+        { data: { id: 'a-com:COM-AAJ', label: 'a-com:COM-AAJ', mentionCount: 1 } },
+        { data: { id: 'a-com:COM-AAP', label: 'a-com:COM-AAP', mentionCount: 1 } },
+        { data: { id: 'a-com:COM-AAQ', label: 'a-com:COM-AAQ', mentionCount: 1056 } },
       ],
       edges: [
-        // Edge degree alone would rank COM-024 first; mentionCount must win.
-        { data: { source: 'a-com:COM-001', target: 'a-com:COM-002', weight: 1 } },
-        { data: { source: 'a-com:COM-001', target: 'a-com:COM-024', weight: 1 } },
-        { data: { source: 'a-com:COM-001', target: 'a-com:COM-005', weight: 1 } },
-        { data: { source: 'a-com:COM-024', target: 'a-com:COM-002', weight: 1 } },
-        { data: { source: 'a-com:COM-024', target: 'a-com:COM-003', weight: 1 } },
-        { data: { source: 'a-com:COM-024', target: 'a-com:COM-004', weight: 1 } },
+        // Edge degree alone would rank COM-AAQ first; mentionCount must win.
+        { data: { source: 'a-com:COM-AAA', target: 'a-com:COM-AAB', weight: 1 } },
+        { data: { source: 'a-com:COM-AAA', target: 'a-com:COM-AAQ', weight: 1 } },
+        { data: { source: 'a-com:COM-AAA', target: 'a-com:COM-AAP', weight: 1 } },
+        { data: { source: 'a-com:COM-AAQ', target: 'a-com:COM-AAB', weight: 1 } },
+        { data: { source: 'a-com:COM-AAQ', target: 'a-com:COM-AAI', weight: 1 } },
+        { data: { source: 'a-com:COM-AAQ', target: 'a-com:COM-AAJ', weight: 1 } },
       ],
     });
 
-    const result = await importHindsightSkeleton(db, serverId, 'Mozart-API', {
+    const result = await importHindsightSkeleton(db, serverId, 'Demo-API', {
       top_k_nodes: 4,
     }, fetchGraph);
 
     assert.equal(result.success, true);
     assert.equal(result.imported.nodes, 4);
 
-    const nodes = listNodes(db, serverId, 'Mozart-API', { limit: 100 }).data;
+    const nodes = listNodes(db, serverId, 'Demo-API', { limit: 100 }).data;
     const importedIds = new Set(nodes.map((n) => n.cgn_id));
 
-    assert.ok(importedIds.has('a-com:com-001'), 'expected highest-mention node COM-001 to be imported');
-    assert.ok(importedIds.has('a-com:com-002'), 'expected COM-002 to be imported');
-    assert.ok(importedIds.has('a-com:com-024'), 'expected COM-024 to be imported');
+    if(!importedIds.has('a-com:com-aaa')) console.error('DBGIDS', [...importedIds]);
+    assert.ok(importedIds.has('a-com:com-aaa'), 'expected highest-mention node COM-AAA to be imported');
+    assert.ok(importedIds.has('a-com:com-aab'), 'expected COM-AAB to be imported');
+    assert.ok(importedIds.has('a-com:com-aaq'), 'expected COM-AAQ to be imported');
   });
 
   it('falls back to edge degree when mentionCount is absent', async () => {
     const fetchGraph = makeFetchGraph({
       nodes: [
-        { data: { id: 'h1', label: 'a-com:COM-001' } },
-        { data: { id: 'h2', label: 'a-com:COM-002' } },
-        { data: { id: 'h3', label: 'a-com:COM-003' } },
-        { data: { id: 'h4', label: 'a-com:COM-004' } },
-        { data: { id: 'h5', label: 'a-com:COM-005' } },
-        { data: { id: 'h6', label: 'a-com:COM-024' } },
+        { data: { id: 'h1', label: 'a-com:COM-AAA' } },
+        { data: { id: 'h2', label: 'a-com:COM-AAB' } },
+        { data: { id: 'h3', label: 'a-com:COM-AAI' } },
+        { data: { id: 'h4', label: 'a-com:COM-AAJ' } },
+        { data: { id: 'h5', label: 'a-com:COM-AAP' } },
+        { data: { id: 'h6', label: 'a-com:COM-AAQ' } },
       ],
       edges: [
         { data: { source: 'h1', target: 'h2', weight: 1 } },
@@ -99,16 +100,16 @@ describe('importHindsightSkeleton top_k_nodes ranking', () => {
       ],
     });
 
-    const result = await importHindsightSkeleton(db, serverId, 'Mozart-API', {
+    const result = await importHindsightSkeleton(db, serverId, 'Demo-API', {
       top_k_nodes: 4,
     }, fetchGraph);
 
     assert.equal(result.success, true);
     assert.equal(result.imported.nodes, 4);
 
-    const nodes = listNodes(db, serverId, 'Mozart-API', { limit: 100 }).data;
+    const nodes = listNodes(db, serverId, 'Demo-API', { limit: 100 }).data;
     const importedIds = new Set(nodes.map((n) => n.cgn_id));
 
-    assert.ok(importedIds.has('a-com:com-001'), 'expected highest-degree node COM-001 to be imported when no mentionCount');
+    assert.ok(importedIds.has('a-com:com-aaa'), 'expected highest-degree node COM-AAA to be imported when no mentionCount');
   });
 });

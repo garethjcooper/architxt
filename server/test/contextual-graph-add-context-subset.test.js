@@ -54,16 +54,16 @@ describe('addContext subset options', () => {
 
   it('only contextualizes the specified node subset', async () => {
     seedEntities(db, [
-      { type: 'svc', entityId: 'SVC-005', name: 'Billing Service' },
-      { type: 'svc', entityId: 'SVC-006', name: 'Invoice Service' },
-      { type: 'svc', entityId: 'SVC-007', name: 'Payment Service' },
+      { type: 'svc', entityId: 'SVC-AAG', name: 'Billing Service' },
+      { type: 'svc', entityId: 'SVC-AAH', name: 'Invoice Service' },
+      { type: 'svc', entityId: 'SVC-AAL', name: 'Payment Service' },
     ]);
 
     const fetchGraph = makeFetchGraph({
       nodes: [
-        { data: { id: 'h1', label: 'svc:SVC-005' } },
-        { data: { id: 'h2', label: 'svc:SVC-006' } },
-        { data: { id: 'h3', label: 'svc:SVC-007' } },
+        { data: { id: 'h1', label: 'svc:SVC-AAG' } },
+        { data: { id: 'h2', label: 'svc:SVC-AAH' } },
+        { data: { id: 'h3', label: 'svc:SVC-AAL' } },
       ],
       edges: [
         { data: { source: 'h1', target: 'h2', weight: 3 } },
@@ -72,10 +72,10 @@ describe('addContext subset options', () => {
 
     const { composed, deployBatch } = collectDeployBatch();
 
-    const result = await addContext(db, serverId, 'Mozart-API', {
+    const result = await addContext(db, serverId, 'Demo-API', {
       fetchGraph,
       deployBatch,
-      node_ids: ['svc:SVC-005', 'svc:SVC-006'],
+      node_ids: ['svc:SVC-AAG', 'svc:SVC-AAH'],
             allowed_model_types: ['entity-summary', 'entity-capabilities', 'edge-ctx'],
       import_skeleton: true });
 
@@ -84,31 +84,31 @@ describe('addContext subset options', () => {
     assert.equal(result.queued.entityCapabilities, 2, 'only 2 entity-capabilities specs');
     assert.equal(result.queued.edge, 1, 'only 1 edge-ctx spec for the pair inside subset');
     assert.equal(result.queued.discover, 0, 'discovery disabled');
-    assert.ok(composed.includes('entity-summary-svc:SVC-005'));
-    assert.ok(composed.includes('entity-capabilities-svc:SVC-005'));
-    assert.ok(composed.includes('entity-summary-svc:SVC-006'));
-    assert.ok(composed.includes('entity-capabilities-svc:SVC-006'));
-    assert.ok(!composed.includes('entity-summary-svc:SVC-007'));
+    assert.ok(composed.includes('entity-summary-svc:SVC-AAG'));
+    assert.ok(composed.includes('entity-capabilities-svc:SVC-AAG'));
+    assert.ok(composed.includes('entity-summary-svc:SVC-AAH'));
+    assert.ok(composed.includes('entity-capabilities-svc:SVC-AAH'));
+    assert.ok(!composed.includes('entity-summary-svc:SVC-AAL'));
   });
 
   it('skips skeleton import and contextualizes the current working graph', async () => {
     seedEntities(db, [
-      { type: 'svc', entityId: 'SVC-005', name: 'Billing Service' },
-      { type: 'svc', entityId: 'SVC-006', name: 'Invoice Service' },
+      { type: 'svc', entityId: 'SVC-AAG', name: 'Billing Service' },
+      { type: 'svc', entityId: 'SVC-AAH', name: 'Invoice Service' },
     ]);
 
     const { upsertNode } = await import('../src/db/crud/contextual-graph.js');
-    upsertNode(db, serverId, 'Mozart-API', 'svc:SVC-005', ['canonical', 'active'], {
+    upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAG', ['canonical', 'active'], {
       display_name: 'Billing Service',
       provenance: { source: 'hindsight' } });
-    upsertNode(db, serverId, 'Mozart-API', 'svc:SVC-006', ['canonical', 'active'], {
+    upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAH', ['canonical', 'active'], {
       display_name: 'Invoice Service',
       provenance: { source: 'hindsight' } });
 
     const fetchGraph = makeFetchGraph({ nodes: [], edges: [] });
     const { composed, deployBatch } = collectDeployBatch();
 
-    const result = await addContext(db, serverId, 'Mozart-API', {
+    const result = await addContext(db, serverId, 'Demo-API', {
       fetchGraph,
       deployBatch,
       import_skeleton: false,
@@ -118,7 +118,7 @@ describe('addContext subset options', () => {
     assert.equal(result.success, true);
     assert.equal(result.queued.entitySummary, 2);
     assert.equal(result.queued.entityCapabilities, 2);
-    assert.ok(composed.includes('entity-summary-svc:SVC-005'));
-    assert.ok(composed.includes('entity-summary-svc:SVC-006'));
+    assert.ok(composed.includes('entity-summary-svc:SVC-AAG'));
+    assert.ok(composed.includes('entity-summary-svc:SVC-AAH'));
   });
 });

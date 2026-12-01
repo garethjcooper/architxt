@@ -2,7 +2,7 @@
 
 Start with `erDiagram`.
 
-- Entity names must be plain ASCII identifiers with no spaces, parentheses, brackets, quotes, colons, or slashes. Digits and underscores are allowed. Good: `CUSTOMER`, `ORDER`, `Singleview`. Bad: `Singleview (COM-001)`, `ICMS/API`.
+- Entity names must be plain ASCII identifiers with no spaces, parentheses, brackets, quotes, colons, or slashes. Digits and underscores are allowed. Good: `CUSTOMER`, `ORDER`, `RatingSys`. Bad: `RatingSys (COM-AAA)`, `AcmeCore/API`.
 - Relationship labels after `:` should name specific components plainly, using the form `Display Name example-type:EXAMPLE-001` when they refer to an entity, so downstream tools can resolve them. Do NOT use parentheses `()`, square brackets `[]`, or the narrative entity-reference format `[[Name (type:id)]]` inside Mermaid labels. The id must be a plain space-separated `type:id` suffix. The label must still be in double quotes if it contains spaces or any reserved characters.
 - Relationship lines must use one of these exact cardinality tokens on each side:
   - `||` exactly one
@@ -22,5 +22,5 @@ Start with `erDiagram`.
 Example:
 
 ```json
-{ "type": "erDiagram", "content": "erDiagram\n  Singleview }o--|| Siebel : \"provides data to\"\n  Singleview }o--o{ ICMS : \"sends usage data\"" }
+{ "type": "erDiagram", "content": "erDiagram\n  RatingSys }o--|| VendorCrm : \"provides data to\"\n  RatingSys }o--o{ AcmeCore : \"sends usage data\"" }
 ```

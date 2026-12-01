@@ -58,7 +58,7 @@ import {
   dryRunExtract,
 } from '../services/hindsight/index.js';
 import { resolveMemoryEvidence } from '../services/hindsight/evidence.js';
-import { getDocumentsForDiff, getDocument, getAllDocumentContexts } from '../db/crud/documents.js';
+import { getDocumentsForDiff, getDocument, getAllDocumentContexts, getDocumentByExtId } from '../db/crud/documents.js';
 import { getAllDocumentTags, getDocumentTagsByDocId } from '../db/crud/document-tags.js';
 import { getContextDescriptionById } from '../db/crud/contexts.js';
 import {
@@ -70,7 +70,9 @@ import {
   DEFAULT_MAX_TOKENS,
   DEFAULT_REFRESH_MODE,
   DEFAULT_TAGS_MATCH_MODE,
+  DEFAULT_BUDGET,
   normaliseMaxTokens,
+  parseFactTypes,
 } from '../db/crud/mental-models.js';
 import { isContextualGraphRole } from '../db/crud/template-roles.js';
 import { composeMentalModelPromptBatch } from '../prompts/template-service.js';
@@ -137,6 +139,8 @@ const toApiMentalModelForDiff = (dbRow) => ({
   exclude_all_mental_models: normaliseBool(dbRow.mm_exclude_all_mental_models),
   exclude_mental_model_list: dbRow.mm_exclude_mental_model_list,
   max_tokens: dbRow.mm_max_tokens ?? DEFAULT_MAX_TOKENS,
+  budget: dbRow.mm_budget ?? DEFAULT_BUDGET,
+  fact_types: parseFactTypes(dbRow.mm_fact_types) ?? ['observation'],
   tags_match_mode: dbRow.mm_tags_match_mode ?? DEFAULT_TAGS_MATCH_MODE,
   is_template: dbRow.mm_is_template === 'true',
   template_role: dbRow.mm_template_role ?? null,
@@ -178,6 +182,8 @@ async function composePlainMentalModels(db, rows) {
       exclude_all_mental_models: normaliseBool(r.mm_exclude_all_mental_models),
       exclude_mental_model_list: r.mm_exclude_mental_model_list,
       max_tokens: r.mm_max_tokens ?? DEFAULT_MAX_TOKENS,
+      budget: r.mm_budget ?? DEFAULT_BUDGET,
+      fact_types: parseFactTypes(r.mm_fact_types) ?? ['observation'],
       tags_match_mode: r.mm_tags_match_mode ?? DEFAULT_TAGS_MATCH_MODE,
       tags: r.mm_tag_names || [],
       is_derived: false,
@@ -539,8 +545,9 @@ router.get('/diff', async (req, res) => {
   // ── Mental Models branch ──
   if (object === 'mental-models') {
     try {
-      // 1. Fetch Hindsight mental models with detail=content (paginated; Hindsight caps limit at 1000)
-      const hindResult = await hindsightListAllMentalModels(serverId, bankId, { detail: 'content' });
+      // 1. Fetch Hindsight mental models with detail=full so trigger (incl.
+      //    budget/fact_types) and reflect_response are present (paginated; Hindsight caps limit at 1000)
+      const hindResult = await hindsightListAllMentalModels(serverId, bankId, { detail: 'full' });
       if (!hindResult.success) {
         return res.status(502).json({ error: hindResult.error, code: 'REMOTE_ERROR' });
       }
@@ -558,6 +565,12 @@ router.get('/diff', async (req, res) => {
           exclude_all_mental_models: !!mm.trigger?.exclude_mental_models,
           exclude_mental_model_ids: Array.isArray(mm.trigger?.exclude_mental_model_ids) ? mm.trigger.exclude_mental_model_ids : [],
           max_tokens: mm.max_tokens,
+          budget: mm.budget ?? mm.trigger?.budget ?? DEFAULT_BUDGET,
+          fact_types: Array.isArray(mm.fact_types) && mm.fact_types.length > 0
+            ? mm.fact_types
+            : (Array.isArray(mm.trigger?.fact_types) && mm.trigger.fact_types.length > 0
+                ? mm.trigger.fact_types
+                : null),
           tags_match_mode: mm.trigger?.tags_match || DEFAULT_TAGS_MATCH_MODE,
           tags: Array.isArray(mm.tags) ? mm.tags : [],
           response_schema: mm.trigger?.response_schema || null,
@@ -609,6 +622,8 @@ router.get('/diff', async (req, res) => {
         exclude_all_mental_models: r.mm_exclude_all_mental_models === 'true',
         exclude_mental_model_list: r.mm_exclude_mental_model_list,
         max_tokens: r.mm_max_tokens ?? DEFAULT_MAX_TOKENS,
+        budget: r.mm_budget ?? DEFAULT_BUDGET,
+        fact_types: parseFactTypes(r.mm_fact_types) ?? ['observation'],
         tags_match_mode: r.mm_tags_match_mode || DEFAULT_TAGS_MATCH_MODE,
         tags: r.mm_tag_names || [],
         is_derived: false,
@@ -697,6 +712,13 @@ router.get('/diff', async (req, res) => {
 
       for (const extId of allArchExtIds) {
         const hind = hindMap.get(extId);
+        if (hind) {
+          // Normalise Hindsight-side knobs so the divergence check sees defaults/arrays.
+          hind.budget = hind.budget || DEFAULT_BUDGET;
+          // Hindsight stores fact_types: null for "all types"; the divergence
+          // helper already expands null to the full set, so keep it as null here.
+          if (!Array.isArray(hind.fact_types)) hind.fact_types = null;
+        }
         const plainArch = plainByExtId.get(extId);
         const derivedArch = derivedByExtId.get(extId);
         const contextualArch = contextualByExtId.get(extId);

@@ -36,7 +36,9 @@ const toApiView = (dbRow) => ({
   server_id: dbRow.view_server_id,
   bank_id: dbRow.view_bank_id,
   name: dbRow.view_name,
+  description: dbRow.view_description || null,
   diagram_type: dbRow.view_diagram_type,
+  group_id: dbRow.view_group_id || null,
   graph: dbRow.view_graph,
   layout: dbRow.view_layout,
   style_defaults: dbRow.view_style_defaults,
@@ -233,7 +235,9 @@ router.post('/', async (req, res) => {
       server_id: serverId,
       bank_id: bankId,
       name: req.body.name,
+      description: typeof req.body.description === 'string' ? req.body.description.trim() || null : null,
       diagram_type: diagramType,
+      group_id: typeof req.body.group_id === 'string' && req.body.group_id ? req.body.group_id : null,
       graph: req.body.graph,
       layout: req.body.layout,
       style_defaults: req.body.style_defaults,
@@ -612,6 +616,7 @@ router.patch('/:viewId', async (req, res) => {
 
     const updates = {};
     if (req.body.name !== undefined) updates.view_name = req.body.name;
+    if (req.body.description !== undefined) updates.view_description = typeof req.body.description === 'string' ? req.body.description.trim() || null : null;
     if (req.body.diagram_type !== undefined) {
       if (!SUPPORTED_DIAGRAM_TYPES.has(req.body.diagram_type)) {
         sendResponse({
@@ -627,6 +632,9 @@ router.patch('/:viewId', async (req, res) => {
         return;
       }
       updates.view_diagram_type = req.body.diagram_type;
+    }
+    if (req.body.group_id !== undefined) {
+      updates.view_group_id = typeof req.body.group_id === 'string' && req.body.group_id ? req.body.group_id : null;
     }
     if (req.body.graph !== undefined) updates.view_graph = req.body.graph;
     if (req.body.layout !== undefined) updates.view_layout = req.body.layout;

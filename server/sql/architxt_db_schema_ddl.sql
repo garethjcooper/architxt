@@ -43,7 +43,7 @@ CREATE TABLE documents (
   doc_timestamp TEXT,
   doc_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
   doc_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
-  FOREIGN KEY (ctxt_id) REFERENCES contexts(ctxt_id) ON DELETE SET NULL
+  FOREIGN KEY (ctxt_id) REFERENCES contexts(ctxt_id) ON DELETE CASCADE
 );
 
 CREATE TABLE contexts (
@@ -120,7 +120,7 @@ CREATE TABLE document_retain_runs (
   drr_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
   drr_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
   FOREIGN KEY (drr_doc_id) REFERENCES documents(doc_id) ON DELETE CASCADE,
-  FOREIGN KEY (drr_server_id) REFERENCES servers(svr_id) ON DELETE SET NULL
+  FOREIGN KEY (drr_server_id) REFERENCES servers(svr_id) ON DELETE CASCADE
 );
 
 CREATE INDEX idx_document_retain_runs_doc_id ON document_retain_runs(drr_doc_id);
@@ -137,6 +137,8 @@ CREATE TABLE servers (
   svr_api_key TEXT,
   svr_api_version TEXT,
   svr_contextual_graph_banks JSON,
+  svr_mcp_default INTEGER DEFAULT 0 NOT NULL,
+  svr_mcp_default_bank TEXT,
   svr_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
   svr_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
@@ -157,6 +159,7 @@ CREATE TABLE pending_operations (
   pop_action TEXT NOT NULL DEFAULT 'push',
   pop_status TEXT NOT NULL DEFAULT 'pending',
   pop_error_message TEXT,
+  pop_result JSON,
   pop_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
   pop_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
   FOREIGN KEY (pop_doc_id) REFERENCES documents(doc_id) ON DELETE CASCADE,
@@ -350,6 +353,8 @@ CREATE TABLE mental_models (
   mm_is_template TEXT DEFAULT 'false',
   mm_template_role TEXT,
   mm_max_tokens INTEGER DEFAULT 2048,
+  mm_budget TEXT DEFAULT 'mid' CHECK (mm_budget IN ('low', 'mid', 'high')),
+  mm_fact_types TEXT,
   mm_viewp_description TEXT,
   mm_viewp_meta JSON,
   mm_dimension TEXT,
@@ -466,8 +471,8 @@ CREATE TABLE research_sessions (
   rs_agent_context JSON,
   rs_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
   rs_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
-  FOREIGN KEY (rs_server_id) REFERENCES servers(svr_id) ON DELETE SET NULL,
-  FOREIGN KEY (rs_current_step_id) REFERENCES research_steps(rstep_id) ON DELETE SET NULL
+  FOREIGN KEY (rs_server_id) REFERENCES servers(svr_id) ON DELETE CASCADE,
+  FOREIGN KEY (rs_current_step_id) REFERENCES research_steps(rstep_id) ON DELETE CASCADE
 );
 
 CREATE TABLE research_session_tags (
@@ -529,10 +534,11 @@ CREATE TABLE research_steps (
   rstep_error_message TEXT,
   rstep_calls JSON,
   rstep_title TEXT,
+  rstep_description TEXT,
   rstep_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
   rstep_visible_to_user INTEGER DEFAULT 1,
   FOREIGN KEY (rs_id) REFERENCES research_sessions(rs_id) ON DELETE CASCADE,
-  FOREIGN KEY (rstep_parent_step_id) REFERENCES research_steps(rstep_id) ON DELETE SET NULL
+  FOREIGN KEY (rstep_parent_step_id) REFERENCES research_steps(rstep_id) ON DELETE CASCADE
 );
 
 CREATE INDEX idx_research_steps_session_origin ON research_steps(rs_id, rstep_origin);
@@ -561,22 +567,39 @@ CREATE INDEX idx_research_tasks_status ON research_tasks(rt_status);
 -- VIEWS — persisted user-editable canvases over the contextual graph
 -- ============================================================================
 
+CREATE TABLE view_groups (
+  vgrp_id TEXT PRIMARY KEY,
+  vgrp_server_id INTEGER NOT NULL,
+  vgrp_bank_id TEXT NOT NULL,
+  vgrp_name TEXT NOT NULL,
+  vgrp_description TEXT,
+  vgrp_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  vgrp_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  FOREIGN KEY (vgrp_server_id) REFERENCES servers(svr_id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_view_groups_server_bank ON view_groups(vgrp_server_id, vgrp_bank_id);
+
 CREATE TABLE views (
   view_id TEXT PRIMARY KEY,
   view_server_id INTEGER NOT NULL,
   view_bank_id TEXT NOT NULL,
   view_name TEXT NOT NULL,
+  view_description TEXT,
   view_diagram_type TEXT NOT NULL DEFAULT 'flowchart',
+  view_group_id TEXT,
   view_graph JSON NOT NULL,
   view_layout JSON NOT NULL,
   view_style_defaults JSON,
   view_timeline JSON NOT NULL DEFAULT '[]',
   view_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
   view_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
-  FOREIGN KEY (view_server_id) REFERENCES servers(svr_id) ON DELETE CASCADE
+  FOREIGN KEY (view_server_id) REFERENCES servers(svr_id) ON DELETE CASCADE,
+  FOREIGN KEY (view_group_id) REFERENCES view_groups(vgrp_id) ON DELETE CASCADE
 );
 
 CREATE INDEX idx_views_server_bank ON views(view_server_id, view_bank_id);
+CREATE INDEX idx_views_group ON views(view_group_id);
 
 CREATE TABLE view_snapshots (
   vsnap_id TEXT PRIMARY KEY,
@@ -591,3 +614,27 @@ CREATE TABLE view_snapshots (
 );
 
 CREATE INDEX idx_view_snapshots_view ON view_snapshots(vsnap_view_id);
+
+CREATE TABLE mcp_tool_calls (
+  mtc_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  mtc_ts TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  mtc_method TEXT NOT NULL,
+  mtc_tool TEXT NOT NULL,
+  mtc_arg_keys TEXT,
+  mtc_preview TEXT,
+  mtc_params TEXT,
+  mtc_budget TEXT,
+  mtc_mode TEXT,
+  mtc_max_tokens INTEGER,
+  mtc_duration_ms INTEGER,
+  mtc_status INTEGER,
+  mtc_is_error INTEGER DEFAULT 0 NOT NULL,
+  mtc_result_bytes INTEGER,
+  mtc_result_preview TEXT,
+  mtc_operation_id TEXT,
+  mtc_client TEXT
+);
+
+CREATE INDEX idx_mcp_tool_calls_tool ON mcp_tool_calls(mtc_tool);
+CREATE INDEX idx_mcp_tool_calls_operation ON mcp_tool_calls(mtc_operation_id);
+CREATE INDEX idx_mcp_tool_calls_client ON mcp_tool_calls(mtc_client);

@@ -146,9 +146,9 @@ describe('reflect handler', () => {
           graph: { nodes: [], edges: [] },
           tables: [],
           diagrams: [{
-            name: 'ICMS and Singleview Dataflow',
+            name: 'AcmeCore and RatingSys Dataflow',
             type: 'erDiagram',
-            content: 'erDiagram\n    SINGLEVIEW --o{ ICMS : \"sends usage data\"',
+            content: 'erDiagram\n    ratingsys --o{ AcmeCore : \"sends usage data\"',
           }],
         },
       },
@@ -196,9 +196,9 @@ describe('reflect handler', () => {
           graph: { nodes: [], edges: [] },
           tables: [],
           diagrams: [{
-            name: 'ICMS and Singleview Dataflow',
+            name: 'AcmeCore and RatingSys Dataflow',
             type: 'erDiagram',
-            content: 'erDiagram\n    SINGLEVIEW --o{ ICMS : \"sends usage data\"',
+            content: 'erDiagram\n    ratingsys --o{ AcmeCore : \"sends usage data\"',
           }],
         },
       },

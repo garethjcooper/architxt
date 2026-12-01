@@ -8,23 +8,23 @@ describe('graph-parser.extractGraph (defensive helper)', () => {
     const content = JSON.stringify({
       narratives: [],
       graph: {
-        nodes: [{ id: 'a-com:COM-002', name: 'ICMS' }],
-        edges: [{ from: 'a-com:COM-002', to: 'a-com:COM-269', type: 'sends', detail: 'ICMS sends billable events' }],
+        nodes: [{ id: 'a-com:COM-AAB', name: 'AcmeCore' }],
+        edges: [{ from: 'a-com:COM-AAB', to: 'a-com:COM-AAZ', type: 'sends', detail: 'AcmeCore sends billable events' }],
       },
     });
     const graph = extractGraph(content);
     assert.equal(graph.nodes.length, 1);
-    assert.equal(graph.nodes[0].id, 'a-com:COM-002');
-    assert.equal(graph.nodes[0].name, 'ICMS');
+    assert.equal(graph.nodes[0].id, 'a-com:COM-AAB');
+    assert.equal(graph.nodes[0].name, 'AcmeCore');
     assert.equal(graph.edges.length, 1);
     assert.equal(graph.edges[0].type, 'sends');
-    assert.equal(graph.edges[0].detail, 'ICMS sends billable events');
-    assert.equal(graph.edges[0].from, 'a-com:COM-002');
-    assert.equal(graph.edges[0].to, 'a-com:COM-269');
+    assert.equal(graph.edges[0].detail, 'AcmeCore sends billable events');
+    assert.equal(graph.edges[0].from, 'a-com:COM-AAB');
+    assert.equal(graph.edges[0].to, 'a-com:COM-AAZ');
   });
 
   it('returns null for truncated JSON', () => {
-    const content = '{\n  "graph": {\n    "nodes": [\n      { "id": "a-com:COM-002" }\n    ]';
+    const content = '{\n  "graph": {\n    "nodes": [\n      { "id": "a-com:COM-AAB" }\n    ]';
     assert.equal(extractGraph(content), null);
   });
 });
@@ -32,10 +32,10 @@ describe('graph-parser.extractGraph (defensive helper)', () => {
 describe('normalizeModelOutput (contextual envelope)', () => {
   it('returns graph and no errors for valid mental-model content', () => {
     const content = JSON.stringify({
-      narratives: [{ narrative: 'ICMS is the invoice system.' }],
+      narratives: [{ narrative: 'AcmeCore is the invoice system.' }],
       graph: {
-        nodes: [{ id: 'a-com:COM-002', name: 'ICMS' }],
-        edges: [{ from: 'a-com:COM-002', to: 'a-com:COM-269', type: 'sends' }],
+        nodes: [{ id: 'a-com:COM-AAB', name: 'AcmeCore' }],
+        edges: [{ from: 'a-com:COM-AAB', to: 'a-com:COM-AAZ', type: 'sends' }],
       },
       tables: [],
       diagrams: [],
@@ -43,8 +43,8 @@ describe('normalizeModelOutput (contextual envelope)', () => {
     const { graph, errors, narratives } = normalizeModelOutput(content);
     assert.equal(errors.length, 0);
     assert.equal(graph.nodes.length, 1);
-    assert.equal(graph.nodes[0].id, 'a-com:COM-002');
-    assert.deepEqual(narratives, [{ narrative_name: 'ICMS is the invoice system', narrative: 'ICMS is the invoice system.', evidence: [], id: narratives[0].id }]);
+    assert.equal(graph.nodes[0].id, 'a-com:COM-AAB');
+    assert.deepEqual(narratives, [{ narrative_name: 'AcmeCore is the invoice system', narrative: 'AcmeCore is the invoice system.', evidence: [], id: narratives[0].id }]);
   });
 
   it('reports errors for invalid envelope', () => {
@@ -83,8 +83,8 @@ describe('normalizeModelOutput (contextual envelope)', () => {
     const content = `\`\`\`json\n${JSON.stringify({
       narratives: [],
       graph: {
-        nodes: [{ id: 'a-svc:SVC-019', name: 'Create Notification v1' }],
-        edges: [{ from: 'a-svc:SVC-019', to: 'a-svc:SVC-020', type: 'sends' }],
+        nodes: [{ id: 'a-svc:SVC-ABA', name: 'Create Notification v1' }],
+        edges: [{ from: 'a-svc:SVC-ABA', to: 'a-svc:SVC-ABB', type: 'sends' }],
       },
       tables: [],
       diagrams: [],
@@ -92,7 +92,7 @@ describe('normalizeModelOutput (contextual envelope)', () => {
     const { graph, errors } = normalizeModelOutput(content);
     assert.equal(errors.length, 0);
     assert.equal(graph.nodes.length, 1);
-    assert.equal(graph.nodes[0].id, 'a-svc:SVC-019');
+    assert.equal(graph.nodes[0].id, 'a-svc:SVC-ABA');
     assert.equal(graph.edges.length, 1);
   });
 });

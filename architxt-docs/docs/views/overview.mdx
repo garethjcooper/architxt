@@ -29,10 +29,31 @@ Views are opened as tabs in the panel header.
 | Action | How it works |
 |---|---|
 | **New view** | Creates a blank view named automatically. |
-| **Rename** | Edits the active view name. |
+| **Rename (pencil)** | Edits the active view name **and description** — the dialog has "Name" and "Description (optional)" fields; the description is shown in `list_context_artifacts kind=view` over MCP. |
 | **Delete** | Removes the active view permanently. |
 | **Undo / Redo** | Steps through changes to the active view. |
 | **Timeline** | Toggles the timeline panel for the active view. |
+
+### MCP assist
+
+The **MCP assist** slider sits in the panel header, left of the **Controls** slider. It is off by default and everything behaves as usual. When you turn it **on** — useful when an agent is editing the same view over MCP — auto-save on every change is suspended:
+
+- Your local edits (node moves, graph changes, control tweaks) are held unsaved instead of overwriting the server state, so MCP-side changes are not clobbered.
+- A **Save** button (disk icon) appears next to the rename pencil; it is highlighted when there are unsaved changes. Click it to persist everything at once.
+- The active view **refreshes automatically every 5 seconds**, so changes made over MCP appear live on the canvas.
+
+Turn the slider off to return to per-change auto-save; any still-unsaved local changes are discarded.
+
+### View groups
+
+Views are organized into **groups**, filtered by the group selector in the top bar. Every bank has a default **Views WIP** group — new views are created in it, and existing views were moved there when groups were introduced.
+
+Group management lives in the **top bar** (pencil / trash / plus buttons next to the group selector), where you can:
+
+- **Create** a new group (with an optional description).
+- **Rename** or **edit the description** of the selected group. Deleting a group **cascade-deletes its views** (same convention as workspaces).
+
+View groups are also exposed over MCP: `list_view_groups`, `save_view_group`, `update_view_group`, `delete_view_group`, and `save_view`/`update_view` accept a `group_id` (`vg:<uuid>`); `list_context_artifacts kind=view` rows carry the group.
 
 ## Export
 
@@ -65,7 +86,7 @@ Open view tabs and active panel layout are restored per server and bank when you
 ## How it fits into architxt
 
 ```text
-Context Patches ──► contextual graph ──► Views
+Context Graph ──► contextual graph ──► Views
                                             │
                                             ├── canvas editing
                                             ├── mental-model detail
@@ -73,7 +94,7 @@ Context Patches ──► contextual graph ──► Views
                                             └── export / send to Workspace
 ```
 
-- **Context Patches** builds and maintains the graph.
+- **Context Graph** builds and maintains the graph.
 - **Views** lets you inspect, arrange, and compose that graph visually.
 - **Workspace** receives view content through curated pages.
 

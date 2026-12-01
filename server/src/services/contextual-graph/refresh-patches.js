@@ -315,6 +315,7 @@ export async function refreshContextualGraphPatches(db, serverId, bankId, option
     skippedBuilding: 0,
     skippedPendingRerun: 0,
     skippedStaleRef: 0,
+    skippedOutOfScopeEdges: 0,
     strippedMissingRemote: 0,
     applied: 0,
     failed: 0,
@@ -601,6 +602,14 @@ export async function refreshContextualGraphPatches(db, serverId, bankId, option
       }
 
       // Record the new content hash + fetched_at on the scope.
+      const skippedOutOfScope = applyResult.applied?.skippedOutOfScope || 0;
+      if (skippedOutOfScope > 0) {
+        stats.skippedOutOfScopeEdges += skippedOutOfScope;
+        logger.info('Skipped out-of-skeleton edges from edge-ctx model', {
+          extId: model.id,
+          skippedOutOfScope,
+        });
+      }
       const updatedRef = { ...scope.ref, content_hash: newHash, fetched_at: timestamp, attached_at: scope.ref.attached_at || timestamp };
       updateRefOnScope(db, serverId, bankId, scope, updatedRef, timestamp, { status: 'ok', emptyEnvelope: isEnvelopeEmpty(output) });
       stats.applied += 1;

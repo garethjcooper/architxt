@@ -40,7 +40,6 @@ Full plain-text dump: https://architxtlabs.com/llms-full.txt
 
 ## Workspace
 - Overview: https://architxtlabs.com/workspace/overview
-- Chat: https://architxtlabs.com/workspace/chat
 - Contextual data: https://architxtlabs.com/workspace/contextual-data
 - Reflect queries and session items: https://architxtlabs.com/workspace/reflect-queries-and-session-items
 - Preview and curated pages: https://architxtlabs.com/workspace/preview-and-curated-pages
@@ -50,7 +49,7 @@ Full plain-text dump: https://architxtlabs.com/llms-full.txt
 - Focus: graph: https://architxtlabs.com/workspace/focus-graph
 - Focus: evidence: https://architxtlabs.com/workspace/focus-evidence
 
-## Context Patches
+## Context Graph
 - Overview: https://architxtlabs.com/context-patches/overview
 - Graph: https://architxtlabs.com/context-patches/graph
 - Candidates: https://architxtlabs.com/context-patches/candidates
@@ -73,6 +72,12 @@ Full plain-text dump: https://architxtlabs.com/llms-full.txt
 - Sequence mining: https://architxtlabs.com/trace-profiles/sequence-mining
 - Profile modal UI: https://architxtlabs.com/trace-profiles/profile-modal
 - API routes: https://architxtlabs.com/trace-profiles/api-routes
+
+## MCP Server
+- MCP Server Overview: https://architxtlabs.com/mcp-server/overview
+- Tools and the Exploration Ladder: https://architxtlabs.com/mcp-server/mcp-server-tools
+- Async Operations (Handles): https://architxtlabs.com/mcp-server/mcp-server-async
+- Protocol, Envelopes, and Conventions: https://architxtlabs.com/mcp-server/mcp-server-protocol
 
 ## Notes for agents
 

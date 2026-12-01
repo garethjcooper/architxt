@@ -294,6 +294,9 @@ export const deleteAllViewsByBank = (db, { server_id, bank_id }) => dbExec(() =>
   const sql = `DELETE FROM ${TABLE}
     WHERE view_server_id = ? AND view_bank_id = ?`;
   const result = stmt(db, sql).run(sid, bid);
+  // Groups in this scope are removed too; their views cascade-delete via the
+  // view_group_id FK.
+  stmt(db, 'DELETE FROM view_groups WHERE vgrp_server_id = ? AND vgrp_bank_id = ?').run(sid, bid);
   return { deleted: result.changes };
 }, `${TABLE}.deleteAllViewsByBank`);
 
@@ -354,17 +357,19 @@ export const createView = (db, data) => dbExec(() => {
   );
 
   const sql = `INSERT INTO ${TABLE} (
-    view_id, view_server_id, view_bank_id, view_name, view_diagram_type,
-    view_graph, view_layout, view_style_defaults, view_timeline,
+    view_id, view_server_id, view_bank_id, view_name, view_description, view_diagram_type,
+    view_group_id, view_graph, view_layout, view_style_defaults, view_timeline,
     view_created_at, view_updated_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
   stmt(db, sql).run(
     viewId,
     data.server_id,
     data.bank_id,
     data.name,
+    data.description ?? null,
     diagramType,
+    data.group_id ?? null,
     prepared.view_graph,
     prepared.view_layout,
     prepared.view_style_defaults,
@@ -387,7 +392,9 @@ export const updateView = (db, viewId, data) => dbExec(() => {
   const id = requireString('viewId', viewId);
   const allowedFields = new Set([
     'view_name',
+    'view_description',
     'view_diagram_type',
+    'view_group_id',
     'view_graph',
     'view_layout',
     'view_style_defaults',
@@ -580,14 +587,10 @@ function deriveGraphFromContextualGraph(db, serverId, bankId, view) {
   const existingPositions = { ...existingLayout.positions };
 
   const existingEntityNodes = new Map(
-    (existingGraph.nodes || [])
-      .filter((n) => n.type === 'entity')
-      .map((n) => [n.id, n])
+    (existingGraph.nodes || []).map((n) => [n.id, n])
   );
   const existingEntityEdges = new Map(
-    (existingGraph.edges || [])
-      .filter((e) => e.source?.startsWith?.('entity-') || e.target?.startsWith?.('entity-'))
-      .map((e) => [String(e.id), e])
+    (existingGraph.edges || []).map((e) => [String(e.ref_id ?? e.id), e])
   );
 
   // If the view has no entity content yet, there is nothing to sync from the
@@ -614,11 +617,6 @@ function deriveGraphFromContextualGraph(db, serverId, bankId, view) {
   const contextualEdges = edgeResult.data || [];
 
   const contextualNodeById = new Map(contextualNodes.map((n) => [n.cgn_id, n]));
-
-  const nativeNodes = (existingGraph.nodes || []).filter((n) => n.type !== 'entity');
-  const nativeEdges = (existingGraph.edges || []).filter(
-    (e) => e.source?.startsWith?.('entity-') === false && e.target?.startsWith?.('entity-') === false
-  );
 
   const entityNodes = [];
   const validEntityIds = new Set();
@@ -725,14 +723,14 @@ function deriveGraphFromContextualGraph(db, serverId, bankId, view) {
   }
 
   for (const id of Object.keys(existingPositions)) {
-    if (id.startsWith('entity-') && !validEntityIds.has(id)) {
+    if (!validEntityIds.has(id)) {
       delete existingPositions[id];
     }
   }
 
   const graph = {
-    nodes: [...entityNodes, ...nativeNodes],
-    edges: [...entityEdges, ...nativeEdges],
+    nodes: entityNodes,
+    edges: entityEdges,
   };
 
   const layout = {
@@ -793,10 +791,8 @@ export const syncViewsFromContextualGraph = (db, serverId, bankId) => dbExec(() 
     }
     const snapshotId = snapshotResult.data;
 
-    const entityNodeCount = derived.graph.nodes.filter((n) => n.type === 'entity').length;
-    const entityEdgeCount = derived.graph.edges.filter(
-      (e) => e.source?.startsWith?.('entity-') || e.target?.startsWith?.('entity-')
-    ).length;
+    const entityNodeCount = derived.graph.nodes.length;
+    const entityEdgeCount = derived.graph.edges.length;
 
     logger.info({
       service: 'views-diff-summary',

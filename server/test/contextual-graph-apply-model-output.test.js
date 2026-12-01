@@ -61,16 +61,16 @@ describe('applyModelOutput edge-context table input', () => {
   });
 
   it('creates directed edges from table rows', async () => {
-    upsertNode(db, serverId, bankId, 'a-com:COM-001', ['canonical', 'active'], { display_name: 'Singleview' });
-    upsertNode(db, serverId, bankId, 'a-com:COM-002', ['canonical', 'active'], { display_name: 'ICMS' });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'active'], { display_name: 'RatingSys', provenance: { source: 'hindsight' } });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAB', ['canonical', 'active'], { display_name: 'AcmeCore', provenance: { source: 'hindsight' } });
 
     const rows = [
-      ['a-com:COM-001', 'a-com:COM-002', 'sends', 'Usage rating feed', 'Singleview sends postpaid usage to ICMS.', '-', ['e1']],
-      ['a-com:COM-001', 'a-com:COM-002', 'sends', 'Rental charges feed', 'Singleview sends the Rental Feed to ICMS.', '-', ['e2']],
-      ['a-com:COM-002', 'a-com:COM-001', 'sends', 'Postal address data', 'ICMS provides postal address data to Singleview.', '-', ['e3']],
+      ['a-com:COM-AAA', 'a-com:COM-AAB', 'sends', 'Usage rating feed', 'RatingSys sends postpaid usage to AcmeCore.', '-', ['e1']],
+      ['a-com:COM-AAA', 'a-com:COM-AAB', 'sends', 'Rental charges feed', 'RatingSys sends the Rental Feed to AcmeCore.', '-', ['e2']],
+      ['a-com:COM-AAB', 'a-com:COM-AAA', 'sends', 'Postal address data', 'AcmeCore provides postal address data to RatingSys.', '-', ['e3']],
     ];
 
-    const model = makeEdgeContextModel('a-com:COM-001', 'a-com:COM-002');
+    const model = makeEdgeContextModel('a-com:COM-AAA', 'a-com:COM-AAB');
     const output = makeTableEnvelope(rows);
 
     const result = await applyModelOutput(db, serverId, bankId, model, output);
@@ -85,11 +85,11 @@ describe('applyModelOutput edge-context table input', () => {
     assert.equal(byLabel.has('Postal address data'), true);
 
     const usageEdge = byLabel.get('Usage rating feed');
-    assert.equal(usageEdge.cge_source_id, 'a-com:COM-001');
-    assert.equal(usageEdge.cge_target_id, 'a-com:COM-002');
+    assert.equal(usageEdge.cge_source_id, 'a-com:COM-AAA');
+    assert.equal(usageEdge.cge_target_id, 'a-com:COM-AAB');
     assert.equal(usageEdge.cge_type, 'sends');
     assert.deepEqual(Object.keys(usageEdge.cge_properties).sort(), BASE_KEYS.sort());
-    assert.equal(usageEdge.cge_properties.detail, 'Singleview sends postpaid usage to ICMS.');
+    assert.equal(usageEdge.cge_properties.detail, 'RatingSys sends postpaid usage to AcmeCore.');
     assert.deepEqual(usageEdge.cge_properties.evidence, ['e1']);
     assert.equal(usageEdge.cge_properties.frequency, '');
     assert.equal(usageEdge.cge_properties.protocol, '');
@@ -99,14 +99,14 @@ describe('applyModelOutput edge-context table input', () => {
   });
 
   it('re-applies deterministically: same table content replaces edges rather than duplicating', async () => {
-    upsertNode(db, serverId, bankId, 'a-com:COM-001', ['canonical', 'active'], { display_name: 'Singleview' });
-    upsertNode(db, serverId, bankId, 'a-com:COM-002', ['canonical', 'active'], { display_name: 'ICMS' });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'active'], { display_name: 'RatingSys', provenance: { source: 'hindsight' } });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAB', ['canonical', 'active'], { display_name: 'AcmeCore', provenance: { source: 'hindsight' } });
 
     const rows = [
-      ['a-com:COM-001', 'a-com:COM-002', 'sends', 'Usage rating feed', 'Singleview sends postpaid usage to ICMS.', '-', ['e1']],
+      ['a-com:COM-AAA', 'a-com:COM-AAB', 'sends', 'Usage rating feed', 'RatingSys sends postpaid usage to AcmeCore.', '-', ['e1']],
     ];
 
-    const model = makeEdgeContextModel('a-com:COM-001', 'a-com:COM-002');
+    const model = makeEdgeContextModel('a-com:COM-AAA', 'a-com:COM-AAB');
     let output = makeTableEnvelope(rows);
 
     await applyModelOutput(db, serverId, bankId, model, output);
@@ -117,17 +117,17 @@ describe('applyModelOutput edge-context table input', () => {
   });
 
   it('updates an edge when the detail changes in a table row', async () => {
-    upsertNode(db, serverId, bankId, 'a-com:COM-001', ['canonical', 'active'], { display_name: 'Singleview' });
-    upsertNode(db, serverId, bankId, 'a-com:COM-002', ['canonical', 'active'], { display_name: 'ICMS' });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'active'], { display_name: 'RatingSys', provenance: { source: 'hindsight' } });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAB', ['canonical', 'active'], { display_name: 'AcmeCore', provenance: { source: 'hindsight' } });
 
-    const model = makeEdgeContextModel('a-com:COM-001', 'a-com:COM-002');
+    const model = makeEdgeContextModel('a-com:COM-AAA', 'a-com:COM-AAB');
 
     await applyModelOutput(db, serverId, bankId, model, makeTableEnvelope([
-      ['a-com:COM-001', 'a-com:COM-002', 'sends', 'Usage rating feed', 'Original detail.', '-', ['e1']],
+      ['a-com:COM-AAA', 'a-com:COM-AAB', 'sends', 'Usage rating feed', 'Original detail.', '-', ['e1']],
     ]));
 
     await applyModelOutput(db, serverId, bankId, model, makeTableEnvelope([
-      ['a-com:COM-001', 'a-com:COM-002', 'sends', 'Usage rating feed', 'Updated detail.', '-', ['e1', 'e2']],
+      ['a-com:COM-AAA', 'a-com:COM-AAB', 'sends', 'Usage rating feed', 'Updated detail.', '-', ['e1', 'e2']],
     ]));
 
     const edgesResult = listEdges(db, serverId, bankId, { limit: 100 });
@@ -137,14 +137,14 @@ describe('applyModelOutput edge-context table input', () => {
   });
 
   it('re-applies with the same property shape as a fresh edge', async () => {
-    upsertNode(db, serverId, bankId, 'a-com:COM-001', ['canonical', 'active'], { display_name: 'Singleview' });
-    upsertNode(db, serverId, bankId, 'a-com:COM-002', ['canonical', 'active'], { display_name: 'ICMS' });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'active'], { display_name: 'RatingSys', provenance: { source: 'hindsight' } });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAB', ['canonical', 'active'], { display_name: 'AcmeCore', provenance: { source: 'hindsight' } });
 
-    const model = makeEdgeContextModel('a-com:COM-001', 'a-com:COM-002');
+    const model = makeEdgeContextModel('a-com:COM-AAA', 'a-com:COM-AAB');
 
     // First apply: model emits protocol/auth/encryption.
     await applyModelOutput(db, serverId, bankId, model, makeTableEnvelope([
-      ['a-com:COM-001', 'a-com:COM-002', 'sends', 'Usage rating feed', 'Singleview sends postpaid usage to ICMS.', '-', ['e1'], 'HTTPS', 'OAuth2', 'TLS1.3'],
+      ['a-com:COM-AAA', 'a-com:COM-AAB', 'sends', 'Usage rating feed', 'RatingSys sends postpaid usage to AcmeCore.', '-', ['e1'], 'HTTPS', 'OAuth2', 'TLS1.3'],
     ], ['from', 'to', 'type', 'label', 'detail', 'frequency', 'evidence', 'protocol', 'auth', 'encryption']));
 
     const firstEdge = listEdges(db, serverId, bankId, { limit: 100 }).data[0];
@@ -155,7 +155,7 @@ describe('applyModelOutput edge-context table input', () => {
 
     // Re-apply: same edge, but protocol/auth/encryption are now unknown ('-').
     await applyModelOutput(db, serverId, bankId, model, makeTableEnvelope([
-      ['a-com:COM-001', 'a-com:COM-002', 'sends', 'Usage rating feed', 'Singleview sends postpaid usage to ICMS.', '-', ['e1'], '-', '-', '-'],
+      ['a-com:COM-AAA', 'a-com:COM-AAB', 'sends', 'Usage rating feed', 'RatingSys sends postpaid usage to AcmeCore.', '-', ['e1'], '-', '-', '-'],
     ], ['from', 'to', 'type', 'label', 'detail', 'frequency', 'evidence', 'protocol', 'auth', 'encryption']));
 
     const secondEdge = listEdges(db, serverId, bankId, { limit: 100 }).data[0];
@@ -167,8 +167,8 @@ describe('applyModelOutput edge-context table input', () => {
   });
 
   it('ignores rows missing required columns', async () => {
-    upsertNode(db, serverId, bankId, 'a-com:COM-001', ['canonical', 'active'], { display_name: 'Singleview' });
-    upsertNode(db, serverId, bankId, 'a-com:COM-002', ['canonical', 'active'], { display_name: 'ICMS' });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'active'], { display_name: 'RatingSys', provenance: { source: 'hindsight' } });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAB', ['canonical', 'active'], { display_name: 'AcmeCore', provenance: { source: 'hindsight' } });
 
     const envelope = {
       narratives: [],
@@ -176,41 +176,65 @@ describe('applyModelOutput edge-context table input', () => {
       tables: [{
         name: 'edge-context',
         columns: ['x', 'y', 'z'],
-        rows: [['a-com:COM-001', 'a-com:COM-002', 'sends']],
+        rows: [['a-com:COM-AAA', 'a-com:COM-AAB', 'sends']],
         evidence: [],
       }],
       diagrams: [],
     };
     envelope.raw = JSON.stringify(envelope);
 
-    const model = makeEdgeContextModel('a-com:COM-001', 'a-com:COM-002');
+    const model = makeEdgeContextModel('a-com:COM-AAA', 'a-com:COM-AAB');
     const result = await applyModelOutput(db, serverId, bankId, model, envelope);
     assert.equal(result.success, false);
     assert.equal(result.code, 'NO_EDGES');
   });
 
   it('falls back to graph.edges when no tables are present', async () => {
-    upsertNode(db, serverId, bankId, 'svc-001', ['canonical', 'active'], { display_name: 'A' });
-    upsertNode(db, serverId, bankId, 'svc-002', ['canonical', 'active'], { display_name: 'B' });
+    upsertNode(db, serverId, bankId, 'svc-AAC', ['canonical', 'active'], { display_name: 'A', provenance: { source: 'hindsight' } });
+    upsertNode(db, serverId, bankId, 'svc-AAD', ['canonical', 'active'], { display_name: 'B', provenance: { source: 'hindsight' } });
 
     const envelope = {
       narratives: [],
       graph: {
         name: '',
         nodes: [],
-        edges: [{ from: 'svc-001', to: 'svc-002', type: 'sends', label: 'legacy', detail: 'legacy edge', evidence: ['e1'] }],
+        edges: [{ from: 'svc-AAC', to: 'svc-AAD', type: 'sends', label: 'legacy', detail: 'legacy edge', evidence: ['e1'] }],
       },
       tables: [],
       diagrams: [],
     };
     envelope.raw = JSON.stringify(envelope);
 
-    const model = makeEdgeContextModel('svc-001', 'svc-002');
+    const model = makeEdgeContextModel('svc-AAC', 'svc-AAD');
     const result = await applyModelOutput(db, serverId, bankId, model, envelope);
     assert.equal(result.success, true);
 
     const edges = listEdges(db, serverId, bankId, { limit: 100 }).data;
     assert.equal(edges.length, 1);
     assert.equal(edges[0].cge_properties.label, 'legacy');
+  });
+
+  it('skips emitted edges whose endpoints are not both skeleton-imported nodes', async () => {
+    // Both nodes exist in the graph, but only COM-AAA is hindsight-provenance;
+    // svc-ORPHAN is a model-created (contextual-graph) node outside the skeleton.
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'active'], { display_name: 'RatingSys', provenance: { source: 'hindsight' } });
+    upsertNode(db, serverId, bankId, 'a-svc:SVC-ORPHAN', ['active'], { display_name: 'ArtifactSvc', provenance: { source: 'contextual-graph', inferred: 'edge-context' } });
+
+    const rows = [
+      ['a-com:COM-AAA', 'a-com:COM-AAA', 'sends', 'in-scope self edge', 'x', '-', ['e1']],
+      ['a-com:COM-AAA', 'a-svc:SVC-ORPHAN', 'sends', 'out-of-scope edge', 'y', '-', ['e2']],
+    ];
+
+    const model = makeEdgeContextModel('a-com:COM-AAA', 'a-com:COM-AAA');
+    const output = makeTableEnvelope(rows);
+
+    const result = await applyModelOutput(db, serverId, bankId, model, output);
+    assert.equal(result.success, true, result.error);
+    assert.equal(result.applied.skippedOutOfScope, 1);
+    assert.ok(result.warnings.some((w) => w.includes('out-of-scope')));
+
+    const edges = listEdges(db, serverId, bankId, { limit: 100 }).data;
+    assert.equal(edges.length, 1);
+    assert.equal(edges[0].cge_properties.label, 'in-scope self edge');
   });
 });

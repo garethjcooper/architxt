@@ -591,7 +591,7 @@ describe('trace field extraction', () => {
 
     it('histogram prompt includes EXAMPLE ROWS block and position-anchoring instruction', () => {
       const entries = [{ value: 'REPLY', shape: 'word', count: 9, rowCount: 10, contexts: ['ctx'] }];
-      const rows = ['[5/9/17 10:35:41 NZST] x ~REPLY~opA ICMS tail', '[5/9/17 10:36:02 NZST] y ~RECEIVE~opB OM-AS tail'];
+      const rows = ['[5/9/17 10:35:41 NZST] x ~REPLY~opA AcmeCore tail', '[5/9/17 10:36:02 NZST] y ~RECEIVE~opB om-demo tail'];
       const { system, user } = buildHistogramPrompt(entries, rows[0], [], rows);
       assert.ok(user.includes('EXAMPLE ROWS'), 'example rows block present');
       assert.ok(user.includes('ROW 1: [5/9/17 10:35:41 NZST]'), 'row content included');
@@ -630,7 +630,7 @@ describe('trace field extraction', () => {
       assert.equal(untouched.name, 'found001');
     });
 
-    it('applyNameMapToFields refuses an untruthful label: regex mostly captures non-group values', () => {
+    it('applyNameMapToFields refusesyss an untruthful label: regex mostly captures non-group values', () => {
       // Regex matches every whitespace-delimited word; only 1 of the 5 captured
       // values belongs to the direction group -> must NOT be named "direction".
       const headers = [
@@ -661,16 +661,16 @@ describe('trace field extraction', () => {
       // \b[A-Z0-9_]+\b matches NZST, ABSLOG, REPLY plus the system values —
       // captures are mostly NON-system, so purity < 0.8 -> no rename.
       const headers = [
-        '[5/9/17 10:35:41 NZST] 000000b3 ABSLOG I ~REPLY~opA ICMS tail',
-        '[5/9/17 10:36:02 NZST] 0000082a ABSLOG I ~RECEIVE~opB OM-AS tail',
-        '[5/30/17 09:01:11 NZST] 00000a4e ABSLOG I ~REPLY~opC WS_TOM tail',
+        '[5/9/17 10:35:41 NZST] 000000b3 ABSLOG I ~REPLY~opA AcmeCore tail',
+        '[5/9/17 10:36:02 NZST] 0000082a ABSLOG I ~RECEIVE~opB om-demo tail',
+        '[5/30/17 09:01:11 NZST] 00000a4e ABSLOG I ~REPLY~opC ws_demo tail',
       ];
       const grabBag = [{ name: 'found001', regex: '\\b(?<value>[A-Z0-9_]+)\\b' }];
-      const nameMap = [{ name: 'system', values: ['ICMS', 'OM-AS', 'WS_TOM', 'WS_SIEBEL', 'SE9832', 'SV'] }];
+      const nameMap = [{ name: 'system', values: ['AcmeCore', 'om-demo', 'ws_demo', 'WS_vendorcrm', 'SE9832', 'SV'] }];
       const [out] = applyNameMapToFields(grabBag, headers, nameMap);
       assert.equal(out.name, 'found001', 'grab-bag regex fails the 0.8 purity bar');
       // sanity: a tight regex limited to the system token DOES earn the name
-      const tight = [{ name: 'found001', regex: '~[A-Za-z]+\\s+(?<value>(?:ICMS|OM-AS|WS_TOM|WS_SIEBEL|SE9832|SV))\\s' }];
+      const tight = [{ name: 'found001', regex: '~[A-Za-z]+\\s+(?<value>(?:AcmeCore|om-demo|ws_demo|WS_vendorcrm|SE9832|SV))\\s' }];
       const [named] = applyNameMapToFields(tight, headers, nameMap);
       assert.equal(named.name, 'system');
     });

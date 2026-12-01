@@ -118,7 +118,7 @@ describe('POST /api/v1/entities/info', () => {
   beforeEach(() => {
     db = makeDb();
     serverId = seedServer(db);
-    bankId = 'Mozart-API';
+    bankId = 'Demo-API';
   });
 
   it('returns 400 when the payload is invalid', async () => {
@@ -151,27 +151,27 @@ describe('POST /api/v1/entities/info', () => {
   it('returns graph node, catalog metadata and contextual refs', async () => {
     const app = makeApp({ db });
     const typeId = seedEntityType(db, 'Service', 'svc');
-    seedEntity(db, typeId, 'SVC-005', 'Payment Service');
+    seedEntity(db, typeId, 'SVC-AAG', 'Payment Service');
 
-    seedGraphNode(db, serverId, bankId, 'svc:SVC-005', ['grounded', 'Service'], {
+    seedGraphNode(db, serverId, bankId, 'svc:SVC-AAG', ['grounded', 'Service'], {
       display_name: 'Payment Service',
       provenance: {
         model_refs: [
           {
             role: 'sys_entity_summary',
-            ext_id: 'entity-summary-svc:SVC-005',
+            ext_id: 'entity-summary-svc:SVC-AAG',
             scope: 'node',
             attached_at: '2026-01-01T00:00:00Z',
           },
           {
             role: 'sys_entity_capabilities',
-            ext_id: 'entity-capabilities-svc:SVC-005',
+            ext_id: 'entity-capabilities-svc:SVC-AAG',
             scope: 'node',
           },
           {
             role: 'software_tech_stack',
-            ext_id: 'software-tech-stack-svc:SVC-005',
-            scope: { node_id: 'svc:SVC-005' },
+            ext_id: 'software-tech-stack-svc:SVC-AAG',
+            scope: { node_id: 'svc:SVC-AAG' },
             attached_at: '2026-01-01T00:00:00Z',
           },
         ],
@@ -186,26 +186,26 @@ describe('POST /api/v1/entities/info', () => {
     const res = await makeRequest(app, {
       server_id: serverId,
       bank_id: bankId,
-      entity_ids: ['svc:SVC-005'],
+      entity_ids: ['svc:SVC-AAG'],
     });
 
     assert.equal(res.status, 200);
-    const info = res.body.entities['svc:SVC-005'];
-    assert.equal(info.graph_node.id, 'svc:SVC-005');
+    const info = res.body.entities['svc:SVC-AAG'];
+    assert.equal(info.graph_node.id, 'svc:SVC-AAG');
     assert.equal(info.graph_node.is_grounded, true);
     assert.equal(info.catalog.name, 'Payment Service');
     assert.equal(info.catalog.type_name, 'Service');
     assert.equal(info.contextual_refs.length, 3);
     assert.equal(info.contextual_refs[0].role, 'sys_entity_summary');
-    assert.equal(info.contextual_refs[0].ext_id, 'entity-summary-svc:SVC-005');
+    assert.equal(info.contextual_refs[0].ext_id, 'entity-summary-svc:SVC-AAG');
     assert.equal(info.contextual_refs[2].role, 'software_tech_stack');
-    assert.equal(info.contextual_refs[2].ext_id, 'software-tech-stack-svc:SVC-005');
+    assert.equal(info.contextual_refs[2].ext_id, 'software-tech-stack-svc:SVC-AAG');
   });
 
   it('returns derived and plain mental models linked to the entity', async () => {
     const app = makeApp({ db });
     const typeId = seedEntityType(db, 'Service', 'SVC');
-    const entId = seedEntity(db, typeId, 'SVC-005', 'Payment Service');
+    const entId = seedEntity(db, typeId, 'SVC-AAG', 'Payment Service');
 
     // Use the built-in user_entity_derived role for a plain entity-derived
     // template; only that role is surfaced as a local derived model.
@@ -230,7 +230,7 @@ describe('POST /api/v1/entities/info', () => {
     seedMentalModelEntity(db, plainModelId, entId);
 
     // The user_entity_derived model does not require an explicit graph ref.
-    seedGraphNode(db, serverId, bankId, 'svc:SVC-005', ['grounded', 'Service'], {
+    seedGraphNode(db, serverId, bankId, 'svc:SVC-AAG', ['grounded', 'Service'], {
       display_name: 'Payment Service',
       provenance: { model_refs: [] },
     });
@@ -238,14 +238,14 @@ describe('POST /api/v1/entities/info', () => {
     const res = await makeRequest(app, {
       server_id: serverId,
       bank_id: bankId,
-      entity_ids: ['svc:SVC-005'],
+      entity_ids: ['svc:SVC-AAG'],
     });
 
     assert.equal(res.status, 200);
-    const info = res.body.entities['svc:SVC-005'];
+    const info = res.body.entities['svc:SVC-AAG'];
     assert.equal(info.derived_models.length, 1);
     assert.equal(info.derived_models[0].template_role, 'user_entity_derived');
-    assert.equal(info.derived_models[0].ext_id, 'user-template-risk-SVC-005');
+    assert.equal(info.derived_models[0].ext_id, 'user-template-risk-SVC-AAG');
     assert.equal(info.derived_models[0].name, 'Risk profile: Payment Service');
     assert.equal(info.derived_models[0].meta.derived_from.template_id, userTemplateId);
     assert.equal(info.derived_models[0].meta.derived_from.template_ext_id, 'user-template-risk-{entity-id}');
@@ -266,7 +266,7 @@ describe('POST /api/v1/entities/info', () => {
   it('keeps user_entity_derived models even when not attached to the graph node', async () => {
     const app = makeApp({ db });
     const typeId = seedEntityType(db, 'Service', 'SVC');
-    const entId = seedEntity(db, typeId, 'SVC-005', 'Payment Service');
+    const entId = seedEntity(db, typeId, 'SVC-AAG', 'Payment Service');
 
     const templateId = seedMentalModel(db, {
       ext_id: 'user-entity-derived-{entity-id}',
@@ -278,7 +278,7 @@ describe('POST /api/v1/entities/info', () => {
     });
     seedMentalModelEntity(db, templateId, entId);
 
-    seedGraphNode(db, serverId, bankId, 'svc:SVC-005', ['grounded', 'Service'], {
+    seedGraphNode(db, serverId, bankId, 'svc:SVC-AAG', ['grounded', 'Service'], {
       display_name: 'Payment Service',
       provenance: { model_refs: [] },
     });
@@ -286,20 +286,20 @@ describe('POST /api/v1/entities/info', () => {
     const res = await makeRequest(app, {
       server_id: serverId,
       bank_id: bankId,
-      entity_ids: ['svc:SVC-005'],
+      entity_ids: ['svc:SVC-AAG'],
     });
 
     assert.equal(res.status, 200);
-    const info = res.body.entities['svc:SVC-005'];
+    const info = res.body.entities['svc:SVC-AAG'];
     assert.equal(info.derived_models.length, 1);
     assert.equal(info.derived_models[0].template_role, 'user_entity_derived');
-    assert.equal(info.derived_models[0].ext_id, 'user-entity-derived-SVC-005');
+    assert.equal(info.derived_models[0].ext_id, 'user-entity-derived-SVC-AAG');
   });
 
   it('hides contextual template-role derived models when the role is not attached to the graph node', async () => {
     const app = makeApp({ db });
     const typeId = seedEntityType(db, 'Service', 'SVC');
-    const entId = seedEntity(db, typeId, 'SVC-005', 'Payment Service');
+    const entId = seedEntity(db, typeId, 'SVC-AAG', 'Payment Service');
 
     db.prepare(`
       INSERT INTO template_roles (tr_role_id, tr_display_name, tr_derivation_scope, tr_sort_order)
@@ -317,7 +317,7 @@ describe('POST /api/v1/entities/info', () => {
     seedMentalModelEntity(db, templateId, entId);
 
     // No model ref for software_tech_stack on the graph node.
-    seedGraphNode(db, serverId, bankId, 'svc:SVC-005', ['grounded', 'Service'], {
+    seedGraphNode(db, serverId, bankId, 'svc:SVC-AAG', ['grounded', 'Service'], {
       display_name: 'Payment Service',
       provenance: { model_refs: [] },
     });
@@ -325,11 +325,11 @@ describe('POST /api/v1/entities/info', () => {
     const res = await makeRequest(app, {
       server_id: serverId,
       bank_id: bankId,
-      entity_ids: ['svc:SVC-005'],
+      entity_ids: ['svc:SVC-AAG'],
     });
 
     assert.equal(res.status, 200);
-    const info = res.body.entities['svc:SVC-005'];
+    const info = res.body.entities['svc:SVC-AAG'];
     assert.equal(info.derived_models.length, 0);
   });
 
@@ -337,10 +337,10 @@ describe('POST /api/v1/entities/info', () => {
     const app = makeApp({ db });
     const svcTypeId = seedEntityType(db, 'Service', 'SVC');
     const appTypeId = seedEntityType(db, 'Application', 'APP');
-    seedEntity(db, svcTypeId, 'SVC-005', 'Payment Service');
+    seedEntity(db, svcTypeId, 'SVC-AAG', 'Payment Service');
     seedEntity(db, appTypeId, 'APP-001', 'Web App');
 
-    seedGraphNode(db, serverId, bankId, 'svc:SVC-005', ['grounded', 'Service'], {
+    seedGraphNode(db, serverId, bankId, 'svc:SVC-AAG', ['grounded', 'Service'], {
       display_name: 'Payment Service',
       provenance: { model_refs: [] },
     });
@@ -349,14 +349,14 @@ describe('POST /api/v1/entities/info', () => {
       provenance: { model_refs: [] },
     });
 
-    seedGraphEdge(db, serverId, bankId, 'edge-1', 'svc:SVC-005', 'app:APP-001', 'CALLS', {
+    seedGraphEdge(db, serverId, bankId, 'edge-1', 'svc:SVC-AAG', 'app:APP-001', 'CALLS', {
       directed: false,
       provenance: {
         model_refs: [
           {
             role: 'sys_edge_context',
-            ext_id: 'edge-ctx-svc:SVC-005|app:APP-001',
-            scope: { source_id: 'svc:SVC-005', target_id: 'app:APP-001' },
+            ext_id: 'edge-ctx-svc:SVC-AAG|app:APP-001',
+            scope: { source_id: 'svc:SVC-AAG', target_id: 'app:APP-001' },
           },
         ],
       },
@@ -365,17 +365,17 @@ describe('POST /api/v1/entities/info', () => {
     const res = await makeRequest(app, {
       server_id: serverId,
       bank_id: bankId,
-      entity_ids: ['svc:SVC-005', 'app:APP-001'],
+      entity_ids: ['svc:SVC-AAG', 'app:APP-001'],
     });
 
     assert.equal(res.status, 200);
-    const a = res.body.entities['svc:SVC-005'];
+    const a = res.body.entities['svc:SVC-AAG'];
     const b = res.body.entities['app:APP-001'];
     assert.equal(a.edge_contexts.length, 1);
     assert.equal(b.edge_contexts.length, 1);
     assert.equal(a.edge_contexts[0].edge_id, 'edge-1');
-    assert.equal(a.edge_contexts[0].refs[0].ext_id, 'edge-ctx-svc:SVC-005|app:APP-001');
-    assert.deepEqual(a.edge_contexts[0].scope, { source_id: 'svc:SVC-005', target_id: 'app:APP-001' });
+    assert.equal(a.edge_contexts[0].refs[0].ext_id, 'edge-ctx-svc:SVC-AAG|app:APP-001');
+    assert.deepEqual(a.edge_contexts[0].scope, { source_id: 'svc:SVC-AAG', target_id: 'app:APP-001' });
     assert.equal(a.edge_contexts[0].origin, 'derived');
   });
 
@@ -383,10 +383,10 @@ describe('POST /api/v1/entities/info', () => {
     const app = makeApp({ db });
     const svcTypeId = seedEntityType(db, 'Service', 'SVC');
     const appTypeId = seedEntityType(db, 'Application', 'APP');
-    seedEntity(db, svcTypeId, 'SVC-005', 'Payment Service');
+    seedEntity(db, svcTypeId, 'SVC-AAG', 'Payment Service');
     seedEntity(db, appTypeId, 'APP-001', 'Web App');
 
-    seedGraphNode(db, serverId, bankId, 'svc:SVC-005', ['grounded', 'Service'], {
+    seedGraphNode(db, serverId, bankId, 'svc:SVC-AAG', ['grounded', 'Service'], {
       display_name: 'Payment Service',
       provenance: { model_refs: [] },
     });
@@ -395,14 +395,14 @@ describe('POST /api/v1/entities/info', () => {
       provenance: { model_refs: [] },
     });
 
-    seedGraphEdge(db, serverId, bankId, 'edge-1', 'svc:SVC-005', 'app:APP-001', 'CALLS', {
+    seedGraphEdge(db, serverId, bankId, 'edge-1', 'svc:SVC-AAG', 'app:APP-001', 'CALLS', {
       directed: false,
       provenance: {
         model_refs: [
           {
             role: 'sys_edge_context',
-            ext_id: 'edge-ctx-svc:SVC-005|app:APP-001',
-            scope: { source_id: 'svc:SVC-005', target_id: 'app:APP-001' },
+            ext_id: 'edge-ctx-svc:SVC-AAG|app:APP-001',
+            scope: { source_id: 'svc:SVC-AAG', target_id: 'app:APP-001' },
           },
         ],
       },
@@ -411,23 +411,23 @@ describe('POST /api/v1/entities/info', () => {
     const res = await makeRequest(app, {
       server_id: serverId,
       bank_id: bankId,
-      entity_ids: ['svc:SVC-005'],
+      entity_ids: ['svc:SVC-AAG'],
     });
 
     assert.equal(res.status, 200);
-    const info = res.body.entities['svc:SVC-005'];
+    const info = res.body.entities['svc:SVC-AAG'];
     assert.equal(info.edge_contexts.length, 1);
     assert.equal(info.edge_contexts[0].edge_id, 'edge-1');
-    assert.deepEqual(info.edge_contexts[0].scope, { source_id: 'svc:SVC-005', target_id: 'app:APP-001' });
+    assert.deepEqual(info.edge_contexts[0].scope, { source_id: 'svc:SVC-AAG', target_id: 'app:APP-001' });
   });
 
   it('accepts whatever prefix is configured in the entity type table', async () => {
     const app = makeApp({ db });
     // User-chosen prefix "foo-bar" with type name "Service"
     const typeId = seedEntityType(db, 'Service', 'foo-bar');
-    seedEntity(db, typeId, 'SVC-005', 'Payment Service');
+    seedEntity(db, typeId, 'SVC-AAG', 'Payment Service');
 
-    seedGraphNode(db, serverId, bankId, 'foo-bar:SVC-005', ['grounded', 'Service'], {
+    seedGraphNode(db, serverId, bankId, 'foo-bar:SVC-AAG', ['grounded', 'Service'], {
       display_name: 'Payment Service',
       provenance: { model_refs: [] },
     });
@@ -435,12 +435,12 @@ describe('POST /api/v1/entities/info', () => {
     const res = await makeRequest(app, {
       server_id: serverId,
       bank_id: bankId,
-      entity_ids: ['foo-bar:SVC-005'],
+      entity_ids: ['foo-bar:SVC-AAG'],
     });
 
     assert.equal(res.status, 200);
-    const info = res.body.entities['foo-bar:SVC-005'];
-    assert.equal(info.graph_node.id, 'foo-bar:SVC-005');
+    const info = res.body.entities['foo-bar:SVC-AAG'];
+    assert.equal(info.graph_node.id, 'foo-bar:SVC-AAG');
     assert.equal(info.catalog.type_name, 'Service');
   });
 });

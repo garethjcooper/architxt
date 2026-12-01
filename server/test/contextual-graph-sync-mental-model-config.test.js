@@ -22,8 +22,8 @@ function createDb() {
 
 const serverId = 1;
 const bankId = 'bank-1';
-const NODE_ID = 'svc-001';
-const EXT_ID = 'entity-summary-svc-001';
+const NODE_ID = 'svc-AAC';
+const EXT_ID = 'entity-summary-svc-AAC';
 
 function seedNodeWithRef(db, nodeId = NODE_ID, extId = EXT_ID, role = 'sys_entity_summary') {
   const scope = role === 'sys_entity_summary' || role === 'sys_entity_capabilities'
@@ -51,8 +51,10 @@ function makeRemoteModel(overrides = {}) {
   return {
     id: EXT_ID,
     name: 'Entity summary: Billing Service',
-    source_query: 'Summarize svc-001.',
+    source_query: 'Summarize svc-AAC.',
     max_tokens: 4096,
+    budget: 'mid',
+    fact_types: ['observation'],
     trigger: {
       mode: 'full',
       refresh_after_consolidation: false,
@@ -99,6 +101,8 @@ describe('syncContextualMentalModelConfig', () => {
           name: spec.name,
           source_query: composed,
           max_tokens: spec.max_tokens,
+          budget: 'mid',
+          fact_types: ['observation'],
           trigger: {
             mode: spec.refresh_mode,
             refresh_after_consolidation: spec.refresh_after_consolidation,
@@ -267,18 +271,18 @@ describe('syncContextualMentalModelConfig', () => {
     // locally with backticks but compare against a Hindsight-stored query without
     // them, causing source_query_differs every cycle. The fragment must match
     // Hindsight's normalized form.
-    upsertNode(db, serverId, bankId, 'svc:SVC-001', ['grounded', 'active'], { display_name: 'A' });
-    upsertNode(db, serverId, bankId, 'svc:SVC-002', ['grounded', 'active'], { display_name: 'B' });
-    upsertEdge(db, serverId, bankId, 'e1', 'svc:SVC-001', 'svc:SVC-002', null, {
+    upsertNode(db, serverId, bankId, 'svc:SVC-AAC', ['grounded', 'active'], { display_name: 'A' });
+    upsertNode(db, serverId, bankId, 'svc:SVC-AAD', ['grounded', 'active'], { display_name: 'B' });
+    upsertEdge(db, serverId, bankId, 'e1', 'svc:SVC-AAC', 'svc:SVC-AAD', null, {
       directed: false,
       labels: ['grounded'],
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-001|svc:SVC-002', role: 'sys_edge_context', scope: { source_id: 'svc:SVC-001', target_id: 'svc:SVC-002' }, attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD', role: 'sys_edge_context', scope: { source_id: 'svc:SVC-AAC', target_id: 'svc:SVC-AAD' }, attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
-    const localSpec = await deriveEdgeContextModel(db, { id: 'svc:SVC-001', displayName: 'A' }, { id: 'svc:SVC-002', displayName: 'B' });
+    const localSpec = await deriveEdgeContextModel(db, { id: 'svc:SVC-AAC', displayName: 'A' }, { id: 'svc:SVC-AAD', displayName: 'B' });
     const localComposed = await composeMentalModelPrompt(db, 'sys_edge_context', localSpec.source_query);
 
     const pushed = [];
@@ -286,10 +290,12 @@ describe('syncContextualMentalModelConfig', () => {
       listAllMentalModels: async () => ({
         success: true,
         mentalModels: [{
-          id: 'edge-ctx-svc:SVC-001|svc:SVC-002',
+          id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD',
           name: 'Edge context: A ↔ B',
           source_query: localComposed,
           max_tokens: localSpec.max_tokens,
+          budget: 'mid',
+          fact_types: ['observation'],
           trigger: {
             mode: localSpec.refresh_mode,
             refresh_after_consolidation: localSpec.refresh_after_consolidation,
@@ -315,14 +321,14 @@ describe('syncContextualMentalModelConfig', () => {
   });
 
   it('pushes updates for edge-ctx refs', async () => {
-    upsertNode(db, serverId, bankId, 'svc:SVC-001', ['grounded', 'active'], { display_name: 'A' });
-    upsertNode(db, serverId, bankId, 'svc:SVC-002', ['grounded', 'active'], { display_name: 'B' });
-    upsertEdge(db, serverId, bankId, 'e1', 'svc:SVC-001', 'svc:SVC-002', null, {
+    upsertNode(db, serverId, bankId, 'svc:SVC-AAC', ['grounded', 'active'], { display_name: 'A' });
+    upsertNode(db, serverId, bankId, 'svc:SVC-AAD', ['grounded', 'active'], { display_name: 'B' });
+    upsertEdge(db, serverId, bankId, 'e1', 'svc:SVC-AAC', 'svc:SVC-AAD', null, {
       directed: false,
       labels: ['grounded'],
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-001|svc:SVC-002', role: 'sys_edge_context', scope: { source_id: 'svc:SVC-001', target_id: 'svc:SVC-002' }, attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD', role: 'sys_edge_context', scope: { source_id: 'svc:SVC-AAC', target_id: 'svc:SVC-AAD' }, attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
     db.prepare("UPDATE mental_models SET mm_refresh_mode = 'delta' WHERE mm_template_role = 'sys_edge_context'").run();
@@ -331,10 +337,12 @@ describe('syncContextualMentalModelConfig', () => {
       listAllMentalModels: async () => ({
         success: true,
         mentalModels: [{
-          id: 'edge-ctx-svc:SVC-001|svc:SVC-002',
+          id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD',
           name: 'Edge context: A ↔ B',
           source_query: 'Flows.',
           max_tokens: 4096,
+          budget: 'mid',
+          fact_types: ['observation'],
           trigger: { mode: 'full', refresh_after_consolidation: false, exclude_mental_models: false, tags_match: 'all_strict' },
           tags: [],
           content: '',
@@ -356,43 +364,45 @@ describe('syncContextualMentalModelConfig', () => {
     // edge. An edge-ctx ref is attached to the grounded edge. A previous bug
     // rejected the ref because the pair included a candidate edge; now only the
     // grounded edge matters.
-    upsertNode(db, serverId, bankId, 'svc:SVC-001', ['grounded', 'active'], { display_name: 'A' });
-    upsertNode(db, serverId, bankId, 'svc:SVC-002', ['grounded', 'active'], { display_name: 'B' });
+    upsertNode(db, serverId, bankId, 'svc:SVC-AAC', ['grounded', 'active'], { display_name: 'A' });
+    upsertNode(db, serverId, bankId, 'svc:SVC-AAD', ['grounded', 'active'], { display_name: 'B' });
 
-    upsertEdge(db, serverId, bankId, 'grounded-1', 'svc:SVC-001', 'svc:SVC-002', null, {
+    upsertEdge(db, serverId, bankId, 'grounded-1', 'svc:SVC-AAC', 'svc:SVC-AAD', null, {
       directed: false,
       labels: ['grounded'],
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-001|svc:SVC-002', role: 'sys_edge_context', scope: { source_id: 'svc:SVC-001', target_id: 'svc:SVC-002' }, attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD', role: 'sys_edge_context', scope: { source_id: 'svc:SVC-AAC', target_id: 'svc:SVC-AAD' }, attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
-    upsertEdge(db, serverId, bankId, 'candidate-1', 'svc:SVC-001', 'svc:SVC-002', null, {
+    upsertEdge(db, serverId, bankId, 'candidate-1', 'svc:SVC-AAC', 'svc:SVC-AAD', null, {
       directed: false,
       labels: ['candidate'],
-      provenance: { source: 'discover', seed_id: 'svc:SVC-001', model_refs: [] },
+      provenance: { source: 'discover', seed_id: 'svc:SVC-AAC', model_refs: [] },
     });
 
     const ref = {
       role: 'sys_edge_context',
-      ext_id: 'edge-ctx-svc:SVC-001|svc:SVC-002',
-      scope: { source_id: 'svc:SVC-001', target_id: 'svc:SVC-002' },
+      ext_id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD',
+      scope: { source_id: 'svc:SVC-AAC', target_id: 'svc:SVC-AAD' },
     };
     const spec = await deriveSpecForRef(db, serverId, bankId, ref);
 
     assert.ok(spec, 'expected edge-ctx spec to be derived despite the candidate edge');
-    assert.equal(spec.ext_id, 'edge-ctx-svc:SVC-001|svc:SVC-002');
+    assert.equal(spec.ext_id, 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD');
 
     // Match the remote model to the template defaults so divergence is not triggered.
     const result = await syncContextualMentalModelConfig(db, serverId, bankId, {
       listAllMentalModels: async () => ({
         success: true,
         mentalModels: [{
-          id: 'edge-ctx-svc:SVC-001|svc:SVC-002',
+          id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD',
           name: spec.name,
           source_query: await composeMentalModelPrompt(db, 'sys_edge_context', spec.source_query),
           max_tokens: spec.max_tokens,
+          budget: 'mid',
+          fact_types: ['observation'],
           trigger: {
             mode: spec.refresh_mode,
             refresh_after_consolidation: spec.refresh_after_consolidation,
@@ -413,15 +423,15 @@ describe('syncContextualMentalModelConfig', () => {
   });
 
   it('drops edge-ctx ref when no grounded edge exists', async () => {
-    upsertNode(db, serverId, bankId, 'svc:SVC-001', ['grounded', 'active'], { display_name: 'A' });
-    upsertNode(db, serverId, bankId, 'svc:SVC-002', ['grounded', 'active'], { display_name: 'B' });
+    upsertNode(db, serverId, bankId, 'svc:SVC-AAC', ['grounded', 'active'], { display_name: 'A' });
+    upsertNode(db, serverId, bankId, 'svc:SVC-AAD', ['grounded', 'active'], { display_name: 'B' });
 
-    upsertEdge(db, serverId, bankId, 'candidate-1', 'svc:SVC-001', 'svc:SVC-002', null, {
+    upsertEdge(db, serverId, bankId, 'candidate-1', 'svc:SVC-AAC', 'svc:SVC-AAD', null, {
       directed: false,
       labels: ['candidate'],
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-001|svc:SVC-002', role: 'sys_edge_context', scope: { source_id: 'svc:SVC-001', target_id: 'svc:SVC-002' }, attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD', role: 'sys_edge_context', scope: { source_id: 'svc:SVC-AAC', target_id: 'svc:SVC-AAD' }, attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 

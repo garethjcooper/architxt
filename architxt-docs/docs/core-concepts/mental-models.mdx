@@ -24,6 +24,8 @@ The following fields are shown when you create or edit a mental model in the arc
 | **Exclude All Mental Models** | `exclude_all_mental_models` | Hide every other mental model from this one during refresh. | [Tags and visibility](https://hindsight.vectorize.io/developer/api/mental-models#tags-and-visibility) |
 | **Exclude List** | `exclude_mental_model_list` | Comma-separated list of other mental model IDs to exclude. | [Tags and visibility](https://hindsight.vectorize.io/developer/api/mental-models#tags-and-visibility) |
 | **Max Tokens** | `max_tokens` | Answer token budget. Allowed range: 1–8192. | [Structured output](https://hindsight.vectorize.io/developer/api/mental-models#structured-output) |
+| **Budget** | `budget` | Synthesis depth: `low`, `mid` (default), or `high`. |
+| **Fact Types** | `fact_types` | Fact categories the model may draw on: `world`, `experience`, `observation` (default: `observation` only). |
 | **Entity Template** | `is_template` | Derive one mental model per related entity. | |
 
 ### Refresh Mode
@@ -260,6 +262,7 @@ Divergence is checked on:
 - **Name**
 - Composed query vs Hindsight's source query
 - **Max Tokens**
+- **Budget** and **Fact Types** (compared inside Hindsight's `trigger`; an empty fact-type selection is stored as `null`, which Hindsight treats as all types)
 - **Refresh Mode**
 - **Refresh After Consolidation**
 - **Exclude All Mental Models**

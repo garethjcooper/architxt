@@ -48,18 +48,18 @@ describe('addContext discovery integration', () => {
 
   it('queues discover-ctx models for seeds but does not fetch candidates', async () => {
     seedEntities(db, [
-      { type: 'svc', entityId: 'SVC-005', name: 'Billing Service' },
-      { type: 'svc', entityId: 'SVC-006', name: 'Invoice Service' },
+      { type: 'svc', entityId: 'SVC-AAG', name: 'Billing Service' },
+      { type: 'svc', entityId: 'SVC-AAH', name: 'Invoice Service' },
     ]);
 
     const { upsertNode } = await import('../src/db/crud/contextual-graph.js');
-    upsertNode(db, serverId, 'Mozart-API', 'svc:SVC-005', ['canonical', 'active'], { display_name: 'Billing Service' });
-    upsertNode(db, serverId, 'Mozart-API', 'svc:SVC-006', ['canonical', 'active'], { display_name: 'Invoice Service' });
+    upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAG', ['canonical', 'active'], { display_name: 'Billing Service' });
+    upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAH', ['canonical', 'active'], { display_name: 'Invoice Service' });
 
     const fetchGraph = makeFetchGraph({
       nodes: [
-        { data: { id: 'h1', label: 'svc:SVC-005' } },
-        { data: { id: 'h2', label: 'svc:SVC-006' } },
+        { data: { id: 'h1', label: 'svc:SVC-AAG' } },
+        { data: { id: 'h2', label: 'svc:SVC-AAH' } },
       ],
       edges: [{ data: { source: 'h1', target: 'h2', weight: 1 } }] });
 
@@ -69,17 +69,17 @@ describe('addContext discovery integration', () => {
       return { success: true, composed: specs.map((s) => s.ext_id), pushed: [], unchanged: specs.map((s) => s.ext_id), failed: [] };
     };
 
-    const result = await addContext(db, serverId, 'Mozart-API', {
+    const result = await addContext(db, serverId, 'Demo-API', {
       fetchGraph,
       deployBatch,
-      seed_node_ids: ['svc:SVC-005'],
+      seed_node_ids: ['svc:SVC-AAG'],
             allowed_model_types: ['entity-summary', 'entity-capabilities', 'edge-ctx'],
  neighborhood: { top_k_neighbors: 5 },
       import_skeleton: false });
 
     assert.equal(result.success, true);
     assert.equal(result.queued.discover, 1);
-    assert.ok(queued.includes('discover-svc:SVC-005'));
+    assert.ok(queued.includes('discover-svc:SVC-AAG'));
     // No candidates were ingested during addContext.
     assert.equal(result.queued.entitySummary, 2);
     assert.equal(result.queued.entityCapabilities, 2);
@@ -88,14 +88,14 @@ describe('addContext discovery integration', () => {
 
   it('does not queue a second discover model for a seed that already has one', async () => {
     seedEntities(db, [
-      { type: 'svc', entityId: 'SVC-005', name: 'Billing Service' },
+      { type: 'svc', entityId: 'SVC-AAG', name: 'Billing Service' },
     ]);
 
     const { upsertNode } = await import('../src/db/crud/contextual-graph.js');
-    upsertNode(db, serverId, 'Mozart-API', 'svc:SVC-005', ['canonical', 'active'], { display_name: 'Billing Service' });
+    upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAG', ['canonical', 'active'], { display_name: 'Billing Service' });
 
     const fetchGraph = makeFetchGraph({
-      nodes: [{ data: { id: 'h1', label: 'svc:SVC-005' } }],
+      nodes: [{ data: { id: 'h1', label: 'svc:SVC-AAG' } }],
       edges: [] });
 
     const firstDeployed = [];
@@ -104,16 +104,16 @@ describe('addContext discovery integration', () => {
       return { success: true, composed: specs.map((s) => s.ext_id), pushed: specs.map((s) => s.ext_id), unchanged: [], failed: [] };
     };
 
-    await addContext(db, serverId, 'Mozart-API', {
+    await addContext(db, serverId, 'Demo-API', {
       fetchGraph,
       deployBatch: firstDeployBatch,
-      seed_node_ids: ['svc:SVC-005'],
+      seed_node_ids: ['svc:SVC-AAG'],
             allowed_model_types: ['entity-summary', 'entity-capabilities', 'edge-ctx'],
  neighborhood: { top_k_neighbors: 5 },
       import_skeleton: false });
 
-    const discoverExtId = firstDeployed.find((id) => id === 'discover-svc:SVC-005');
-    assert.equal(discoverExtId, 'discover-svc:SVC-005', 'first run should deploy deterministic discover model');
+    const discoverExtId = firstDeployed.find((id) => id === 'discover-svc:SVC-AAG');
+    assert.equal(discoverExtId, 'discover-svc:SVC-AAG', 'first run should deploy deterministic discover model');
 
     const secondQueued = [];
     const secondDeployBatch = async (_db, _serverId, _bankId, specs) => {
@@ -121,17 +121,17 @@ describe('addContext discovery integration', () => {
       return { success: true, composed: specs.map((s) => s.ext_id), pushed: [], unchanged: specs.map((s) => s.ext_id), failed: [] };
     };
 
-    const result = await addContext(db, serverId, 'Mozart-API', {
+    const result = await addContext(db, serverId, 'Demo-API', {
       fetchGraph,
       deployBatch: secondDeployBatch,
-      seed_node_ids: ['svc:SVC-005'],
+      seed_node_ids: ['svc:SVC-AAG'],
             allowed_model_types: ['entity-summary', 'entity-capabilities', 'edge-ctx'],
  neighborhood: { top_k_neighbors: 5 },
       import_skeleton: false });
 
     assert.equal(result.success, true);
     assert.equal(result.queued.discover, 0);
-    assert.ok(!secondQueued.includes('discover-svc:SVC-005'));
+    assert.ok(!secondQueued.includes('discover-svc:SVC-AAG'));
     // Real deploy path records provenance; mocks don't, so entity-summary re-queues
     // deterministically because the seed lacks a sys_entity_summary ref. This is a
     // test artifact; the behavior under real deployBatch is idempotent.
@@ -154,7 +154,7 @@ describe('fetchCandidatesFromModel', () => {
           id: 'invoice-gateway',
           summary: 'Invoice processing gateway',
           hypothesized_edges: [
-            { target: 'svc:SVC-005', type: 'depends-on', evidence: 'mem-001' },
+            { target: 'svc:SVC-AAG', type: 'depends-on', evidence: 'mem-001' },
           ] },
       ] });
 
@@ -166,18 +166,18 @@ describe('fetchCandidatesFromModel', () => {
           displayName: 'Invoice processing gateway',
           aliases: [],
           hypothesizedEdges: [
-            { target: 'svc:SVC-005', type: 'depends-on', evidence: 'mem-001' },
+            { target: 'svc:SVC-AAG', type: 'depends-on', evidence: 'mem-001' },
           ] },
       ] });
 
-    const result = await fetchCandidates(svrId, 'Mozart-API', 'discover-svc:SVC-005');
+    const result = await fetchCandidates(svrId, 'Demo-API', 'discover-svc:SVC-AAG');
 
     assert.equal(result.success, true);
     assert.equal(result.candidates.length, 1);
     assert.equal(result.candidates[0].id, 'invoice-gateway');
     assert.equal(result.candidates[0].displayName, 'Invoice processing gateway');
     assert.deepEqual(result.candidates[0].hypothesizedEdges, [
-      { target: 'svc:SVC-005', type: 'depends-on', evidence: 'mem-001' },
+      { target: 'svc:SVC-AAG', type: 'depends-on', evidence: 'mem-001' },
     ]);
   });
 
@@ -187,7 +187,7 @@ describe('fetchCandidatesFromModel', () => {
       error: 'Server 1 not found',
       code: 'FETCH_FAILED' });
 
-    const result = await fetchCandidates(svrId, 'Mozart-API', 'discover-svc:SVC-005');
+    const result = await fetchCandidates(svrId, 'Demo-API', 'discover-svc:SVC-AAG');
 
     assert.equal(result.success, false);
     assert.equal(result.code, 'FETCH_FAILED');
@@ -199,7 +199,7 @@ describe('fetchCandidatesFromModel', () => {
       error: 'discover-ctx content was not valid JSON',
       code: 'PARSE_FAILED' });
 
-    const result = await fetchCandidates(svrId, 'Mozart-API', 'discover-svc:SVC-005');
+    const result = await fetchCandidates(svrId, 'Demo-API', 'discover-svc:SVC-AAG');
 
     assert.equal(result.success, false);
     assert.equal(result.code, 'PARSE_FAILED');
@@ -217,26 +217,26 @@ describe('ingestCandidates', () => {
 
   it('merges discovered found: candidates into existing grounded nodes without deriving new specs', async () => {
     const { upsertNode, listNodes, getNode } = await import('../src/db/crud/contextual-graph.js');
-    upsertNode(db, serverId, 'Mozart-API', 'mozart-api', ['grounded', 'active'], {
-      display_name: 'Mozart API',
-      aliases: ['Mozart API'],
+    upsertNode(db, serverId, 'Demo-API', 'demo-api', ['grounded', 'active'], {
+      display_name: 'Demo API',
+      aliases: ['Demo API'],
     });
-    upsertNode(db, serverId, 'Mozart-API', 'subscriber', ['grounded', 'active'], {
+    upsertNode(db, serverId, 'Demo-API', 'subscriber', ['grounded', 'active'], {
       display_name: 'Subscriber',
       aliases: ['Subscriber'],
     });
 
     const candidates = [
       {
-        id: 'found:mozart-api',
-        summary: 'Mozart API',
+        id: 'found:demo-api',
+        summary: 'Demo API',
         hypothesized_edges: [
           { target: 'subscriber', type: 'sends', evidence: 'mem-001' },
         ] },
     ];
 
-    const existingNodes = listNodes(db, serverId, 'Mozart-API', { limit: 10000 }).data;
-    const result = await ingestCandidates(db, serverId, 'Mozart-API', 'subscriber', candidates, { existingNodes });
+    const existingNodes = listNodes(db, serverId, 'Demo-API', { limit: 10000 }).data;
+    const result = await ingestCandidates(db, serverId, 'Demo-API', 'subscriber', candidates, { existingNodes });
 
     assert.equal(result.success, true);
     assert.equal(result.upserted.nodes.length, 0);
@@ -244,17 +244,17 @@ describe('ingestCandidates', () => {
     assert.equal(result.entity.length, 0);
     assert.equal(result.edge.length, 0);
 
-    const foundNode = getNode(db, serverId, 'Mozart-API', 'found:mozart-api').data;
+    const foundNode = getNode(db, serverId, 'Demo-API', 'found:demo-api').data;
     assert.equal(foundNode, null);
   });
 
   it('upserts candidate nodes/edges without deriving entity/edge-ctx specs', async () => {
     seedEntities(db, [
-      { type: 'svc', entityId: 'SVC-005', name: 'Billing Service' },
+      { type: 'svc', entityId: 'SVC-AAG', name: 'Billing Service' },
     ]);
 
     const { upsertNode, listNodes } = await import('../src/db/crud/contextual-graph.js');
-    upsertNode(db, serverId, 'Mozart-API', 'svc:SVC-005', ['canonical', 'active'], {
+    upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAG', ['canonical', 'active'], {
       display_name: 'Billing Service' });
 
     const candidates = [
@@ -262,12 +262,12 @@ describe('ingestCandidates', () => {
         id: 'candidate:payment-bridge',
         summary: 'Payment Bridge',
         hypothesized_edges: [
-          { target: 'svc:SVC-005', type: 'depends-on', evidence: 'mem-001' },
+          { target: 'svc:SVC-AAG', type: 'depends-on', evidence: 'mem-001' },
         ] },
     ];
 
-    const existingNodes = listNodes(db, serverId, 'Mozart-API', { limit: 10000 }).data;
-    const result = await ingestCandidates(db, serverId, 'Mozart-API', 'svc:SVC-005', candidates, { existingNodes });
+    const existingNodes = listNodes(db, serverId, 'Demo-API', { limit: 10000 }).data;
+    const result = await ingestCandidates(db, serverId, 'Demo-API', 'svc:SVC-AAG', candidates, { existingNodes });
 
     assert.equal(result.success, true);
     assert.equal(result.entity.length, 0);

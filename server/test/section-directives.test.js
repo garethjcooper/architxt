@@ -38,14 +38,14 @@ describe('parseSectionDirectives', () => {
   });
 
   it('parses a diagram-only block and derives topic from name and type', () => {
-    const result = parseSectionDirectives('#diagram\n#diagram-name test1\n#diagram-type erDiagram\nICMS ||--|| Singleview : dataflow\n#end');
+    const result = parseSectionDirectives('#diagram\n#diagram-name test1\n#diagram-type erDiagram\nAcmeCore ||--|| RatingSys : dataflow\n#end');
     assert.equal(result.intentText, 'test1 (erDiagram)');
     assert.equal(result.sectionFocus?.narrative, undefined);
     const diagrams = result.sectionFocus?.diagram;
     assert.equal(diagrams.length, 1);
     assert.equal(diagrams[0].name, 'test1');
     assert.equal(diagrams[0].type, 'erDiagram');
-    assert.equal(diagrams[0].content, 'ICMS ||--|| Singleview : dataflow');
+    assert.equal(diagrams[0].content, 'AcmeCore ||--|| RatingSys : dataflow');
   });
 
   it('parses a table-only block and derives topic from name', () => {
@@ -130,10 +130,10 @@ describe('parseSectionDirectives', () => {
   });
 
   it('ignores inline single-line directive blocks', () => {
-    const raw = 'what is ICMS #diagram #diagram-name Seq #diagram-type sequenceDiagram Alice->>Bob: Hello #end explain';
+    const raw = 'what is AcmeCore #diagram #diagram-name Seq #diagram-type sequenceDiagram Alice->>Bob: Hello #end explain';
     const result = parseSectionDirectives(raw);
     // Inline blocks are not recognized because each keyword must start on its own line.
-    assert.equal(result.intentText, 'what is ICMS #diagram #diagram-name Seq #diagram-type sequenceDiagram Alice->>Bob: Hello #end explain');
+    assert.equal(result.intentText, 'what is AcmeCore #diagram #diagram-name Seq #diagram-type sequenceDiagram Alice->>Bob: Hello #end explain');
     assert.equal(result.sectionFocus?.diagram, undefined);
   });
 

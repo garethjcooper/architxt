@@ -35,6 +35,8 @@ interface PageShellProps {
   activeTab?: string;
   onTabChange?: (value: string) => void;
   loading?: boolean;
+  /** Tighten the gap between the page header and the content (default false). */
+  compactHeader?: boolean;
   children: ReactNode;
 }
 
@@ -47,6 +49,7 @@ export function PageShell({
   activeTab,
   onTabChange,
   loading = false,
+  compactHeader = false,
   children,
 }: PageShellProps) {
   const countText = loading
@@ -61,7 +64,7 @@ export function PageShell({
         {subtitle && <p className="text-foreground-faint mt-2">{subtitle}</p>}
       </div>
 
-      <div className="mt-4 flex flex-col flex-1 min-h-0">
+      <div className={`${compactHeader ? 'mt-1' : 'mt-4'} flex flex-col flex-1 min-h-0`}>
         {/* Tabs */}
         {tabs && tabs.length > 0 && activeTab && onTabChange && (
           <div className="border-b border-on-dark/15">

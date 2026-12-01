@@ -4,6 +4,7 @@ import { useState, useCallback } from 'react';
 import { Plus, X, Trash2, Pencil } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Dialog,
   DialogContent,
@@ -58,7 +59,7 @@ interface CuratedPageTabsProps {
   onSelect: (tabId: string) => void;
   onSelectCuratedPage: (stepId: number) => void;
   onCreateCuratedPage: (title: string) => Promise<void>;
-  onRenameCuratedPage: (stepId: number, title: string) => Promise<void>;
+  onRenameCuratedPage: (stepId: number, title: string, description?: string | null) => Promise<void>;
   onDeleteCuratedPage: (stepId: number) => Promise<void>;
   onCloseTab: (tabId: string, kind: TabKind, isEmpty: boolean) => void;
   onCloseAllViews?: () => void;
@@ -77,7 +78,7 @@ export function CuratedPageTabs({
   onCloseAllViews,
 }: CuratedPageTabsProps) {
   const [confirmDelete, setConfirmDelete] = useState<{ stepId: number; title: string } | null>(null);
-  const [renamingPage, setRenamingPage] = useState<{ stepId: number; title: string } | null>(null);
+  const [renamingPage, setRenamingPage] = useState<{ stepId: number; title: string; description: string } | null>(null);
 
   const activeCuratedTab = tabs.find((t) => t.id === activeTabId && t.kind === 'curated' && t.stepId != null);
 
@@ -96,9 +97,12 @@ export function CuratedPageTabs({
       setRenamingPage(null);
       return;
     }
-    await onRenameCuratedPage(renamingPage.stepId, next);
+    const page = curatedPages.find((p) => p.id === renamingPage.stepId);
+    const nextDesc = renamingPage.description.trim();
+    const descChanged = (nextDesc || null) !== (page?.description ?? null);
+    await onRenameCuratedPage(renamingPage.stepId, next, descChanged ? (nextDesc || null) : undefined);
     setRenamingPage(null);
-  }, [renamingPage, onRenameCuratedPage]);
+  }, [renamingPage, curatedPages, onRenameCuratedPage]);
 
   const handleConfirmDelete = useCallback(async () => {
     if (!confirmDelete) return;
@@ -199,11 +203,12 @@ export function CuratedPageTabs({
           type="button"
           onClick={() => {
             if (!activeCuratedTab?.stepId) return;
-            setRenamingPage({ stepId: activeCuratedTab.stepId, title: activeCuratedTab.label });
+            const page = curatedPages.find((p) => p.id === activeCuratedTab.stepId);
+            setRenamingPage({ stepId: activeCuratedTab.stepId, title: activeCuratedTab.label, description: page?.description ?? '' });
           }}
           disabled={!activeCuratedTab}
           className="h-6 w-6 inline-flex items-center justify-center rounded bg-surface-panel border border-border-default text-foreground-faint hover:bg-surface-panel hover:text-foreground-default disabled:opacity-30 transition-colors"
-          title="Rename active page"
+          title="Edit active page"
         >
           <Pencil className="h-3.5 w-3.5" />
         </button>
@@ -245,26 +250,49 @@ export function CuratedPageTabs({
         <Dialog open={!!renamingPage} onOpenChange={(open) => !open && setRenamingPage(null)}>
           <DialogContent showCloseButton={false} className="max-w-md">
             <DialogHeader>
-              <DialogTitle>Rename curated page</DialogTitle>
+              <DialogTitle>Edit curated page</DialogTitle>
             </DialogHeader>
-            <Input
-              value={renamingPage.title}
-              onChange={(e) => setRenamingPage({ ...renamingPage, title: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  void handleConfirmRename();
-                } else if (e.key === 'Escape') {
-                  setRenamingPage(null);
-                }
-              }}
-              autoFocus
-            />
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="rename-page-title">Title</Label>
+                <Input
+                  id="rename-page-title"
+                  value={renamingPage.title}
+                  onChange={(e) => setRenamingPage({ ...renamingPage, title: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleConfirmRename();
+                    } else if (e.key === 'Escape') {
+                      setRenamingPage(null);
+                    }
+                  }}
+                  autoFocus
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="rename-page-desc">Description (optional)</Label>
+                <Input
+                  id="rename-page-desc"
+                  value={renamingPage.description}
+                  onChange={(e) => setRenamingPage({ ...renamingPage, description: e.target.value })}
+                  placeholder="What is this page for?"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleConfirmRename();
+                    } else if (e.key === 'Escape') {
+                      setRenamingPage(null);
+                    }
+                  }}
+                />
+              </div>
+            </div>
             <DialogFooter showCloseButton={false}>
               <Button variant="outline" onClick={() => setRenamingPage(null)}>
                 Cancel
               </Button>
-              <Button onClick={() => void handleConfirmRename()}>Save</Button>
+              <Button onClick={() => void handleConfirmRename()} disabled={!renamingPage.title.trim()}>Save</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

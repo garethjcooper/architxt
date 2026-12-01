@@ -17,6 +17,7 @@ const sidebars: SidebarsConfig = {
         'getting-started/quick-start',
       ],
     },
+    'monitoring',
     {
       type: 'category',
       label: 'Core Concepts',
@@ -35,7 +36,6 @@ const sidebars: SidebarsConfig = {
       collapsed: false,
       items: [
         'workspace/overview',
-        'workspace/chat',
         'workspace/contextual-data',
         'workspace/reflect-queries-and-session-items',
         'workspace/preview-and-curated-pages',
@@ -49,7 +49,7 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
-      label: 'Context Patches',
+      label: 'Context Graph',
       collapsed: false,
       items: ['context-patches/overview', 'context-patches/graph', 'context-patches/candidates', 'context-patches/mental-models', 'context-patches/sync-jobs', 'context-patches/bank-graph-settings'],
     },
@@ -70,6 +70,17 @@ const sidebars: SidebarsConfig = {
         'trace-profiles/sequence-mining',
         'trace-profiles/profile-modal',
         'trace-profiles/api-routes',
+      ],
+    },
+    {
+      type: 'category',
+      label: 'MCP Server',
+      collapsed: false,
+      items: [
+        'mcp-server/overview',
+        'mcp-server/mcp-server-tools',
+        'mcp-server/mcp-server-async',
+        'mcp-server/mcp-server-protocol',
       ],
     },
   ],

@@ -50,14 +50,14 @@ describe('contextual graph template models', () => {
   });
 
   it('derives an entity-summary model from a node', async () => {
-    const spec = await deriveEntitySummaryModel(db, { id: 'svc-001', displayName: 'Billing Service' });
+    const spec = await deriveEntitySummaryModel(db, { id: 'svc-AAC', displayName: 'Billing Service' });
 
-    assert.equal(spec.ext_id, 'entity-summary-svc-001');
+    assert.equal(spec.ext_id, 'entity-summary-svc-AAC');
     assert.equal(spec.name, 'Entity summary: Billing Service');
     assert.equal(spec.role, 'sys_entity_summary');
-    assert.ok(spec.source_query.includes('svc-001'));
+    assert.ok(spec.source_query.includes('svc-AAC'));
     assert.ok(spec.source_query.includes('Billing Service'));
-    assert.equal(spec.refresh_mode, 'full');
+    assert.equal(spec.refresh_mode, 'delta');
     assert.equal(spec.refresh_after_consolidation, false);
     assert.equal(spec.exclude_all_mental_models, true);
     assert.equal(spec.max_tokens, 8192);
@@ -65,14 +65,14 @@ describe('contextual graph template models', () => {
   });
 
   it('derives an entity-capabilities model from a node', async () => {
-    const spec = await deriveEntityCapabilitiesModel(db, { id: 'svc-001', displayName: 'Billing Service' });
+    const spec = await deriveEntityCapabilitiesModel(db, { id: 'svc-AAC', displayName: 'Billing Service' });
 
-    assert.equal(spec.ext_id, 'entity-capabilities-svc-001');
+    assert.equal(spec.ext_id, 'entity-capabilities-svc-AAC');
     assert.equal(spec.name, 'Entity capabilities: Billing Service');
     assert.equal(spec.role, 'sys_entity_capabilities');
-    assert.ok(spec.source_query.includes('svc-001'));
+    assert.ok(spec.source_query.includes('svc-AAC'));
     assert.ok(spec.source_query.includes('Billing Service'));
-    assert.equal(spec.refresh_mode, 'full');
+    assert.equal(spec.refresh_mode, 'delta');
     assert.equal(spec.exclude_all_mental_models, true);
     assert.equal(spec.max_tokens, 8192);
     assert.equal(spec.tags_match_mode, 'any');
@@ -81,29 +81,29 @@ describe('contextual graph template models', () => {
   it('derives an edge context model from source and target nodes', async () => {
     const spec = await deriveEdgeContextModel(
       db,
-      { id: 'svc-001', displayName: 'Billing Service' },
-      { id: 'svc-002', displayName: 'Payment API' }
+      { id: 'svc-AAC', displayName: 'Billing Service' },
+      { id: 'svc-AAD', displayName: 'Payment API' }
     );
 
-    assert.equal(spec.ext_id, 'edge-ctx-svc-001|svc-002');
+    assert.equal(spec.ext_id, 'edge-ctx-svc-AAC|svc-AAD');
     assert.equal(spec.name, 'Edge context: Billing Service ↔ Payment API');
     assert.equal(spec.role, 'sys_edge_context');
-    assert.ok(spec.source_query.includes('svc-001'));
+    assert.ok(spec.source_query.includes('svc-AAC'));
     assert.ok(spec.source_query.includes('Payment API'));
-    assert.equal(spec.refresh_mode, 'full');
+    assert.equal(spec.refresh_mode, 'delta');
     assert.equal(spec.exclude_all_mental_models, true);
     assert.equal(spec.max_tokens, 8192);
     assert.equal(spec.tags_match_mode, 'any');
   });
 
   it('derives a discover model from a seed node', async () => {
-    const spec = await deriveDiscoverContextModel(db, { id: 'svc-001', displayName: 'Billing Service' }, []);
+    const spec = await deriveDiscoverContextModel(db, { id: 'svc-AAC', displayName: 'Billing Service' }, []);
 
-    assert.equal(spec.ext_id, 'discover-svc-001');
+    assert.equal(spec.ext_id, 'discover-svc-AAC');
     assert.equal(spec.name, 'Discover around Billing Service');
     assert.equal(spec.role, 'sys_discovery_context');
-    assert.ok(spec.source_query.includes('svc-001'));
-    assert.equal(spec.refresh_mode, 'full');
+    assert.ok(spec.source_query.includes('svc-AAC'));
+    assert.equal(spec.refresh_mode, 'delta');
     assert.equal(spec.exclude_all_mental_models, true);
     assert.equal(spec.max_tokens, 8192);
     assert.equal(spec.tags_match_mode, 'any');

@@ -1,10 +1,11 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { PageShell } from '@/app/components/page-shell';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Plus, Trash2, Server as ServerIcon, Activity, Loader2, CheckCircle, XCircle, RefreshCw, TableIcon, Network } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { Plus, Trash2, Server as ServerIcon, Activity, Loader2, CheckCircle, XCircle, RefreshCw, TableIcon, Network, Search, X } from 'lucide-react';
 import { serversApi } from '@/lib/api/client';
 import { familyClass } from '@/lib/status-badge';
 import { useMultiSelect } from '@/hooks/useMultiSelect';
@@ -29,6 +30,17 @@ export default function ServersPage() {
   const [healthStatus, setHealthStatus] = useState<Record<number, { status: 'ok' | 'error'; message: string; data?: any } | null>>({});
   const [checkingHealth, setCheckingHealth] = useState<Set<number>>(new Set());
   const [freeze, setFreeze] = useState(false);
+  const [search, setSearch] = useState('');
+
+  const filteredServers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return servers;
+    return servers.filter(
+      (s) =>
+        s.name?.toLowerCase().includes(q) ||
+        s.base_url?.toLowerCase().includes(q)
+    );
+  }, [servers, search]);
 
   // Multi-select hook
   const { selected, toggleSelection, toggleAll, clearSelection, isAllSelected } = useMultiSelect(servers);
@@ -114,6 +126,25 @@ export default function ServersPage() {
     >
       {/* Action buttons */}
       <div className="flex items-center gap-2 mb-2">
+        <div className="relative flex-1 max-w-xs">
+          <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-foreground-subtle" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search name or URL…"
+            className="h-8 pl-7 pr-7 text-xs rounded-full bg-surface-card border-2 border-border-default text-foreground-default placeholder:text-foreground-placeholder focus-visible:border-focus-ring focus-visible:ring-2 focus-visible:ring-focus-ring-subtle"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-foreground-subtle hover:text-foreground-default"
+              title="Clear search"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
         <Button
           onClick={() => handleCheckHealth()}
           disabled={selected.size === 0 || checkingHealth.size > 0}
@@ -193,7 +224,7 @@ export default function ServersPage() {
                 </td>
               </tr>
             ) : (
-              servers.map((server) => (
+              filteredServers.map((server) => (
                 <tr
                   key={server.id}
                   className={`border-b border-border-subtle transition-colors cursor-pointer ${
@@ -216,6 +247,14 @@ export default function ServersPage() {
                     ) : (
                       <span className="text-foreground-placeholder text-xs">-</span>
                     )}
+                    {server.mcp_default ? (
+                      <span
+                        className="ml-1.5 inline-flex px-2 py-0.5 rounded text-[10px] bg-badge-success-bg text-badge-success-fg border border-badge-success-bd"
+                        title={server.mcp_default_bank ? `MCP default (bank: ${server.mcp_default_bank})` : 'MCP default server'}
+                      >
+                        MCP{server.mcp_default_bank ? ` · ${server.mcp_default_bank}` : ''}
+                      </span>
+                    ) : null}
                   </td>
                   <td className="py-1.5 px-4 text-xs text-foreground-faint">
                     {server.base_url}

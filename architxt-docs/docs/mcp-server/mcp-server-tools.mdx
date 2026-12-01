@@ -1,0 +1,109 @@
+---
+sidebar_position: 2
+---
+
+# Tools and the Exploration Ladder
+
+The MCP server exposes **21 query tools** on `POST /mcp` plus two manage tools on `POST /mcp/manage`, and three resources on the query endpoint. Tool descriptions are the primary guidance surface: each one names when to use it, its place in the workflow, and its tuning knobs. The server `instructions` and the `architxt://workflow` resource define the required answer sequence (below).
+
+## The answer workflow (required sequence)
+
+```
+PHASE A — gather what is already known (all local, sub-100ms):
+  A1. search_entities            — resolve entities in the question to node ids
+  A2. get_entity_graph / find_paths (+ list_synthesis_templates to learn what the graph holds)
+  A3. list_context_artifacts entities=[ids from A1] → get_context_artifact format=content — stored artifacts for related entities. ALWAYS pass entities: omit = unscoped dump of the whole bank (resolved_entities=null flags a dropped scope)
+  A4. get_memory / resolve_memory_evidence / get_chunk — ground specific claims via evidence ids
+DECISION 1: enough to answer? YES → answer now (cite mental-model ext_ids / memory ids). NO → Phase B.
+PHASE B — ask ONCE with a narrow question (optionally AQL-structured) targeting the named gaps (async handle → get_operation).
+DECISION 2: enough now? YES → answer. NO → formulate the deeper question but ASK THE USER first.
+```
+
+Rules: never call `ask` before Phase A; never call it twice without user approval; graph node selection happens in `search_entities`/`get_entity_graph`, not inside `query` text.
+
+## Tool reference
+
+### Discovery and catalogs (query endpoint, local, sub-100ms)
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `list_servers` | — | Configured Hindsight servers incl. MCP defaults |
+| `list_banks` | `server_id` | Banks on a server |
+| `list_edge_types` | — | `edge_types` catalog: name, description, ArchiMate mapping — valid values for `find_paths.edge_types` |
+| `list_entity_types` | — | `entity_types` catalog: name, description, id prefix — interprets node `labels` |
+| `list_synthesis_templates` | `role` optional | Synthesis template catalog — the shapes `list_context_artifacts kind=synthesis` can return (role, ext_id pattern, AQL source query, max_tokens, refresh mode) |
+| `list_context_artifacts` | `entities[]`, `kinds[]` optional | Stored context artifacts (synthesis / query_result / view / curated_page) linked to graph entities; rows carry ids to read with `get_context_artifact` and a `description` where one is set. `kind=view` rows also carry `group_id`/`group` (the view's view group) |
+
+### Workspaces / sessions and curated pages (local writes, sub-100ms)
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `list_sessions` | — | Research sessions (workspaces) in scope: id, title, status, `description` when set, scope entity ids |
+| `create_session` | `title` | Create a workspace; optional `description`, `scope_entity_ids` — returns the session id for `save_curated_page` |
+| `update_session` | `session_id` | Partial patch — `title` and/or `description` (empty string clears); status/scope changes are parked |
+| `delete_session` | `session_id`, `confirm: true` | Permanently deletes the workspace and cascades its steps/pages — rejected without `confirm: true` |
+| `save_curated_page` | `session_id`, `title`, `sections[]` | Save ask sections as a curated page; optional `description` shown in `list_context_artifacts kind=curated_page` |
+
+### Views and view groups (local writes, sub-100ms)
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `save_view` | `name`, `nodes[]` | Create a view from canonical graph refs; optional `description`, `diagram_type`, `group_id` (`vg:<uuid>` — omit to file under the default "Views WIP" group). Returns `view:<uuid>` |
+| `update_view` | `view_id` | Patch a view — `name`, `description`, `diagram_type`, `group_id` (move between groups), or replacement `graph` |
+| `delete_view` | `view_id`, `confirm: true` | Permanently deletes one view and cascade-deletes its timeline snapshots — rejected without `confirm: true`; for whole groups use `delete_view_group` |
+| `arrange_view` | `view_id`, `mode` | Layout: `auto` (server ELK), `manual` positions, or `viewport` |
+| `list_view_groups` | — | View groups in scope, ids as `vg:<uuid>`, with optional `description` per group |
+| `save_view_group` | `name` | Create a view group (optional `description`, like workspaces) — returns `vg:<uuid>` |
+| `update_view_group` | `group_id` | Rename a group and/or set its `description` (empty string clears); move *views* with `update_view group_id` instead |
+| `delete_view_group` | `group_id`, `confirm: true` | Permanently deletes the group and **cascade-deletes its views** (same convention as workspaces) — rejected without `confirm: true` |
+
+### Manage endpoint (`POST /mcp/manage`)
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `health` | — | `{status, timestamp}`; use first to confirm reachability |
+| `list_documents` | — | Ingested documents, newest first, optional status filter |
+
+### Local contextual graph (sub-100ms, no Hindsight call)
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `search_entities` | `query` | Matching graph nodes by id / display name / alias fragment |
+| `search_edges` | `query` | Matching graph edges by id / type / label / endpoint fragment; optional `edge_types` whitelist, `detail=full` adds evidence + synthesis pointers |
+| `get_entity_graph` | `entity` | Neighborhood around an entity; `depth` 1–2. `detail=summary` (default) = nodes only; `detail=skeleton` = nodes + weighted Hindsight co-occurrence edges only, sorted by weight desc with optional `min_weight` (~13KB vs ~142KB full — relevance-ranked, the recommended shape); `detail=with_graph` = all typed edges (largest payload) |
+| `find_paths` | `from`, `to` | Shortest paths between two entities (BFS, `max_depth` 1–4, `max_paths` 1–10), optional `edge_types` whitelist; each hop carries edge type, label, and evidence ids |
+
+### Ask and synthesis (the LLM-costly tool)
+
+| Tool | Required args | Notes |
+|---|---|---|
+| `ask` | `question` (plain NL or AQL) | Ask architxt anything beyond the local graph/mental models: searches stored knowledge, synthesizes, returns the UnifiedEnvelope (narrative/graph/tables/diagrams + evidence). **Async** — see [Async operations](./mcp-server-async). Knobs: `budget` (low/mid/high), `max_tokens` (default 4096), `fact_types`, `exclude_mental_models` (default false). See the `aql://grammar` resource. |
+| `get_context_artifact` | `artifact_id` | One stored artifact by id from `list_context_artifacts`; uniform read across kinds — `synthesis` serves mental-model content from Hindsight (storage GET, always content-only ~5KB; there is **no raw mode** — the full payload is 300KB+ and breaks MCP clients that truncate large results), `query_result`/`curated_page` return the saved step's UnifiedEnvelope locally, `view` returns snapshot metadata (rendered diagram in the UI). `detail=metadata` omits the envelope; `detail=provenance` returns synthesis derivation metadata (source_query, trigger, based_on evidence ids) instead of the envelope |
+
+### Evidence grounding (storage GETs, sub-100ms)
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `get_memory` | `memory_id` | One memory; `detail=summary` (fact text) or `full` (+ `chunk_id`, `document_id`) |
+| `get_chunk` | `chunk_id` | Raw source chunk text (server-scoped, no bank) |
+| `resolve_memory_evidence` | `memory_ids` | Batch-resolves ids to source documents/chunks; `max_memory_ids` (default 10), `include_chunks=false` default keeps payload to ids/indexes |
+
+### Async operations
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `get_operation` | `operation_id` | Status + result/error of a tracked operation |
+| `list_operations` | — | Recent `mcp:*` operations for the scope, `limit` bounded |
+
+## Resources
+
+| URI | Content |
+|---|---|
+| `architxt://workflow` | The required answer workflow: Phase A local gathering → Decision 1 → one targeted `ask` → Decision 2 → ask before deeper analysis |
+| `aql://grammar` | Compact reference for the Architxt Query Language used by `ask` |
+| `architxt://envelope` | UnifiedEnvelope schema — output shape of `ask` and mental models, and how evidence ids trace to source memories |
+
+## Enums vs catalogs
+
+- **Closed, code-owned vocabularies** are JSON-schema `enum`s on the tool input (`detail`, `budget`, `format`, `mode`, `tags_match`, fact `types`) — they appear in `tools/list` and cannot be set to invalid values.
+- **Data-driven vocabularies** (edge types, entity types) are *not* hardcoded enums because the valid set lives in the database and changes without a deploy. Callers learn them from the `list_edge_types` / `list_entity_types` tools; the consuming tool description says so explicitly (unknown `edge_types` filter values are silently dropped).

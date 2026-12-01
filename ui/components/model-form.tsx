@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -39,9 +40,12 @@ interface ModelFormProps {
     exclude_all_mental_models: boolean;
     exclude_mental_model_list?: string;
     max_tokens: number;
+    budget: 'low' | 'mid' | 'high';
+    fact_types: string[];
     tags_match_mode: 'all_strict' | 'any_strict' | 'all' | 'any' | 'exact';
     is_template: boolean;
     template_role?: string;
+    viewp_description?: string | null;
   }) => Promise<void>;
   onCancel: () => void;
   submitLabel: string;
@@ -63,12 +67,15 @@ export function ModelForm({ initial, mode, templateRoles, availableEntities = []
   const isSystemTemplate = initial?.is_system_template ?? false;
 
   const [sourceQuery, setSourceQuery] = useState(initial?.source_query ?? '');
+  const [description, setDescription] = useState(initial?.viewp_description ?? '');
   const [refreshMode, setRefreshMode] = useState<'full' | 'delta'>(initial?.refresh_mode ?? 'full');
   const [refreshAfterConsolidation, setRefreshAfterConsolidation] = useState(initial?.refresh_after_consolidation ?? false);
   const [excludeAll, setExcludeAll] = useState(initial?.exclude_all_mental_models ?? false);
   const [excludeList, setExcludeList] = useState(initial?.exclude_mental_model_list ?? '');
   const [maxTokens, setMaxTokens] = useState(initial?.max_tokens?.toString() ?? '2048');
   const [maxTokensError, setMaxTokensError] = useState<string | null>(null);
+  const [budget, setBudget] = useState<'low' | 'mid' | 'high'>(initial?.budget ?? 'mid');
+  const [factTypes, setFactTypes] = useState<string[]>(initial?.fact_types ?? ['observation']);
   const [tagsMatchMode, setTagsMatchMode] = useState<'all_strict' | 'any_strict' | 'all' | 'any' | 'exact'>(initial?.tags_match_mode ?? 'all_strict');
   const [isTemplate, setIsTemplate] = useState(initial?.is_template ?? false);
   const [templateRole, setTemplateRole] = useState(initial?.template_role || '');
@@ -229,9 +236,12 @@ export function ModelForm({ initial, mode, templateRoles, availableEntities = []
         exclude_all_mental_models: excludeAll,
         exclude_mental_model_list: excludeList.trim() || undefined,
         max_tokens: maxTokensValidation.value,
+        budget,
+        fact_types: factTypes,
         tags_match_mode: tagsMatchMode,
         is_template: effectiveIsTemplate,
         template_role: templateRole === USER_ENTITY_DERIVED_ROLE ? templateRole : templateRole || undefined,
+        viewp_description: description.trim() || null,
       });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to save mental model');
@@ -374,6 +384,19 @@ export function ModelForm({ initial, mode, templateRoles, availableEntities = []
         />
       </div>
 
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <Label htmlFor="mm-description" className="text-xs uppercase text-foreground-subtle font-medium">Description</Label>
+        </div>
+        <textarea
+          id="mm-description"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="What this model's patches contain and which question they answer (shown to MCP callers)"
+          className={`${inputClass} w-full min-h-0 h-[68px] resize-y`}
+        />
+      </div>
+
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-2">
           <Label htmlFor="mm-template-role" className="text-xs uppercase text-foreground-subtle font-medium">Template Role</Label>
@@ -435,6 +458,42 @@ export function ModelForm({ initial, mode, templateRoles, availableEntities = []
             checked={refreshAfterConsolidation}
             onCheckedChange={(v) => setRefreshAfterConsolidation(!!v)}
           />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <Label htmlFor="mm-budget" className="text-xs uppercase text-foreground-subtle font-medium">Budget</Label>
+          <select
+            id="mm-budget"
+            value={budget}
+            onChange={(e) => setBudget(e.target.value as 'low' | 'mid' | 'high')}
+            className="w-full h-10 rounded-lg border border-border-strong bg-surface-card px-3 text-sm text-foreground-default focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none"
+          >
+            <option value="low">Low</option>
+            <option value="mid">Mid</option>
+            <option value="high">High</option>
+          </select>
+          <p className="text-[10px] text-foreground-subtle">Synthesis depth when this model runs</p>
+        </div>
+        <div className="space-y-2">
+          <Label className="text-xs uppercase text-foreground-subtle font-medium">Fact Types</Label>
+          <div className="flex flex-wrap items-center gap-3 border border-border-default rounded-lg p-3">
+            {['world', 'experience', 'observation'].map((t) => (
+              <label key={t} className="inline-flex items-center gap-1.5 text-xs text-foreground-faint cursor-pointer">
+                <Checkbox
+                  checked={factTypes.includes(t)}
+                  onCheckedChange={(checked) =>
+                    setFactTypes((prev) =>
+                      checked === true ? [...prev, t] : prev.filter((x) => x !== t)
+                    )
+                  }
+                />
+                {t}
+              </label>
+            ))}
+          </div>
+          <p className="text-[10px] text-foreground-subtle">Fact categories the model may draw on</p>
         </div>
       </div>
 

@@ -87,7 +87,7 @@ describe('composeMentalModelPrompt', () => {
       db.pragma('foreign_keys = ON');
       ensureSchema(db);
 
-      const topic = 'What are the architectural capabilities for ExampleSystem (COM-001)?';
+      const topic = 'What are the architectural capabilities for ExampleSystem (COM-AAA)?';
       for (const mode of NON_CONTEXTUAL_MODES) {
         const prompt = await composeMentalModelPrompt(db, mode, topic);
         assert.ok(
@@ -116,7 +116,7 @@ describe('composeMentalModelPrompt', () => {
       ensureSchema(db);
 
       const topic = [
-        '[[Singleview (Company:COM-001)]].',
+        '[[RatingSys (Company:COM-AAA)]].',
         '#table',
         '#table-name Capabilities',
         'Return the major architectural capabilities of the entity with columns: name, responsibility, purpose, business_capability_mapping, evidence.',
@@ -151,16 +151,16 @@ describe('formatFocusVariable', () => {
   it('preserves entity labels but strips bracket tags in diagram focus', () => {
     const result = formatFocusVariable([
       {
-        name: 'System [[Singleview (Company:COM-001)]] context',
+        name: 'System [[RatingSys (Company:COM-AAA)]] context',
         type: 'flowchart',
-        content: 'Show [[Singleview (Company:COM-001)]] generating reports',
+        content: 'Show [[RatingSys (Company:COM-AAA)]] generating reports',
       },
     ]);
     assert.ok(!result.includes('[['), 'result should not contain entity bracket tags');
-    assert.ok(!result.includes('(Company:COM-001)'), 'result should strip parenthetical IDs');
-    assert.ok(!result.includes('(COM-001)'), 'result should strip any parenthetical ID');
+    assert.ok(!result.includes('(Company:COM-AAA)'), 'result should strip parenthetical IDs');
+    assert.ok(!result.includes('(COM-AAA)'), 'result should strip any parenthetical ID');
     assert.ok(result.includes('System'), 'result should keep non-entity words');
-    assert.ok(result.includes('Singleview'), 'result should preserve entity label');
+    assert.ok(result.includes('RatingSys'), 'result should preserve entity label');
     assert.ok(result.includes('context'), 'result should keep non-entity words');
     assert.ok(result.includes('generating reports'), 'result should keep directive content words');
   });

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { LayoutTemplate, LayoutPanelLeft, Map as MapIcon, MessageSquare } from 'lucide-react';
+import { LayoutTemplate, LayoutPanelLeft, Map as MapIcon, MessageSquare, Pencil, Plus, Trash2, Loader2, FolderOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import { PageShell } from '@/app/components/page-shell';
 import { CardContent } from '@/components/ui/card';
@@ -15,9 +15,13 @@ import { mergeGraphs } from '@/lib/envelope-merge';
 import { CuratedPageEnvelope } from '@/app/workspace/_components/curated-page-editor';
 import { usePersistentServerBank } from '@/lib/use-persistent-server-bank';
 import { ConfirmDialog } from '@/components/confirm-dialog';
-import { serversApi, viewsApi } from '@/lib/api/client';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { serversApi, viewsApi, viewGroupsApi } from '@/lib/api/client';
 import { createLogger } from '@/lib/logger';
-import type { View } from '@/lib/types';
+import type { View, ViewGroup } from '@/lib/types';
 import type { SelectorBank } from '@/app/research-shared/server-bank-selectors';
 import { cn } from '@/lib/utils';
 import { Panel, PanelContent, ResizeHandle } from '@/app/workspace/_components/panel-layout';
@@ -43,17 +47,35 @@ import type { UnifiedEnvelope } from '@/lib/api/client';
 
 const logger = createLogger('ViewsPage');
 
+function formatGroupDate(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
 export default function ViewsPage() {
   const [servers, setServers] = useState<any[]>([]);
   const [banks, setBanks] = useState<SelectorBank[]>([]);
   const [loadingServers, setLoadingServers] = useState(true);
   const [loadingBanks, setLoadingBanks] = useState(false);
   const [views, setViews] = useState<View[]>([]);
+  const [viewGroups, setViewGroups] = useState<ViewGroup[]>([]);
   const [tabs, setTabs] = useState<ViewTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>('');
   const tabsHydratedRef = useRef(false);
   const pendingViewIdFromUrl = useRef<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [mcpAssist, setMcpAssist] = useState(false);
+  const [manualSaving, setManualSaving] = useState(false);
+  const mcpAssistRef = useRef(false);
+  const pendingUpdatesRef = useRef<{ graph?: View['graph']; layout?: View['layout'] } | null>(null);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [loadingViews, setLoadingViews] = useState(true);
   const [layoutOptions, setLayoutOptions] = useState<LayoutOptions>(DEFAULT_LAYOUT_OPTIONS);
   const [routingTunables, setRoutingTunables] = useState<RoutingTunables>(DEFAULT_ROUTING_TUNABLES);
@@ -89,6 +111,14 @@ export default function ViewsPage() {
     setTopK(value);
   }, []);
   const [deletingTabIds, setDeletingTabIds] = useState<string[]>([]);
+  // Active view group (workspace-style group selector in the page toolbar).
+  const [activeGroupId, setActiveGroupId] = useState<string>('');
+  const [groupActionLoading, setGroupActionLoading] = useState(false);
+  const [confirmGroupDelete, setConfirmGroupDelete] = useState(false);
+  const [groupDialogOpen, setGroupDialogOpen] = useState(false);
+  const [groupDialogEditing, setGroupDialogEditing] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupDesc, setNewGroupDesc] = useState('');
   const editorRef = useRef<ViewEditorHandle | null>(null);
   const graphContainerRef = useRef<HTMLDivElement | null>(null);
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
@@ -575,6 +605,17 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
     async (updates: { graph?: View['graph']; layout?: View['layout'] }) => {
       if (!serverId || !bankId || !activeView) return;
 
+      // MCP assist mode: don't auto-save on every change (external MCP edits
+      // would be clobbered). Stash locally; the manual Save button persists.
+      if (mcpAssistRef.current) {
+        pendingUpdatesRef.current = {
+          graph: updates.graph ?? pendingUpdatesRef.current?.graph,
+          layout: updates.layout ?? pendingUpdatesRef.current?.layout,
+        };
+        setHasUnsavedChanges(true);
+        return;
+      }
+
       setSaving(true);
       try {
         const result = await viewsApi.update(serverId, bankId, activeView.id, updates);
@@ -590,6 +631,51 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
     },
     [serverId, bankId, activeView]
   );
+
+  const handleMcpAssistChange = useCallback((on: boolean) => {
+    mcpAssistRef.current = on;
+    setMcpAssist(on);
+    if (!on) {
+      // Turning assist off discards the stashed (unsaved) changes.
+      pendingUpdatesRef.current = null;
+      setHasUnsavedChanges(false);
+    }
+  }, []);
+
+  const handleManualSave = useCallback(async () => {
+    if (!serverId || !bankId || !activeView) return;
+    const pending = pendingUpdatesRef.current;
+    if (!pending || (!pending.graph && !pending.layout)) return;
+    setManualSaving(true);
+    try {
+      const result = await viewsApi.update(serverId, bankId, activeView.id, pending);
+      setViews((prev) =>
+        prev.map((v) => (v.id === result.id ? { ...v, ...pending } : v))
+      );
+      pendingUpdatesRef.current = null;
+      setHasUnsavedChanges(false);
+    } catch (err) {
+      logger.error('Failed to save view', err);
+      toast.error('Failed to save view changes');
+    } finally {
+      setManualSaving(false);
+    }
+  }, [serverId, bankId, activeView]);
+
+  // MCP assist mode: poll the active view every 5s so external (MCP) changes
+  // appear live; unsaved local stashes are kept, not overwritten.
+  useEffect(() => {
+    if (!mcpAssist || !serverId || !bankId || !activeView) return;
+    const interval = setInterval(async () => {
+      try {
+        const fresh = await viewsApi.get(serverId, bankId, activeView.id);
+        setViews((prev) => prev.map((v) => (v.id === fresh.id ? fresh : v)));
+      } catch (err) {
+        logger.error('Failed to refresh view', err);
+      }
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [mcpAssist, serverId, bankId, activeView?.id]);
   const handleResetControls = useCallback(() => {
     setLayoutOptions(DEFAULT_LAYOUT_OPTIONS);
     setRoutingTunables(DEFAULT_ROUTING_TUNABLES);
@@ -737,6 +823,8 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
     try {
       const list = await viewsApi.list(serverId, bankId);
       setViews(list);
+      const groups = await viewGroupsApi.list(serverId, bankId);
+      setViewGroups(groups);
 
       // Update labels of open tabs to match latest names.
       setTabs((prev) => {
@@ -771,6 +859,7 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
   useEffect(() => {
     tabsHydratedRef.current = false;
     setViews([]);
+    setViewGroups([]);
     setTabs([]);
     setActiveTabId('');
     if (typeof window !== 'undefined') {
@@ -785,7 +874,10 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
   const handleCreateView = async (name: string) => {
     if (!serverId || !bankId) return;
     try {
-      const { id } = await viewsApi.create(serverId, bankId, { name });
+      // New views land in the group selected in the page toolbar when one is
+      // active, otherwise in the default "Views WIP" group when it exists.
+      const targetGroup = activeGroup ?? viewGroups.find((g) => g.name === 'Views WIP') ?? viewGroups[0];
+      const { id } = await viewsApi.create(serverId, bankId, { name, group_id: targetGroup?.id ?? null });
       toast.success('View created');
       await loadViews();
       setTabs((prev) => {
@@ -824,11 +916,14 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
     });
   }, [activeTabId]);
 
-  const handleRenameView = useCallback(async (tab: ViewTab, nextLabel: string) => {
+  const handleRenameView = useCallback(async (tab: ViewTab, nextLabel: string, nextDescription?: string | null) => {
     if (!serverId || !bankId || !tab.viewId) return;
     try {
-      await viewsApi.update(serverId, bankId, tab.viewId, { name: nextLabel });
-      toast.success('View renamed');
+      await viewsApi.update(serverId, bankId, tab.viewId, {
+        name: nextLabel,
+        ...(nextDescription !== undefined ? { description: nextDescription } : {}),
+      });
+      toast.success('View updated');
       await loadViews();
       setTabs((prev) =>
         prev.map((t) => (t.id === tab.id ? { ...t, label: nextLabel } : t))
@@ -869,6 +964,87 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
     }
   }, [serverId, bankId, activeTabId, loadViews, deletingTabIds]);
 
+  const activeGroup = useMemo(
+    () => viewGroups.find((g) => g.id === activeGroupId) ?? null,
+    [viewGroups, activeGroupId]
+  );
+
+  // Keep the active group selection valid as groups load/change; default to
+  // the "Views WIP" group when present (same default new views land in).
+  useEffect(() => {
+    if (viewGroups.length === 0) return;
+    if (activeGroupId && viewGroups.some((g) => g.id === activeGroupId)) return;
+    const fallback = viewGroups.find((g) => g.name === 'Views WIP') ?? viewGroups[0];
+    if (fallback) setActiveGroupId(fallback.id);
+  }, [viewGroups, activeGroupId]);
+
+  const handleSelectGroup = useCallback((groupId: string) => {
+    setActiveGroupId(groupId);
+  }, []);
+
+  const handleOpenCreateGroup = useCallback(() => {
+    setNewGroupName('');
+    setNewGroupDesc('');
+    setGroupDialogEditing(false);
+    setGroupDialogOpen(true);
+  }, []);
+
+  const handleOpenEditGroup = useCallback(() => {
+    if (!activeGroup) return;
+    setNewGroupName(activeGroup.name);
+    setNewGroupDesc(activeGroup.description ?? '');
+    setGroupDialogEditing(true);
+    setGroupDialogOpen(true);
+  }, [activeGroup]);
+
+  const handleGroupDialogConfirm = useCallback(async () => {
+    if (!serverId || !bankId) return;
+    const name = newGroupName.trim();
+    if (!name) return;
+    setGroupActionLoading(true);
+    try {
+      if (groupDialogEditing && activeGroup) {
+        const desc = newGroupDesc.trim();
+        const descChanged = (desc || null) !== (activeGroup.description ?? null);
+        await viewGroupsApi.update(serverId, bankId, activeGroup.id, {
+          name,
+          ...(descChanged ? { description: desc || null } : {}),
+        });
+        toast.success('Group updated');
+      } else {
+        const { id } = await viewGroupsApi.create(serverId, bankId, { name, ...(newGroupDesc.trim() ? { description: newGroupDesc.trim() } : {}) });
+        setActiveGroupId(id);
+        toast.success('Group created');
+      }
+      await loadViews();
+      setGroupDialogOpen(false);
+      setGroupDialogEditing(false);
+    } catch (err) {
+      logger.error('Failed to save view group', err);
+      toast.error(`Failed to save group: ${String(err instanceof Error ? err.message : String(err))}`);
+    } finally {
+      setGroupActionLoading(false);
+    }
+  }, [serverId, bankId, groupDialogEditing, activeGroup, newGroupName, newGroupDesc, loadViews]);
+
+  const handleConfirmDeleteGroup = useCallback(async () => {
+    if (!serverId || !bankId || !activeGroup) return;
+    setGroupActionLoading(true);
+    try {
+      const deletedId = activeGroup.id;
+      await viewGroupsApi.delete(serverId, bankId, deletedId);
+      toast.success('Group deleted — its views were deleted too');
+      await loadViews();
+      setActiveGroupId((prev) => (prev === deletedId ? '' : prev));
+      setConfirmGroupDelete(false);
+    } catch (err) {
+      logger.error('Failed to delete view group', err);
+      toast.error('Failed to delete group');
+    } finally {
+      setGroupActionLoading(false);
+    }
+  }, [serverId, bankId, activeGroup, loadViews]);
+
   const pageToolbar = (
     <div className="flex items-center gap-2 justify-between w-full">
       <div className="flex items-center gap-2">
@@ -882,6 +1058,26 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
           loadingBanks={loadingBanks}
           disabled={loadingServers}
         />
+        <div className="flex items-center gap-2">
+          <FolderOpen className="h-4 w-4 text-foreground-subtle" />
+          <select
+            value={activeGroupId}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (value) handleSelectGroup(value);
+            }}
+            disabled={!serverId || !bankId || viewGroups.length === 0}
+            className="h-8 rounded-md border border-border-default bg-surface-card px-2.5 text-sm text-foreground-muted focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none disabled:opacity-50 min-w-[10rem]"
+            title="Active view group"
+          >
+            <option value="">{viewGroups.length === 0 ? 'No groups' : 'Select group...'}</option>
+            {viewGroups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {formatGroupDate(g.created_at)}{formatGroupDate(g.created_at) ? ' - ' : ''}{g.name}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
         <button
@@ -910,14 +1106,41 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
         >
           <MessageSquare className="h-4 w-4" />
         </button>
+        <button
+          type="button"
+          onClick={handleOpenEditGroup}
+          disabled={activeGroup == null}
+          className="h-7 w-7 inline-flex items-center justify-center rounded bg-surface-panel border border-border-default text-foreground-faint hover:bg-surface-panel hover:text-foreground-default disabled:opacity-30 transition-colors"
+          title="Edit selected group"
+        >
+          <Pencil className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setConfirmGroupDelete(true)}
+          disabled={activeGroup == null}
+          className="h-7 w-7 inline-flex items-center justify-center rounded bg-surface-panel border border-border-default text-destructive-fg hover:bg-destructive-bg-hover hover:border-destructive-bd disabled:opacity-30 transition-colors"
+          title="Delete selected group"
+        >
+          <Trash2 className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={handleOpenCreateGroup}
+          disabled={groupActionLoading || !serverId || !bankId}
+          className="h-7 w-7 inline-flex items-center justify-center rounded bg-surface-panel border border-border-default text-foreground-faint hover:bg-surface-panel hover:text-foreground-default disabled:opacity-30 transition-colors"
+          title="Add group"
+        >
+          {groupActionLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+        </button>
       </div>
     </div>
   );
 
   return (
-    <PageShell title="Views">
+    <PageShell title="Views" compactHeader>
       <div className="flex flex-col flex-1 min-h-0 h-full gap-2">
-        <div className="px-1 py-2">{pageToolbar}</div>
+        <div className="px-1">{pageToolbar}</div>
 
         <div ref={mainRowRef} className="flex-1 min-h-0 flex">
           {/* Column 1: Entities */}
@@ -948,6 +1171,7 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
               tabs={tabs}
               activeTabId={activeTabId}
               views={views}
+              activeGroupId={activeGroupId || undefined}
               deletingTabIds={deletingTabIds}
               layoutOptions={layoutOptions}
               routingTunables={routingTunables}
@@ -981,18 +1205,19 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
               onRename={handleRenameView}
               onDelete={handleDeleteView}
               onToggleTimeline={() => editorRef.current?.toggleTimeline()}
-              onDeleteNotes={() => editorRef.current?.deleteSelectedNotes()}
               onFind={handleFindSelected}
               onUndo={() => editorRef.current?.undo()}
               onRedo={() => editorRef.current?.redo()}
               onSendToWorkspace={handleSendViewToWorkspace}
-              canDeleteNotes={
-                selectedItems.nodeIds.length > 0 || selectedItems.edgeIds.length > 0
-              }
               canFind={selectedItems.nodeIds.length > 0 || selectedItems.edgeIds.length > 0}
               canUndo={historyState.canUndo}
               canRedo={historyState.canRedo}
               hasWorkspaceSession={!!activeSession}
+              mcpAssist={mcpAssist}
+              onMcpAssistChange={handleMcpAssistChange}
+              onManualSave={handleManualSave}
+              manualSaving={manualSaving}
+              hasUnsavedChanges={hasUnsavedChanges}
             />
 
             <CardContent className="flex-1 min-h-0 p-0 relative" ref={graphContainerRef}>
@@ -1071,6 +1296,102 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
         cancelLabel="Cancel"
         onConfirm={handleConfirmMerge}
       />
+
+      <ConfirmDialog
+        open={confirmGroupDelete}
+        onOpenChange={setConfirmGroupDelete}
+        title="Delete view group?"
+        description={
+          activeGroup
+            ? `Delete "${activeGroup.name}"? All views in this group are deleted too. This cannot be undone.`
+            : ''
+        }
+        onConfirm={() => void handleConfirmDeleteGroup()}
+        variant="destructive"
+        confirmLabel={groupActionLoading ? 'Deleting...' : 'Delete'}
+      />
+
+      <Dialog
+        open={groupDialogOpen}
+        onOpenChange={(open) => {
+          setGroupDialogOpen(open);
+          if (!open) setGroupDialogEditing(false);
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-semibold text-foreground-default">
+              {groupDialogEditing ? 'Edit View Group' : 'Create View Group'}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-6 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="group-name" className="text-xs uppercase text-foreground-subtle font-medium">
+                Group name
+              </Label>
+              <Input
+                id="group-name"
+                value={newGroupName}
+                onChange={(e) => setNewGroupName(e.target.value)}
+                placeholder="View group"
+                className="!rounded-lg !border !border-border-strong !bg-transparent !text-foreground-default !placeholder:text-foreground-subtle focus:!border-focus-ring focus:!ring-2 focus:!ring-focus-ring-subtle"
+                style={{
+                  '--tw-ring-color': 'var(--focus-ring)',
+                  '--tw-ring-opacity': '0.4',
+                } as React.CSSProperties}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleGroupDialogConfirm();
+                  }
+                }}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="group-desc" className="text-xs uppercase text-foreground-subtle font-medium">
+                Description (optional)
+              </Label>
+              <Input
+                id="group-desc"
+                value={newGroupDesc}
+                onChange={(e) => setNewGroupDesc(e.target.value)}
+                placeholder="What is this group for?"
+                className="!rounded-lg !border !border-border-strong !bg-transparent !text-foreground-default !placeholder:text-foreground-subtle focus:!border-focus-ring focus:!ring-2 focus:!ring-focus-ring-subtle"
+                style={{
+                  '--tw-ring-color': 'var(--focus-ring)',
+                  '--tw-ring-opacity': '0.4',
+                } as React.CSSProperties}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleGroupDialogConfirm();
+                  }
+                }}
+              />
+            </div>
+            <div className="flex justify-end gap-3 pt-4 border-t border-border-default">
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setGroupDialogOpen(false);
+                  setGroupDialogEditing(false);
+                }}
+                className="text-foreground-faint hover:text-foreground-default hover:bg-surface-card"
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={() => void handleGroupDialogConfirm()}
+                disabled={groupActionLoading || !newGroupName.trim()}
+                className="bg-accent-primary-bd-hover hover:bg-accent-primary-fg text-foreground-default disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+              >
+                {groupActionLoading && <Loader2 className="h-4 w-4 animate-spin" />}
+                {groupDialogEditing ? 'Save' : 'Create'}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <WorkspacePagePicker
         open={workspacePickerOpen}

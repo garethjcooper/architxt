@@ -1,6 +1,7 @@
 import { dbExec } from '../../utils/db-helpers.js';
 import { stmt } from '../../cache.js';
 import { getRoleScopeMap, isKnownTemplateRole } from '../../db/crud/template-roles.js';
+import { parseFactTypes } from '../../db/crud/mental-models.js';
 
 export const CONTEXTUAL_GRAPH_ROLES = {
   entitySummary: 'sys_entity_summary',
@@ -68,6 +69,8 @@ export async function deriveEntitySummaryModel(db, node) {
     name: substituteTemplateFields(template.name, values),
     source_query: substituteTemplateFields(template.source_query, values),
     max_tokens: template.max_tokens,
+    budget: template.budget,
+    fact_types: template.fact_types,
     refresh_mode: template.refresh_mode,
     refresh_after_consolidation: template.refresh_after_consolidation,
     exclude_all_mental_models: template.exclude_all_mental_models,
@@ -97,6 +100,8 @@ export async function deriveEntityCapabilitiesModel(db, node) {
     name: substituteTemplateFields(template.name, values),
     source_query: substituteTemplateFields(template.source_query, values),
     max_tokens: template.max_tokens,
+    budget: template.budget,
+    fact_types: template.fact_types,
     refresh_mode: template.refresh_mode,
     refresh_after_consolidation: template.refresh_after_consolidation,
     exclude_all_mental_models: template.exclude_all_mental_models,
@@ -126,6 +131,8 @@ export async function deriveEdgeContextModel(db, sourceNode, targetNode) {
     name: substituteTemplateFields(template.name, values),
     source_query: substituteTemplateFields(template.source_query, values),
     max_tokens: template.max_tokens,
+    budget: template.budget,
+    fact_types: template.fact_types,
     refresh_mode: template.refresh_mode,
     refresh_after_consolidation: template.refresh_after_consolidation,
     exclude_all_mental_models: template.exclude_all_mental_models,
@@ -155,6 +162,8 @@ export async function deriveDiscoverContextModel(db, seedNode, neighbors = []) {
     name: substituteTemplateFields(template.name, values),
     source_query: substituteTemplateFields(template.source_query, values),
     max_tokens: template.max_tokens,
+    budget: template.budget,
+    fact_types: template.fact_types,
     refresh_mode: template.refresh_mode,
     refresh_after_consolidation: template.refresh_after_consolidation,
     exclude_all_mental_models: template.exclude_all_mental_models,
@@ -193,6 +202,8 @@ export async function deriveContextualModelSpec(db, role, scopeType, values) {
     name: substituteTemplateFields(template.name, values),
     source_query: substituteTemplateFields(template.source_query, values),
     max_tokens: template.max_tokens,
+    budget: template.budget,
+    fact_types: template.fact_types,
     refresh_mode: template.refresh_mode,
     refresh_after_consolidation: template.refresh_after_consolidation,
     exclude_all_mental_models: template.exclude_all_mental_models,
@@ -237,6 +248,8 @@ function normalizeTemplateRow(row) {
     role: row.mm_template_role,
     is_template: row.mm_is_template === 'true',
     max_tokens: row.mm_max_tokens,
+    budget: row.mm_budget,
+    fact_types: parseFactTypes(row.mm_fact_types),
     refresh_mode: row.mm_refresh_mode,
     refresh_after_consolidation: row.mm_refresh_after_consolidation === 'true',
     exclude_all_mental_models: row.mm_exclude_all_mental_models === 'true',

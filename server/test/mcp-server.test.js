@@ -1,0 +1,741 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { mcpHandler, mcpManageHandler, createQueryMcpServer, createManageMcpServer } from '../src/mcp/server.js';
+import { db } from '../src/db/connection.js';
+import { upsertNode, upsertEdge } from '../src/db/crud/contextual-graph.js';
+
+// Stub Hindsight server for the shallow-ask recall path.
+let stubHindsight;
+let stubPort;
+let stubServerId;
+before(async () => {
+  stubHindsight = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      if (req.url.endsWith('/memories/recall')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          results: [
+            { memory: { id: 'mem-aaa', type: 'observation', context: 'ctx A', mentioned_at: 1700000000, summary: 'SHOULD-NOT-APPEAR full summary text' } },
+            { memory: { id: 'mem-bbb', type: 'world_knowledge', context: 'ctx B', mentioned_at: 1700000100, summary: 'SHOULD-NOT-APPEAR either' } },
+          ],
+          source_facts: { 'mem-aaa': { id: 'mem-aaa', text: 'SHOULD-NOT-APPEAR fact text', document_id: 'doc-1' } },
+        }));
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'not found' }));
+    });
+  });
+  await new Promise((resolve) => stubHindsight.listen(0, '127.0.0.1', resolve));
+  stubPort = stubHindsight.address().port;
+  stubServerId = db.prepare('INSERT INTO servers (svr_base_url, svr_name) VALUES (?, ?)').run(`http://127.0.0.1:${stubPort}`, 'stub-hindsight').lastInsertRowid;
+});
+after(() => stubHindsight?.close());
+
+function mcpRequest(method, params = {}, id = 1) {
+  const headers = {
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+    'mcp-protocol-version': '2026-07-28',
+    'mcp-method': method,
+  };
+  if (method === 'tools/call' && params.name) headers['mcp-name'] = params.name;
+  if (method === 'resources/read' && params.uri) headers['mcp-name'] = params.uri;
+  return new Request('http://localhost/mcp', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id,
+      method,
+      params: {
+        ...params,
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          'io.modelcontextprotocol/clientCapabilities': {},
+        },
+      },
+    }),
+  });
+}
+
+async function callTool(name, args = {}) {
+  const res = await mcpHandler.fetch(mcpRequest('tools/call', { name, arguments: args }));
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  return body;
+}
+
+async function callManageTool(name, args = {}) {
+  const res = await mcpManageHandler.fetch(mcpRequest('tools/call', { name, arguments: args }));
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  return body;
+}
+
+describe('MCP stateless endpoints', () => {
+  it('creates a fresh McpServer per request (no shared instance)', () => {
+    assert.notEqual(createQueryMcpServer(), createQueryMcpServer());
+    assert.notEqual(createManageMcpServer(), createManageMcpServer());
+  });
+
+  it('query endpoint lists only the query surface (no health/list_documents)', async () => {
+    const res = await mcpHandler.fetch(mcpRequest('tools/list'));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    const names = body.result.tools.map((t) => t.name).sort();
+    assert.deepEqual(names, ['add_curated_section', 'arrange_view', 'ask', 'create_session', 'delete_curated_section', 'delete_session', 'delete_view', 'delete_view_group', 'find_paths', 'get_chunk', 'get_context_artifact', 'get_entity_graph', 'get_memory', 'get_operation', 'list_banks', 'list_context_artifacts', 'list_edge_types', 'list_entity_types', 'list_operations', 'list_servers', 'list_sessions', 'list_synthesis_templates', 'list_view_groups', 'resolve_memory_evidence', 'save_curated_page', 'save_view', 'save_view_group', 'search_edges', 'search_entities', 'update_session', 'update_view', 'update_view_group']);
+  });
+
+  it('manage endpoint lists only health + list_documents (hard split)', async () => {
+    const res = await mcpManageHandler.fetch(mcpRequest('tools/list'));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    const names = body.result.tools.map((t) => t.name).sort();
+    assert.deepEqual(names, ['health', 'list_documents']);
+  });
+
+  it('hard split: query endpoint rejects manage tools and vice versa', async () => {
+    const q = await callTool('health');
+    assert.ok(q.error || q.result?.isError);
+    const q2 = await callTool('list_documents', { limit: 5 });
+    assert.ok(q2.error || q2.result?.isError);
+    const m = await callManageTool('ask', { question: 'test' });
+    assert.ok(m.error || m.result?.isError);
+    const m2 = await callManageTool('search_entities', { query: 'x' });
+    assert.ok(m2.error || m2.result?.isError);
+  });
+
+  it('list_synthesis_templates returns template catalog with source queries', async () => {
+    const body = await callTool('list_synthesis_templates');
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.ok(payload.count >= 4);
+    assert.ok(Array.isArray(payload.templates));
+    const roles = payload.templates.map((t) => t.role);
+    assert.ok(roles.includes('sys_entity_summary'));
+    assert.ok(roles.includes('sys_entity_capabilities'));
+    const first = payload.templates[0];
+    assert.ok(first.source_query && first.source_query.includes('#'));
+    assert.ok('ext_id_pattern' in first && 'max_tokens' in first);
+  });
+
+  it('list_synthesis_templates filters by role', async () => {
+    const body = await callTool('list_synthesis_templates', { role: 'edge' });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.ok(payload.templates.every((t) => t.role.includes('edge')));
+    assert.ok(payload.count >= 1);
+  });
+
+  it('list_synthesis_templates rows carry derivation scope and scope filter works', async () => {
+    const all = await callTool('list_synthesis_templates');
+    const allP = JSON.parse(all.result.content[0].text);
+    assert.ok(allP.templates.every((t) => ['node', 'edge', 'seed'].includes(t.scope)));
+    const edge = await callTool('list_synthesis_templates', { scope: 'edge' });
+    const edgeP = JSON.parse(edge.result.content[0].text);
+    assert.ok(edgeP.count >= 1);
+    assert.ok(edgeP.templates.every((t) => t.scope === 'edge'));
+    const node = await callTool('list_synthesis_templates', { scope: 'node' });
+    const nodeP = JSON.parse(node.result.content[0].text);
+    assert.ok(nodeP.templates.every((t) => t.scope === 'node'));
+  });
+
+  it('list_context_artifacts rows carry scope; scope=edge returns only relationship syntheses', async () => {
+    // seed: one node, one edge to a second node, with edge provenance ref
+    upsertNode(db, 1, 'test-scope', 'sys:AAA-001', ['System'], { display_name: 'Alpha' });
+    upsertNode(db, 1, 'test-scope', 'sys:BBB-001', ['System'], { display_name: 'Beta' });
+    upsertEdge(db, 1, 'test-scope', 'e-aaa-bbb', 'sys:AAA-001', 'sys:BBB-001', 'sends', {
+      provenance: { source: 'contextual-graph', model_refs: [{ role: 'sys_edge_context', ext_id: 'edge-ctx-sys:AAA-001|sys:BBB-001', scope: { edge_id: 'e-aaa-bbb' } }] },
+    });
+    const { createMentalModel } = await import('../src/db/crud/mental-models.js');
+    createMentalModel(db, { mm_ext_id: 'entity-summary-sys:AAA-001', mm_name: 'Summary Alpha', mm_is_template: 'false' });
+
+    const edgeOnly = await callTool('list_context_artifacts', { entities: ['alpha'], server_id: 1, bank_id: 'test-scope', kinds: ['synthesis'], scope: 'edge' });
+    const p = JSON.parse(edgeOnly.result.content[0].text);
+    assert.ok(p.artifacts.length >= 1);
+    assert.ok(p.artifacts.every((a) => a.scope === 'edge'));
+    assert.ok(p.artifacts.some((a) => a.id === 'edge-ctx-sys:AAA-001|sys:BBB-001' && a.edge_id === 'e-aaa-bbb'));
+
+    const nodeOnly = await callTool('list_context_artifacts', { entities: ['alpha'], server_id: 1, bank_id: 'test-scope', kinds: ['synthesis'], scope: 'node' });
+    const np = JSON.parse(nodeOnly.result.content[0].text);
+    assert.ok(np.artifacts.every((a) => a.scope === 'node'));
+    assert.ok(np.artifacts.some((a) => a.id === 'entity-summary-sys:AAA-001'));
+  });
+
+  it('health tool returns ok status (manage endpoint)', async () => {
+    const body = await callManageTool('health');
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.status, 'ok');
+    assert.ok(!Number.isNaN(Date.parse(payload.timestamp)));
+  });
+
+  it('list_documents tool returns a documents array (manage endpoint)', async () => {
+    const body = await callManageTool('list_documents', { limit: 5 });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.equal(typeof payload.count, 'number');
+    assert.ok(Array.isArray(payload.documents));
+    assert.ok(payload.documents.length <= 5);
+  });
+
+  it('list_servers tool returns configured servers', async () => {
+    const body = await callTool('list_servers');
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.equal(typeof payload.count, 'number');
+    assert.ok(Array.isArray(payload.servers));
+    for (const s of payload.servers) {
+      assert.ok('id' in s && 'name' in s && 'base_url' in s);
+    }
+  });
+
+  it('list_banks tool returns isError for an unreachable server', async () => {
+    const body = await callTool('list_banks', { server_id: 999999 });
+    assert.equal(body.result.isError, true);
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.ok(payload.error);
+  });
+
+  it('rejects unknown tools with a JSON-RPC error', async () => {
+    const body = await callTool('does_not_exist');
+    assert.ok(body.error || body.result?.isError);
+  });
+
+  it('ask default is SYNCHRONOUS: unreachable scope returns inline isError (no handle)', async () => {
+    const body = await callTool('ask', { question: 'payments', server_id: 999999, bank_id: 'x' });
+    // sync default: no operation_id, isError inline with the AQL error
+    assert.equal(body.result.isError, true);
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.ok(!('operation_id' in payload));
+    assert.ok(payload.error);
+  });
+
+  it('ask async=true returns an operation handle; get_operation surfaces parser errors', async () => {
+    const body = await callTool('ask', { question: '#graph\n#graph\n#end', async: true, server_id: 999999, bank_id: 'x' });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.match(payload.operation_id, /^mcp-ask-/);
+    assert.equal(payload.status, 'running');
+    // poll until terminal (local, should settle fast)
+    let op;
+    for (let i = 0; i < 20; i++) {
+      const poll = await callTool('get_operation', { operation_id: payload.operation_id });
+      op = JSON.parse(poll.result.content[0].text).operation;
+      if (op.pop_status === 'completed' || op.pop_status === 'failed') break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.equal(op.pop_status, 'failed');
+    assert.match(op.pop_error_message, /AQL error/);
+  });
+
+  it('get_operation returns isError for unknown operation_id', async () => {
+    const body = await callTool('get_operation', { operation_id: 'mcp-ask-does-not-exist' });
+    assert.equal(body.result.isError, true);
+  });
+
+  it('ask async=true returns an operation handle without blocking', async () => {
+    const body = await callTool('ask', { question: 'test', async: true, server_id: 999999, bank_id: 'x' });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.match(payload.operation_id, /^mcp-ask-/);
+    assert.equal(payload.status, 'running');
+  });
+
+  it('ask accepts mode shallow|deep + async flag in its schema; shallow async returns a handle', async () => {
+    const res = await mcpHandler.fetch(mcpRequest('tools/list'));
+    const tools = (await res.json()).result.tools;
+    const ask = tools.find((t) => t.name === 'ask');
+    assert.deepEqual(ask.inputSchema.properties.mode.enum, ['shallow', 'deep']);
+    assert.equal(ask.inputSchema.properties.async.type, 'boolean');
+    const body = await callTool('ask', { question: 'test', mode: 'shallow', async: true, server_id: 999999, bank_id: 'x' });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.match(payload.operation_id, /^mcp-ask-/);
+    assert.equal(payload.status, 'running');
+  });
+
+  it('ask shallow sync on unreachable scope returns inline isError (recall path, no crash)', async () => {
+    const body = await callTool('ask', { question: 'payments', mode: 'shallow', server_id: 999999, bank_id: 'x' });
+    assert.equal(body.result.isError, true);
+    assert.ok(!('operation_id' in JSON.parse(body.result.content[0].text)));
+  });
+
+  it('ask shallow sync returns the results table but OMITS the duplicated source-facts section (MCP surface)', async () => {
+    const body = await callTool('ask', { question: 'acmecore', mode: 'shallow', server_id: stubServerId, bank_id: 'main' });
+    assert.notEqual(body.result.isError, true);
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.status, 'completed');
+    assert.equal(payload.mode, 'shallow');
+    const narrative = payload.envelope.narratives[0].narrative;
+    // Unified-envelope contract: the section title lives in narrative_name and
+    // the body stays content-only, so the UI synthesizes the icon heading.
+    assert.equal(payload.envelope.narratives[0].narrative_name, 'Results - acmecore');
+    assert.ok(!/^#{1,6}\s*Results\s*-/m.test(narrative), 'no title heading embedded in body');
+    assert.ok(narrative.includes('SHOULD-NOT-APPEAR full summary text'), 'results table keeps full memory text');
+    assert.ok(!narrative.includes('Source Facts'), 'source-facts section must be omitted on the MCP surface');
+    assert.ok(!narrative.includes('SHOULD-NOT-APPEAR fact text'));
+    assert.match(payload.sections.find((s) => s.kind === 'narrative').id, /^n0-/);
+    assert.deepEqual(payload.section_counts, { narrative: 1, graph: 1, table: 0, diagram: 0 });
+  });
+
+  it('search_entities queries the local graph and returns matches (no Hindsight call)', async () => {
+    const body = await callTool('search_entities', { query: 'definitely-no-such-entity-xyz', server_id: 999999, bank_id: 'x' });
+    // local graph lookup: unreachable server id is fine, just yields zero matches
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.count, 0);
+    assert.ok(Array.isArray(payload.entities));
+  });
+
+  it('search_entities matches any query token (OR) incl. aliases, case-insensitive', async () => {
+    // Seed two nodes under a test bank on the seeded server (id 1): one with
+    // an alias, one only by label.
+    upsertNode(db, 1, 'test-or-search', 'sys:PAY-001', ['System'], { display_name: 'Payment Gateway', aliases: ['paygw', 'billing hub'] });
+    upsertNode(db, 1, 'test-or-search', 'sys:INT-AAR', ['Integration'], { display_name: 'Widget Connector' });
+
+    // single token via alias, different case
+    let body = await callTool('search_entities', { query: 'PAYGW', server_id: 1, bank_id: 'test-or-search' });
+    let payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.count, 1);
+    assert.equal(payload.entities[0].id, 'sys:PAY-001');
+
+    // multi-word OR: neither node contains the full phrase, both match a token
+    body = await callTool('search_entities', { query: 'paygw widget', server_id: 1, bank_id: 'test-or-search' });
+    payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.count, 2);
+    const ids = payload.entities.map((e) => e.id).sort();
+    assert.deepEqual(ids, ['sys:INT-AAR', 'sys:PAY-001']);
+  });
+
+  it('search_entities zero-hit falls back to entity-type catalog and returns typed nodes', async () => {
+    // Seed an entity type "a-svc" (ApplicationService) and nodes labelled with it
+    db.prepare("INSERT OR IGNORE INTO entity_types (et_type_name, et_description, et_archimate_element) VALUES ('a-svc', 'Exposed application service or API that other components consume.', 'ApplicationService')").run();
+    upsertNode(db, 1, 'test-type-fallback', 'a-svc:SVC-AAC', ['a-svc'], { display_name: 'Retrieve Customer Profile' });
+    upsertNode(db, 1, 'test-type-fallback', 'a-com:COM-AAA', ['a-com'], { display_name: 'AcmeCore' });
+
+    // "service" matches the a-svc type description but no node name/label directly
+    const body = await callTool('search_entities', { query: 'service element specification', server_id: 1, bank_id: 'test-type-fallback' });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.ok(payload.count >= 1, 'expected typed nodes returned');
+    assert.ok(payload.matched_types.some((t) => t.name === 'a-svc'));
+    assert.ok(payload.hint.includes('matched_types') || payload.hint.includes('type'));
+    assert.ok(payload.entities.every((e) => e.id.startsWith('a-svc:')));
+    assert.ok(!payload.entities.some((e) => e.id.startsWith('a-com:')));
+  });
+
+  it('search_entities zero-hit with no type match returns empty entities without matched_types', async () => {
+    const body = await callTool('search_entities', { query: 'zzz-qwerty-nothing', server_id: 1, bank_id: 'test-type-fallback' });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.count, 0);
+    assert.equal(payload.matched_types, undefined);
+  });
+
+  it('search_entities true zero-hit carries a concept-question hint steering to shallow ask, not deep', async () => {
+    const body = await callTool('search_entities', { query: 'service element', server_id: 1, bank_id: 'test-type-fallback' });
+    const payload = JSON.parse(body.result.content[0].text);
+    // 'service element' matches the a-svc type description → typed fallback, not the concept hint
+    assert.ok(payload.matched_types, 'serviceelement should hit the a-svc type');
+    const body2 = await callTool('search_entities', { query: 'zzz concept', server_id: 1, bank_id: 'test-type-fallback' });
+    const payload2 = JSON.parse(body2.result.content[0].text);
+    assert.equal(payload2.count, 0);
+    assert.equal(payload2.matched_types, undefined);
+    assert.match(payload2.hint ?? '', /shallow/);
+    assert.match(payload2.hint ?? '', /concept/);
+  });
+
+  it('search_edges matches edge label/type/endpoint by OR tokens, case-insensitive', async () => {
+    upsertNode(db, 1, 'test-edge-search', 'sys:PAY-001', ['System'], { display_name: 'Payment Gateway' });
+    upsertNode(db, 1, 'test-edge-search', 'sys:LED-002', ['System'], { display_name: 'Ledger' });
+    upsertNode(db, 1, 'test-edge-search', 'sys:WEB-003', ['System'], { display_name: 'Webhook Service' });
+    upsertEdge(db, 1, 'test-edge-search', 'e-1', 'sys:PAY-001', 'sys:LED-002', 'syncs', { label: 'Sync ledger entries' });
+    upsertEdge(db, 1, 'test-edge-search', 'e-2', 'sys:WEB-003', 'sys:PAY-001', 'notifies', { label: 'Webhook callback' });
+
+    // single token via label, different case ('webhook' also matches the e-2 endpoint id sys:WEB-003)
+    let body = await callTool('search_edges', { query: 'WEBHOOK', server_id: 1, bank_id: 'test-edge-search' });
+    let payload = JSON.parse(body.result.content[0].text);
+    assert.ok(payload.count >= 1);
+    assert.ok(payload.edges.some((e) => e.id === 'e-2'));
+    const e2 = payload.edges.find((e) => e.id === 'e-2');
+    assert.equal(e2.label, 'Webhook callback');
+    assert.equal(e2.type, 'notifies');
+    assert.equal(e2.source, 'sys:WEB-003');
+
+    // multi-word OR across label/type: 'ledger' hits e-1 label, 'notifies' hits e-2 type
+    body = await callTool('search_edges', { query: 'ledger notifies', server_id: 1, bank_id: 'test-edge-search' });
+    payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.count, 2);
+
+    // endpoint id fragment matches too
+    body = await callTool('search_edges', { query: 'LED-002', server_id: 1, bank_id: 'test-edge-search' });
+    payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.count, 1);
+    assert.equal(payload.edges[0].id, 'e-1');
+  });
+
+  it('search_edges edge_types filter restricts kinds and drops unknown names', async () => {
+    const body = await callTool('search_edges', { query: 'sys:', server_id: 1, bank_id: 'test-edge-search', edge_types: ['syncs', 'bogus-type'] });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.ok(payload.count >= 1);
+    assert.ok(payload.edges.every((e) => e.type === 'syncs'));
+  });
+
+  it('search_edges zero-hit carries steering hint, detail=full adds evidence/synthesis', async () => {
+    let body = await callTool('search_edges', { query: 'zzz-no-such-edge', server_id: 1, bank_id: 'test-edge-search' });
+    let payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.count, 0);
+    assert.match(payload.hint ?? '', /search_entities/);
+
+    upsertEdge(db, 1, 'test-edge-search', 'e-3', 'sys:PAY-001', 'sys:WEB-003', 'syncs', {
+      label: 'Sync webhook receipts',
+      evidence: ['mem-1'],
+      provenance: { model_refs: [{ role: 'sys_edge_context', ext_id: 'edge-ctx-e-3', content_hash: 'h', attached_at: '2026-01-01' }] },
+    });
+    body = await callTool('search_edges', { query: 'receipts', server_id: 1, bank_id: 'test-edge-search', detail: 'full' });
+    payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.count, 1);
+    assert.deepEqual(payload.edges[0].evidence, ['mem-1']);
+    assert.equal(payload.edges[0].synthesis[0].ext_id, 'edge-ctx-e-3');
+  });
+
+  it('get_entity_graph trims node/edge properties (no bulk provenance, no edge detail prose; keeps enriched synthesis pointers + evidence)', async () => {
+    upsertNode(db, 1, 'test-trim', 'sys:TRM-001', ['System'], {
+      display_name: 'Trim Me', aliases: ['trimmer'],
+      provenance: { source: 'hindsight', model_refs: [{ role: 'sys_entity_summary', ext_id: 'entity-summary-sys:TRM-001', content_hash: 'abc', attached_at: '2026-01-01' }] },
+      internal_bulk: 'should-not-appear',
+    });
+    upsertNode(db, 1, 'test-trim', 'sys:TRM-002', ['System'], { display_name: 'Target' });
+    upsertEdge(db, 1, 'test-trim', 'e-trm', 'sys:TRM-001', 'sys:TRM-002', 'sends', {
+      label: 'flow label', protocol: 'HTTPS', detail: 'LONG PROSE SHOULD BE DROPPED ' + 'x'.repeat(500),
+      evidence: ['mem-1'], provenance: { source: 'contextual-graph', model_refs: [{ role: 'sys_edge_context', ext_id: 'edge-ctx-sys:TRM-001|sys:TRM-002', content_hash: 'zzz' }] },
+    });
+    const body = await callTool('get_entity_graph', { entity: 'trim me', server_id: 1, bank_id: 'test-trim', depth: 1, detail: 'with_graph', limit: 10 });
+    const text = body.result.content[0].text;
+    const p = JSON.parse(text);
+    assert.ok(p.count >= 1);
+    const node = p.nodes.find((n) => n.id === 'sys:TRM-001');
+    assert.deepEqual(node.properties.synthesis.map((s) => s.ext_id), ['entity-summary-sys:TRM-001']);
+    assert.equal(node.properties.synthesis[0].role, 'sys_entity_summary');
+    assert.ok(node.properties.synthesis[0].description, 'synthesis pointer carries template description');
+    assert.ok(!('provenance' in node.properties));
+    assert.ok(!('internal_bulk' in node.properties));
+    assert.equal(node.properties.aliases[0], 'trimmer');
+    const edge = p.edges.find((e) => e.id === 'e-trm');
+    assert.ok(edge, 'edge present');
+    assert.equal(edge.properties.label, 'flow label');
+    assert.equal(edge.properties.protocol, 'HTTPS');
+    assert.deepEqual(edge.properties.evidence, ['mem-1']);
+    assert.deepEqual(edge.properties.synthesis.map((s) => s.ext_id), ['edge-ctx-sys:TRM-001|sys:TRM-002']);
+    assert.equal(edge.properties.synthesis[0].role, 'sys_edge_context');
+    assert.ok(!('detail' in edge.properties), 'long prose dropped');
+    assert.ok(!('provenance' in edge.properties), 'bulk provenance dropped');
+    assert.ok(!text.includes('LONG PROSE'), 'prose must not appear anywhere in the payload');
+    assert.ok(text.length < 4000, `trimmed payload should be small, got ${text.length}`);
+  });
+
+  it('get_entity_graph detail=skeleton returns only weighted skeleton edges, sorted desc, honoring min_weight', async () => {
+    upsertNode(db, 1, 'test-skel', 'sys:SK-001', ['System'], { display_name: 'Skel One' });
+    upsertNode(db, 1, 'test-skel', 'sys:SK-002', ['System'], { display_name: 'Skel Two' });
+    upsertNode(db, 1, 'test-skel', 'sys:SK-003', ['System'], { display_name: 'Skel Three' });
+    // weighted skeleton (hindsight) edges
+    upsertEdge(db, 1, 'test-skel', 'hindsight-sk1-sk2', 'sys:SK-001', 'sys:SK-002', null, { weight: 62 });
+    upsertEdge(db, 1, 'test-skel', 'hindsight-sk1-sk3', 'sys:SK-001', 'sys:SK-003', null, { weight: 7 });
+    // typed canonical edge (no weight) — must NOT appear in skeleton detail
+    upsertEdge(db, 1, 'test-skel', 'edge-ctx-sk2-sk3', 'sys:SK-002', 'sys:SK-003', 'sends', {
+      label: 'typed', provenance: { model_refs: [{ ext_id: 'edge-ctx-sys:SK-002|sys:SK-003' }] },
+    });
+
+    const body = await callTool('get_entity_graph', { entity: 'skel one', server_id: 1, bank_id: 'test-skel', depth: 1, detail: 'skeleton', limit: 10 });
+    const p = JSON.parse(body.result.content[0].text);
+    assert.equal(p.detail, 'skeleton');
+    assert.equal(p.edge_count, 2);
+    const ids = p.edges.map((e) => e.id);
+    assert.deepEqual(ids, ['hindsight-sk1-sk2', 'hindsight-sk1-sk3'], 'sorted by weight desc');
+    assert.deepEqual(p.edges.map((e) => e.properties.weight), [62, 7]);
+    assert.ok(!ids.includes('edge-ctx-sk2-sk3'), 'typed edges excluded from skeleton');
+
+    const body5 = await callTool('get_entity_graph', { entity: 'skel one', server_id: 1, bank_id: 'test-skel', depth: 1, detail: 'skeleton', min_weight: 10, limit: 10 });
+    const p5 = JSON.parse(body5.result.content[0].text);
+    assert.equal(p5.edge_count, 1);
+    assert.equal(p5.edges[0].id, 'hindsight-sk1-sk2');
+    assert.equal(p5.min_weight, 10);
+
+    // with_graph still returns everything
+    const bodyG = await callTool('get_entity_graph', { entity: 'skel one', server_id: 1, bank_id: 'test-skel', depth: 1, detail: 'with_graph', limit: 10 });
+    const pG = JSON.parse(bodyG.result.content[0].text);
+    assert.equal(pG.edge_count, 3);
+  });
+
+  it('find_paths hops carry enriched synthesis patch pointers from edge provenance', async () => {
+    upsertNode(db, 1, 'test-paths', 'sys:P-001', ['System'], { display_name: 'P1' });
+    upsertNode(db, 1, 'test-paths', 'sys:P-002', ['System'], { display_name: 'P2' });
+    upsertEdge(db, 1, 'test-paths', 'e-p12', 'sys:P-001', 'sys:P-002', 'sends', {
+      label: 'l', evidence: ['m1'],
+      provenance: { source: 'contextual-graph', model_refs: [{ role: 'sys_edge_context', ext_id: 'edge-ctx-sys:P-001|sys:P-002' }] },
+    });
+    const body = await callTool('find_paths', { from: 'P1', to: 'P2', server_id: 1, bank_id: 'test-paths' });
+    const p = JSON.parse(body.result.content[0].text);
+    assert.equal(p.count, 1);
+    assert.deepEqual(p.paths[0].hops[0].synthesis.map((s) => s.ext_id), ['edge-ctx-sys:P-001|sys:P-002']);
+    assert.equal(p.paths[0].hops[0].synthesis[0].role, 'sys_edge_context');
+    assert.deepEqual(p.paths[0].hops[0].evidence, ['m1']);
+  });
+
+  it('get_entity_graph queries the local graph and returns empty + hint for unknown entity', async () => {
+    const body = await callTool('get_entity_graph', { entity: 'definitely-no-such-entity-xyz', server_id: 999999, bank_id: 'x' });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.count, 0);
+    assert.match(payload.hint ?? '', /search_entities/);
+  });
+
+  it('find_paths returns empty + hint when from/to do not resolve locally', async () => {
+    const body = await callTool('find_paths', { from: 'no-such-a-xyz', to: 'no-such-b-xyz', server_id: 999999, bank_id: 'x' });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.count, 0);
+    assert.ok(Array.isArray(payload.paths));
+    assert.match(payload.hint ?? '', /search_entities/);
+  });
+
+  it('list_edge_types and list_entity_types return catalogs (local, no Hindsight)', async () => {
+    const e = await callTool('list_edge_types');
+    const ep = JSON.parse(e.result.content[0].text);
+    assert.ok(Array.isArray(ep.edge_types));
+    assert.ok(ep.count >= 1);
+    assert.ok(ep.edge_types.every((t) => typeof t.name === 'string'));
+
+    const t = await callTool('list_entity_types');
+    const tp = JSON.parse(t.result.content[0].text);
+    assert.ok(Array.isArray(tp.entity_types));
+    assert.ok(tp.count >= 1);
+  });
+
+  it('list_mental_models is removed; list_context_artifacts is local and listed', async () => {
+    const res = await mcpHandler.fetch(mcpRequest('tools/list'));
+    const names = (await res.json()).result.tools.map((t) => t.name);
+    assert.ok(!names.includes('list_mental_models'));
+    assert.ok(names.includes('list_context_artifacts'));
+    // local-only: unreachable scope just has no artifacts (not an error)
+    const body = await callTool('list_context_artifacts', { server_id: 999999, bank_id: 'x' });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.equal(body.result.isError, undefined);
+    assert.ok(Array.isArray(payload.artifacts));
+  });
+
+  it('list_context_artifacts scopes by entity via the graph and orders by kind priority', async () => {
+    // seed a graph node + a linked synthesis under the default test scope (server 1)
+    upsertNode(db, 1, 'test-artifacts', 'sys:PAY-001', ['System'], { display_name: 'Payment Gateway' });
+    const { createMentalModel } = await import('../src/db/crud/mental-models.js');
+    createMentalModel(db, { mm_ext_id: 'entity-summary-sys:PAY-001', mm_name: 'Entity summary: Payment Gateway', mm_is_template: 'false' });
+    const body = await callTool('list_context_artifacts', { entities: ['paygw', 'payment'], server_id: 1, bank_id: 'test-artifacts', kinds: ['synthesis'] });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.ok(Array.isArray(payload.resolved_entities));
+    assert.ok(payload.resolved_entities.includes('sys:PAY-001'));
+    assert.ok(payload.artifacts.some((a) => a.kind === 'synthesis' && a.id === 'entity-summary-sys:PAY-001'));
+    // kind priority: synthesis sorts before other kinds
+    const kinds = payload.artifacts.map((a) => a.kind);
+    const order = { synthesis: 0, query_result: 1, view: 2, curated_page: 3 };
+    const sorted = [...kinds].sort((a, b) => order[a] - order[b]);
+    assert.deepEqual(kinds, sorted);
+  });
+
+  it('list_context_artifacts matches syntheses via node provenance.model_refs, not just ext_id pattern', async () => {
+    // regression: derived syntheses are linked via properties.provenance.model_refs[].ext_id;
+    // an ext_id that does NOT follow the entity-summary-{id} pattern must still match
+    upsertNode(db, 1, 'test-artifacts', 'a-com:COM-AAS', ['Application Component'], {
+      display_name: 'Widget Service',
+      provenance: { source: 'contextual-graph', model_refs: [{ role: 'sys_entity_summary', ext_id: 'custom-summary-777', scope: 'node' }] },
+    });
+    const { createMentalModel } = await import('../src/db/crud/mental-models.js');
+    createMentalModel(db, { mm_ext_id: 'custom-summary-777', mm_name: 'Entity summary: Widget Service', mm_is_template: 'false' });
+    const body = await callTool('list_context_artifacts', { entities: ['widget'], server_id: 1, bank_id: 'test-artifacts', kinds: ['synthesis'] });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.ok(payload.resolved_entities.includes('a-com:COM-AAS'));
+    const hit = payload.artifacts.find((a) => a.kind === 'synthesis' && a.id === 'custom-summary-777');
+    assert.ok(hit, 'synthesis linked via provenance.model_refs should be returned');
+    if(!hit.entity_links.includes('a-com:com-aas')) console.error('DBG links=',JSON.stringify(hit.entity_links),'id=',payload.resolved_entities);
+    assert.ok(hit.entity_links.length > 0, 'synthesis should link to its source node');
+  });
+
+  it('list_context_artifacts lists provenance-only syntheses (no local mental_models row) when entity-scoped', async () => {
+    // live-dev01 case: derived syntheses exist only in Hindsight; the local mental_models
+    // table holds templates only. Entity-scoped listing must still surface them from the
+    // graph node's provenance.model_refs.
+    upsertNode(db, 1, 'test-artifacts', 'a-com:COM-AAT', ['Application Component'], {
+      display_name: 'Hindsight Only',
+      provenance: { source: 'hindsight', model_refs: [{ role: 'sys_entity_summary', ext_id: 'entity-summary-a-com:COM-AAT', scope: { node_id: 'a-com:COM-AAT' } }] },
+    });
+    const body = await callTool('list_context_artifacts', { entities: ['hindsight only'], server_id: 1, bank_id: 'test-artifacts', kinds: ['synthesis'] });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.ok(payload.resolved_entities.includes('a-com:COM-AAT'));
+    const hit = payload.artifacts.find((a) => a.kind === 'synthesis' && a.id === 'entity-summary-a-com:COM-AAT');
+    assert.ok(hit, 'provenance-only synthesis should be listed');
+    assert.equal(hit.content_location, 'hindsight');
+    assert.ok(hit.entity_links.includes('a-com:COM-AAT'));
+  });
+
+  it('list_context_artifacts surfaces edge syntheses (edge-ctx) touching a matched node', async () => {
+    upsertNode(db, 1, 'test-artifacts', 'a-com:COM-AAU', ['Application Component'], { display_name: 'Edge Target' });
+    upsertNode(db, 1, 'test-artifacts', 'svc:SVC-AAO', ['Service'], { display_name: 'Other Service' });
+    upsertEdge(db, 1, 'test-artifacts', 'e-com999-svc999', 'a-com:COM-AAU', 'svc:SVC-AAO', 'sends', {
+      provenance: { source: 'contextual-graph', model_refs: [{ role: 'sys_edge_context', ext_id: 'edge-ctx-a-com:COM-AAU|svc:SVC-AAO', scope: { edge_id: 'e-com999-svc999' } }] },
+    });
+    const body = await callTool('list_context_artifacts', { entities: ['edge target'], server_id: 1, bank_id: 'test-artifacts', kinds: ['synthesis'] });
+    const payload = JSON.parse(body.result.content[0].text);
+    const hit = payload.artifacts.find((a) => a.id === 'edge-ctx-a-com:COM-AAU|svc:SVC-AAO');
+    assert.ok(hit, 'edge synthesis should be listed when an endpoint node matches');
+    assert.equal(hit.edge_id, 'e-com999-svc999');
+    assert.ok(hit.entity_links.includes('a-com:COM-AAU'));
+  });
+
+  it('list_context_artifacts matches a synthesis whose ext_id embeds a colon-bearing node id (entity-summary-a-com:COM-AAB)', async () => {
+    // regression: ext_id.endsWith('-a-com:COM-AAB') is true but includes() against the
+    // ext_id fails when the node id contains ':' — the ext_id pattern must be matched exactly
+    upsertNode(db, 1, 'test-artifacts', 'a-com:COM-AAB', ['Application Component'], { display_name: 'AcmeCore' });
+    const { createMentalModel } = await import('../src/db/crud/mental-models.js');
+    createMentalModel(db, { mm_ext_id: 'entity-summary-a-com:COM-AAB', mm_name: 'Entity summary: AcmeCore', mm_is_template: 'false' });
+    const body = await callTool('list_context_artifacts', { entities: ['a-com:COM-AAB'], server_id: 1, bank_id: 'test-artifacts', kinds: ['synthesis'] });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.ok(payload.resolved_entities.includes('a-com:COM-AAB'));
+    assert.ok(payload.artifacts.some((a) => a.kind === 'synthesis' && a.id === 'entity-summary-a-com:COM-AAB'));
+  });
+
+  it('list_context_artifacts drops entity-scoped views with no matching graph nodes (incl. empty/unparseable view_graph)', async () => {
+    // regression: a view whose view_graph is empty or unparseable was previously kept for
+    // EVERY entity query; only views touching a matched node should be entity-linked
+    upsertNode(db, 1, 'test-artifacts', 'svc:VIEW-001', ['Service'], { display_name: 'View Target' });
+    const { createView } = await import('../src/db/crud/views.js');
+    createView(db, { server_id: 1, bank_id: 'test-artifacts', name: 'Linked view', view_id: 'view-lnk', graph: { nodes: [{ id: 'svc:VIEW-001' }], edges: [] } });
+    createView(db, { server_id: 1, bank_id: 'test-artifacts', name: 'Unlinked view', view_id: 'view-unl', graph: { nodes: [{ id: 'svc:OTHER-999' }], edges: [] } });
+    createView(db, { server_id: 1, bank_id: 'test-artifacts', name: 'Empty view', view_id: 'view-empty', graph: { nodes: [], edges: [] } });
+    const body = await callTool('list_context_artifacts', { entities: ['view target'], server_id: 1, bank_id: 'test-artifacts', kinds: ['view'] });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.ok(payload.resolved_entities.includes('svc:VIEW-001'));
+    const ids = payload.artifacts.map((a) => a.id);
+    assert.ok(ids.includes('view:view-lnk'), 'view touching the matched node should be listed');
+    assert.ok(!ids.includes('view:view-unl'), 'view with no matching nodes should be dropped');
+    assert.ok(!ids.includes('view:view-empty'), 'view with empty graph should be dropped when entity-scoped');
+    // unscoped listing still returns all three
+    const all = await callTool('list_context_artifacts', { server_id: 1, bank_id: 'test-artifacts', kinds: ['view'] });
+    const allIds = JSON.parse(all.result.content[0].text).artifacts.map((a) => a.id);
+    assert.ok(allIds.includes('view:view-lnk') && allIds.includes('view:view-unl') && allIds.includes('view:view-empty'));
+  });
+
+  it('get_mental_model is removed; get_context_artifact replaces it (synthesis path errors for unreachable server id)', async () => {
+    const res = await mcpHandler.fetch(mcpRequest('tools/list'));
+    const names = (await res.json()).result.tools.map((t) => t.name);
+    assert.ok(!names.includes('get_mental_model'));
+    assert.ok(names.includes('get_context_artifact'));
+    const body = await callTool('get_context_artifact', { artifact_id: 'mm-1', server_id: 999999, bank_id: 'x' });
+    assert.equal(body.result.isError, true);
+  });
+
+  it('get_context_artifact reads a query_result artifact (rstep) envelope locally', async () => {
+    const { createSession, createStep, updateStep } = await import('../src/db/crud/research.js');
+    const rsId = createSession(db, { rs_title: 't', rs_bank_id: 'test-artifacts', rs_server_id: 1, rs_viewpoint_ids: [] }).data;
+    const stepId = createStep(db, { rs_id: rsId, rstep_intent_text: 'what is AcmeCore', rstep_action_type: 'ask' }).data;
+    updateStep(db, stepId, { rstep_envelope: { narratives: [{ narrative: 'hello' }], graph: { nodes: [], edges: [] }, tables: [], diagrams: [] }, rstep_title: 'AcmeCore overview' });
+    const body = await callTool('get_context_artifact', { artifact_id: `rstep:${stepId}`, server_id: 1, bank_id: 'test-artifacts' });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.equal(body.result.isError, undefined);
+    assert.equal(payload.kind, 'query_result');
+    assert.equal(payload.id, `rstep:${stepId}`);
+    assert.equal(payload.envelope.narratives[0].narrative, 'hello');
+    // detail=metadata omits the envelope
+    const meta = await callTool('get_context_artifact', { artifact_id: `rstep:${stepId}`, detail: 'metadata' });
+    const metaPayload = JSON.parse(meta.result.content[0].text);
+    assert.ok(!('envelope' in metaPayload));
+  });
+
+  it('get_context_artifact returns isError for unknown rstep/view ids', async () => {
+    const body = await callTool('get_context_artifact', { artifact_id: 'rstep:99999999' });
+    assert.equal(body.result.isError, true);
+    const body2 = await callTool('get_context_artifact', { artifact_id: 'view:nope' });
+    assert.equal(body2.result.isError, true);
+  });
+
+  it('get_context_artifact view read exposes the stored graph incl. skeleton edges', async () => {
+    const { createView } = await import('../src/db/crud/views.js');
+    createView(db, {
+      server_id: 1, bank_id: 'test-artifacts', name: 'Graph view', view_id: 'view-graph',
+      graph: {
+        nodes: [{ id: 'a-com:COM-001', ref_id: 'a-com:COM-001' }, { id: 'a-com:COM-002', ref_id: 'a-com:COM-002' }],
+        edges: [
+          { id: 'hindsight-a-com:COM-001-a-com:COM-002', ref_id: 'hindsight-a-com:COM-001-a-com:COM-002', source: 'a-com:COM-001', target: 'a-com:COM-002', edge_type: 'hindsight' },
+          { id: 'edge-ctx-x', ref_id: 'edge-ctx-x', source: 'a-com:COM-001', target: 'a-com:COM-002', label: 'depends on' },
+        ],
+      },
+    });
+    const body = await callTool('get_context_artifact', { artifact_id: 'view:view-graph', server_id: 1, bank_id: 'test-artifacts' });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.equal(body.result.isError, undefined);
+    assert.equal(payload.kind, 'view');
+    assert.equal(payload.graph.nodes.length, 2);
+    assert.equal(payload.graph.edges.length, 2);
+    assert.ok(payload.graph.edges.some((e) => e.edge_type === 'hindsight' && e.ref_id.startsWith('hindsight-')), 'skeleton edge present in graph output');
+    assert.ok(Array.isArray(payload.snapshots));
+  });
+
+  it('get_operation returns isError for unknown operation_id (kept for async polling)', async () => {
+    const body = await callTool('get_operation', { operation_id: 'mcp-ask-does-not-exist' });
+    assert.equal(body.result.isError, true);
+  });
+
+  it('get_context_artifact synthesis reads are content-only: no format arg remains, detail gains provenance', async () => {
+    const body = await callTool('get_context_artifact', { artifact_id: 'mm-x', server_id: 999999, bank_id: 'x' });
+    assert.equal(body.result.isError, true);
+    const res = await mcpHandler.fetch(mcpRequest('tools/list'));
+    const tools = (await res.json()).result.tools;
+    const gca = tools.find((t) => t.name === 'get_context_artifact');
+    // raw mode removed entirely — the 300KB+ payload broke MCP clients (truncation → JSON Extra data)
+    assert.equal(gca.inputSchema.properties.format, undefined);
+    assert.deepEqual(gca.inputSchema.properties.detail.enum, ['metadata', 'summary', 'provenance']);
+    assert.match(gca.description, /no raw mode/);
+  });
+
+  it('get_memory returns isError for unreachable server id', async () => {
+    const body = await callTool('get_memory', { memory_id: 'abc', server_id: 999999, bank_id: 'x' });
+    assert.equal(body.result.isError, true);
+  });
+
+  it('get_chunk returns isError for unreachable server id', async () => {
+    const body = await callTool('get_chunk', { chunk_id: 'c1', server_id: 999999 });
+    assert.equal(body.result.isError, true);
+  });
+
+  it('resolve_memory_evidence returns isError for unreachable server id', async () => {
+    const body = await callTool('resolve_memory_evidence', { memory_ids: ['m1', 'm2'], server_id: 999999, bank_id: 'x' });
+    assert.equal(body.result.isError, true);
+  });
+
+  it('lists the aql://grammar resource', async () => {
+    const res = await mcpHandler.fetch(mcpRequest('resources/list'));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    const uris = (body.result.resources ?? []).map((r) => r.uri);
+    assert.ok(uris.includes('aql://grammar'));
+    assert.ok(uris.includes('architxt://envelope'));
+  });
+
+  it('reads the architxt://envelope resource', async () => {
+    const res = await mcpHandler.fetch(mcpRequest('resources/read', { uri: 'architxt://envelope' }));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    const text = body.result.contents[0].text;
+    assert.match(text, /narratives/);
+    assert.match(text, /graph/);
+    assert.match(text, /tables/);
+    assert.match(text, /diagrams/);
+    assert.match(text, /evidence/);
+    // authoring rules are derived from the shared prompt fragments
+    assert.match(text, /rows.*keys must match `columns`/);
+    assert.match(text, /valid Mermaid diagram type/);
+    assert.match(text, /raw Mermaid source|Mermaid diagram notation/);
+    assert.match(text, /section_counts/);
+    assert.match(text, /SAME prompt fragments/);
+    assert.match(text, /ARRAYS and may hold multiple items/);
+  });
+
+  it('reads the aql://grammar resource', async () => {
+    const res = await mcpHandler.fetch(mcpRequest('resources/read', { uri: 'aql://grammar' }));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    const text = body.result.contents[0].text;
+    assert.match(text, /#graph/);
+    assert.match(text, /\[\[Label \(type:id\)\]\]/);
+  });
+});

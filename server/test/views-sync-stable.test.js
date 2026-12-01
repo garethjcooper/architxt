@@ -187,22 +187,22 @@ describe('syncViewsFromContextualGraph stability', () => {
 
   it('treats entity_type, edge orientation, and edge_type null/undefined as stable', () => {
     const bankId = 'bank-convention';
-    const nodeA = 'a-com:COM-001';
-    const nodeB = 'a-com:COM-002';
+    const nodeA = 'a-com:COM-AAA';
+    const nodeB = 'a-com:COM-AAB';
     const viewA = `entity-${nodeA}`;
     const viewB = `entity-${nodeB}`;
     const edgeId = 'edge-calls';
 
     // Contextual graph nodes have no explicit entity_type; the label is 'canonical'.
     const nodeAResult = upsertNode(db, serverId, bankId, nodeA, ['canonical'], {
-      display_name: 'COM-001',
-      name: 'COM-001',
+      display_name: 'COM-AAA',
+      name: 'COM-AAA',
     });
     assert.equal(nodeAResult.success, true);
 
     const nodeBResult = upsertNode(db, serverId, bankId, nodeB, ['canonical'], {
-      display_name: 'COM-002',
-      name: 'COM-002',
+      display_name: 'COM-AAB',
+      name: 'COM-AAB',
     });
     assert.equal(nodeBResult.success, true);
 
@@ -222,20 +222,20 @@ describe('syncViewsFromContextualGraph stability', () => {
           id: viewA,
           type: 'entity',
           ref_id: nodeA,
-          label: 'COM-001',
-          name: 'COM-001',
+          label: 'COM-AAA',
+          name: 'COM-AAA',
           entity_type: 'a-com',
-          properties: { display_name: 'COM-001', name: 'COM-001' },
+          properties: { display_name: 'COM-AAA', name: 'COM-AAA' },
           style: {},
         },
         {
           id: viewB,
           type: 'entity',
           ref_id: nodeB,
-          label: 'COM-002',
-          name: 'COM-002',
+          label: 'COM-AAB',
+          name: 'COM-AAB',
           entity_type: 'a-com',
-          properties: { display_name: 'COM-002', name: 'COM-002' },
+          properties: { display_name: 'COM-AAB', name: 'COM-AAB' },
           style: {},
         },
       ],
@@ -280,27 +280,27 @@ describe('syncViewsFromContextualGraph stability', () => {
 
   it('does not churn after entities panel rewrites an edge to canonical orientation', () => {
     const bankId = 'bank-panel-orientation';
-    const nodeA = 'a-com:COM-001';
-    const nodeB = 'a-com:COM-002';
+    const nodeA = 'a-com:COM-AAA';
+    const nodeB = 'a-com:COM-AAB';
     const viewA = `entity-${nodeA}`;
     const viewB = `entity-${nodeB}`;
 
-    // Node IDs chosen so that COM-002 is lexicographically larger than COM-001,
-    // making the canonical orientation source=COM-001, target=COM-002.
+    // Node IDs chosen so that COM-AAB is lexicographically larger than COM-AAA,
+    // making the canonical orientation source=COM-AAA, target=COM-AAB.
     const nodeAResult = upsertNode(db, serverId, bankId, nodeA, ['canonical'], {
-      display_name: 'COM-001',
-      name: 'COM-001',
+      display_name: 'COM-AAA',
+      name: 'COM-AAA',
     });
     assert.equal(nodeAResult.success, true);
 
     const nodeBResult = upsertNode(db, serverId, bankId, nodeB, ['canonical'], {
-      display_name: 'COM-002',
-      name: 'COM-002',
+      display_name: 'COM-AAB',
+      name: 'COM-AAB',
     });
     assert.equal(nodeBResult.success, true);
 
     // Contextual edge is B -> A, so without canonicalization the view would store
-    // source_ref_id=COM-002, target_ref_id=COM-001.
+    // source_ref_id=COM-AAB, target_ref_id=COM-AAA.
     const edgeId = 'edge-calls';
     const edgeResult = upsertEdge(db, serverId, bankId, edgeId, nodeB, nodeA, 'calls', {
       label: 'calls',
@@ -316,20 +316,20 @@ describe('syncViewsFromContextualGraph stability', () => {
           id: viewA,
           type: 'entity',
           ref_id: nodeA,
-          label: 'COM-001',
-          name: 'COM-001',
+          label: 'COM-AAA',
+          name: 'COM-AAA',
           entity_type: 'a-com',
-          properties: { display_name: 'COM-001', name: 'COM-001' },
+          properties: { display_name: 'COM-AAA', name: 'COM-AAA' },
           style: {},
         },
         {
           id: viewB,
           type: 'entity',
           ref_id: nodeB,
-          label: 'COM-002',
-          name: 'COM-002',
+          label: 'COM-AAB',
+          name: 'COM-AAB',
           entity_type: 'a-com',
-          properties: { display_name: 'COM-002', name: 'COM-002' },
+          properties: { display_name: 'COM-AAB', name: 'COM-AAB' },
           style: {},
         },
       ],
@@ -385,10 +385,10 @@ describe('syncViewsFromContextualGraph stability', () => {
   it('remains stable for a view with six mixed entity edges', () => {
     const bankId = 'bank-six-edges';
     const nodes = [
-      { id: 'a-com:COM-001', label: 'COM-001' },
-      { id: 'a-com:COM-002', label: 'COM-002' },
-      { id: 'a-com:COM-003', label: 'COM-003' },
-      { id: 'a-com:COM-004', label: 'COM-004' },
+      { id: 'a-com:COM-AAA', label: 'COM-AAA' },
+      { id: 'a-com:COM-AAB', label: 'COM-AAB' },
+      { id: 'a-com:COM-AAI', label: 'COM-AAI' },
+      { id: 'a-com:COM-AAJ', label: 'COM-AAJ' },
     ];
 
     for (const n of nodes) {
@@ -400,12 +400,12 @@ describe('syncViewsFromContextualGraph stability', () => {
     }
 
     const edges = [
-      { id: 'edge-1', source: 'a-com:COM-001', target: 'a-com:COM-002', type: 'calls', props: { label: 'calls' } },
-      { id: 'edge-2', source: 'a-com:COM-002', target: 'a-com:COM-003', type: 'uses', props: { label: 'uses', directed: false } },
-      { id: 'edge-3', source: 'a-com:COM-003', target: 'a-com:COM-004', type: null, props: { label: 'relates' } },
-      { id: 'edge-4', source: 'a-com:COM-004', target: 'a-com:COM-001', type: 'notifies', props: { label: 'notifies' } },
-      { id: 'edge-5', source: 'a-com:COM-001', target: 'a-com:COM-003', type: 'depends', props: { label: 'depends' } },
-      { id: 'edge-6', source: 'a-com:COM-002', target: 'a-com:COM-004', type: 'emits', props: { label: 'emits' } },
+      { id: 'edge-1', source: 'a-com:COM-AAA', target: 'a-com:COM-AAB', type: 'calls', props: { label: 'calls' } },
+      { id: 'edge-2', source: 'a-com:COM-AAB', target: 'a-com:COM-AAI', type: 'uses', props: { label: 'uses', directed: false } },
+      { id: 'edge-3', source: 'a-com:COM-AAI', target: 'a-com:COM-AAJ', type: null, props: { label: 'relates' } },
+      { id: 'edge-4', source: 'a-com:COM-AAJ', target: 'a-com:COM-AAA', type: 'notifies', props: { label: 'notifies' } },
+      { id: 'edge-5', source: 'a-com:COM-AAA', target: 'a-com:COM-AAI', type: 'depends', props: { label: 'depends' } },
+      { id: 'edge-6', source: 'a-com:COM-AAB', target: 'a-com:COM-AAJ', type: 'emits', props: { label: 'emits' } },
     ];
 
     for (const e of edges) {

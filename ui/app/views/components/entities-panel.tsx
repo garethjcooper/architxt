@@ -269,7 +269,7 @@ function buildViewGraph(
 
   const nodeById = new Map(rows.map((r) => [r.node.id, r.node]));
 
-  const nextNodes: ViewNode[] = activeView.graph.nodes.filter((n) => n.type !== 'entity');
+  const nextNodes: ViewNode[] = [];
 
   // Preserve existing entity nodes that are still selected, updating metadata.
   for (const id of entityIdsOnCanvas) {
@@ -431,11 +431,14 @@ export function EntitiesPanel({ serverId, bankId, activeView, onChange, findTarg
     }
     const next = new Set<string>();
     for (const n of activeView.graph.nodes) {
-      if (n.type === 'entity' && n.id) next.add(n.id);
+      if (n.id) next.add(n.id);
     }
     for (const e of activeView.graph.edges) {
-      if (e.id && (e.source?.startsWith('entity-') || e.target?.startsWith('entity-'))) {
-        next.add(e.id);
+      // View edge ids are the raw graph edge ids (same as the panel's rows);
+      // older MCP writes may carry an extra "edge-" prefix — accept both.
+      if (e.id) {
+        const raw = e.id.startsWith('edge-edge-') ? e.id.slice('edge-'.length) : e.id;
+        next.add(raw);
       }
     }
     setCheckedIds(next);

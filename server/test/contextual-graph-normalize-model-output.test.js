@@ -92,10 +92,10 @@ describe('normalizeModelOutput', () => {
       narratives: [],
       graph: {
         nodes: [
-          { id: 'svc-001', name: 'A' },
-          { id: 'svc-002', name: 'B' },
+          { id: 'svc-AAC', name: 'A' },
+          { id: 'svc-AAD', name: 'B' },
         ],
-        edges: [{ from: 'svc-001', to: 'svc-002', type: 'calls' }],
+        edges: [{ from: 'svc-AAC', to: 'svc-AAD', type: 'calls' }],
       },
       tables: [],
       diagrams: [],
@@ -110,18 +110,18 @@ describe('normalizeModelOutput', () => {
       narratives: [],
       graph: {
         nodes: [
-          { id: 'svc-001', name: 'A' },
-          { id: 'svc-002', name: 'B' },
-          { id: 'svc-003', name: 'Orphan' },
+          { id: 'svc-AAC', name: 'A' },
+          { id: 'svc-AAD', name: 'B' },
+          { id: 'svc-AAY', name: 'Orphan' },
         ],
-        edges: [{ from: 'svc-001', to: 'svc-002', type: 'calls' }],
+        edges: [{ from: 'svc-AAC', to: 'svc-AAD', type: 'calls' }],
       },
       tables: [],
       diagrams: [],
     });
     const out = normalizeModelOutput(raw);
     assert.equal(out.graph.nodes.length, 2);
-    assert.ok(!out.graph.nodes.some((n) => n.id === 'svc-003'));
+    assert.ok(!out.graph.nodes.some((n) => n.id === 'svc-AAY'));
   });
 
   it('validates tables require name and columns/rows', () => {
@@ -149,8 +149,8 @@ describe('normalizeModelOutput', () => {
     const raw = JSON.stringify({
       narratives: [{ narrative: 'Context.' }],
       graph: {
-        nodes: [{ id: 'a-com:COM-002', name: 'ICMS', type: 'component' }, { id: 'a-com:COM-001', name: 'Singleview', type: 'component' }],
-        edges: [{ from: 'a-com:COM-002', to: 'a-com:COM-001', type: 'reads', label: 'account data', detail: 'reads account data', evidence: ['entity-summary-a-com:COM-001'] }],
+        nodes: [{ id: 'a-com:COM-AAB', name: 'AcmeCore', type: 'component' }, { id: 'a-com:COM-AAA', name: 'RatingSys', type: 'component' }],
+        edges: [{ from: 'a-com:COM-AAB', to: 'a-com:COM-AAA', type: 'reads', label: 'account data', detail: 'reads account data', evidence: ['entity-summary-a-com:COM-AAA'] }],
       },
       tables: [],
       diagrams: [],

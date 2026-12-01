@@ -13,7 +13,7 @@ const { UNIFIED_RESPONSE_SCHEMA } = await import('../../../src/services/contextu
 describe('push-mental-model buildPayload', () => {
   it('uses composed_query when present', () => {
     const payload = buildPayload({
-      ext_id: 'SVC-001',
+      ext_id: 'SVC-AAC',
       name: 'Test',
       composed_query: 'composed prompt',
       source_query: 'raw prompt',

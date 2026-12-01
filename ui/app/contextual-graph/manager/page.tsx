@@ -557,7 +557,8 @@ export default function ContextManagerPage() {
 
   return (
     <PageShell
-      title="Context Patches"
+      title="Context Graph"
+      compactHeader
     >
       <div className="flex items-center justify-between gap-3 mb-3 pb-3 border-b border-border-default">
         <div className="flex items-center gap-3 flex-wrap">

@@ -22,7 +22,6 @@ import {
   createSessionPage,
   updateCuratedPage,
 } from '../db/crud/research.js';
-import * as agentChatService from '../services/agent/chat-service.js';
 import * as edgeResolver from '../services/edge-resolver.js';
 import * as graphEntityResolver from '../services/graph-entity-resolver.js';
 
@@ -440,6 +439,7 @@ const toApiStepSummary = (dbRow) => {
     parent_step_id: dbRow.rstep_parent_step_id,
     intent_text: dbRow.rstep_intent_text,
     title: dbRow.rstep_title || null,
+    description: dbRow.rstep_description || null,
     raw_query: dbRow.rstep_raw_query || null,
     action_type: dbRow.rstep_action_type,
     parameters: dbRow.rstep_parameters,
@@ -461,6 +461,7 @@ const toApiStep = (dbRow) => {
     parent_step_id: dbRow.rstep_parent_step_id,
     intent_text: dbRow.rstep_intent_text,
     title: dbRow.rstep_title || null,
+    description: dbRow.rstep_description || null,
     raw_query: dbRow.rstep_raw_query || null,
     action_type: dbRow.rstep_action_type,
     parameters: dbRow.rstep_parameters,
@@ -1574,438 +1575,6 @@ router.get('/mental-models/content', async (req, res) => {
 
 /**
  * @openapi
- * /research/sessions/{id}/chats:
- *   get:
- *     summary: List agent chat threads for a research session
- *     tags: [Research]
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- *     responses:
- *       200:
- *         description: Chat threads and agent config
- */
-router.get('/sessions/:id/chats', async (req, res) => {
-  const start = Date.now();
-  const idCheck = validateId({ req, res, paramName: 'id', logger, path: '/research/sessions/:id/chats', start });
-  if (!idCheck.valid) return;
-
-  try {
-    const result = await agentChatService.listChatThreads(db, idCheck.id);
-    sendResponse({ res, status: 200, data: result, logger, method: 'GET', path: '/research/sessions/:id/chats', duration: Date.now() - start });
-  } catch (err) {
-    logger.error('List agent chat threads error', { sessionId: idCheck.id, error: err.message });
-    const status = mapErrorToStatus(err) || 500;
-    sendResponse({ res, status, error: err.message, code: err.code || 'INTERNAL_ERROR', logger, method: 'GET', path: '/research/sessions/:id/chats', duration: Date.now() - start });
-  }
-});
-
-/**
- * @openapi
- * /research/sessions/{id}/chats:
- *   post:
- *     summary: Create a new agent chat thread for a research session
- *     tags: [Research]
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               title:
- *                 type: string
- *     responses:
- *       201:
- *         description: Created chat thread
- */
-router.post('/sessions/:id/chats', async (req, res) => {
-  const start = Date.now();
-  const idCheck = validateId({ req, res, paramName: 'id', logger, path: '/research/sessions/:id/chats', start });
-  if (!idCheck.valid) return;
-
-  try {
-    const result = await agentChatService.createChatThread(db, idCheck.id, {
-      title: req.body?.title,
-      is_aql: req.body?.is_aql === true,
-    });
-    sendResponse({ res, status: 201, data: result, logger, method: 'POST', path: '/research/sessions/:id/chats', duration: Date.now() - start });
-  } catch (err) {
-    logger.error('Create agent chat thread error', { sessionId: idCheck.id, error: err.message, code: err.code });
-    const status = mapErrorToStatus(err) || 500;
-    sendResponse({ res, status, error: err.message, code: err.code || 'INTERNAL_ERROR', logger, method: 'POST', path: '/research/sessions/:id/chats', duration: Date.now() - start });
-  }
-});
-
-/**
- * @openapi
- * /research/sessions/{id}/chats/{chatId}:
- *   put:
- *     summary: Rename an agent chat thread
- *     tags: [Research]
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- *       - in: path
- *         name: chatId
- *         required: true
- *         schema:
- *           type: integer
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [title]
- *             properties:
- *               title:
- *                 type: string
- *     responses:
- *       200:
- *         description: Updated chat thread
- */
-router.put('/sessions/:id/chats/:chatId', async (req, res) => {
-  const start = Date.now();
-  const idCheck = validateId({ req, res, paramName: 'id', logger, path: '/research/sessions/:id/chats/:chatId', start });
-  if (!idCheck.valid) return;
-  const chatIdCheck = validateId({ req, res, paramName: 'chatId', logger, path: '/research/sessions/:id/chats/:chatId', start });
-  if (!chatIdCheck.valid) return;
-
-  const { title } = req.body;
-  if (!title || typeof title !== 'string' || title.trim().length === 0) {
-    sendResponse({ res, status: 400, error: 'title is required and must be a non-empty string', code: 'VALIDATION_ERROR', logger, method: 'PUT', path: '/research/sessions/:id/chats/:chatId', duration: Date.now() - start });
-    return;
-  }
-
-  try {
-    const result = await agentChatService.renameChatThread(db, idCheck.id, chatIdCheck.id, title.trim());
-    sendResponse({ res, status: 200, data: result, logger, method: 'PUT', path: '/research/sessions/:id/chats/:chatId', duration: Date.now() - start });
-  } catch (err) {
-    logger.error('Rename agent chat thread error', { sessionId: idCheck.id, chatId: chatIdCheck.id, error: err.message, code: err.code });
-    const status = mapErrorToStatus(err) || 500;
-    sendResponse({ res, status, error: err.message, code: err.code || 'INTERNAL_ERROR', logger, method: 'PUT', path: '/research/sessions/:id/chats/:chatId', duration: Date.now() - start });
-  }
-});
-
-/**
- * @openapi
- * /research/sessions/{id}/chats/{chatId}:
- *   delete:
- *     summary: Delete an agent chat thread and all its messages
- *     tags: [Research]
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- *       - in: path
- *         name: chatId
- *         required: true
- *         schema:
- *           type: integer
- */
-router.delete('/sessions/:id/chats/:chatId', async (req, res) => {
-  const start = Date.now();
-  const idCheck = validateId({ req, res, paramName: 'id', logger, path: '/research/sessions/:id/chats/:chatId', start });
-  if (!idCheck.valid) return;
-  const chatIdCheck = validateId({ req, res, paramName: 'chatId', logger, path: '/research/sessions/:id/chats/:chatId', start });
-  if (!chatIdCheck.valid) return;
-
-  try {
-    const result = await agentChatService.deleteChatThread(db, idCheck.id, chatIdCheck.id);
-    sendResponse({ res, status: 200, data: result, logger, method: 'DELETE', path: '/research/sessions/:id/chats/:chatId', duration: Date.now() - start });
-  } catch (err) {
-    logger.error('Delete agent chat thread error', { sessionId: idCheck.id, chatId: chatIdCheck.id, error: err.message });
-    const status = mapErrorToStatus(err) || 500;
-    sendResponse({ res, status, error: err.message, code: err.code || 'INTERNAL_ERROR', logger, method: 'DELETE', path: '/research/sessions/:id/chats/:chatId', duration: Date.now() - start });
-  }
-});
-
-/**
- * @openapi
- * /research/sessions/{id}/chats/{chatId}/messages:
- *   get:
- *     summary: List agent chat messages for a thread
- *     tags: [Research]
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- *       - in: path
- *         name: chatId
- *         required: true
- *         schema:
- *           type: integer
- *     responses:
- *       200:
- *         description: Chat messages and session context
- */
-router.get('/sessions/:id/chats/:chatId/messages', async (req, res) => {
-  const start = Date.now();
-  const idCheck = validateId({ req, res, paramName: 'id', logger, path: '/research/sessions/:id/chats/:chatId/messages', start });
-  if (!idCheck.valid) return;
-  const chatIdCheck = validateId({ req, res, paramName: 'chatId', logger, path: '/research/sessions/:id/chats/:chatId/messages', start });
-  if (!chatIdCheck.valid) return;
-
-  try {
-    const result = await agentChatService.getChatHistory(db, idCheck.id, chatIdCheck.id);
-    sendResponse({ res, status: 200, data: result, logger, method: 'GET', path: '/research/sessions/:id/chats/:chatId/messages', duration: Date.now() - start });
-  } catch (err) {
-    logger.error('Get agent chat history error', { sessionId: idCheck.id, chatId: chatIdCheck.id, error: err.message });
-    const status = mapErrorToStatus(err) || 500;
-    sendResponse({ res, status, error: err.message, code: err.code || 'INTERNAL_ERROR', logger, method: 'GET', path: '/research/sessions/:id/chats/:chatId/messages', duration: Date.now() - start });
-  }
-});
-
-/**
- * @openapi
- * /research/sessions/{id}/chats/{chatId}/messages:
- *   post:
- *     summary: Send a message to the agent in a chat thread
- *     tags: [Research]
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- *       - in: path
- *         name: chatId
- *         required: true
- *         schema:
- *           type: integer
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [message]
- *             properties:
- *               message:
- *                 type: string
- *     responses:
- *       200:
- *         description: Agent reply
- */
-router.post('/sessions/:id/chats/:chatId/messages', async (req, res) => {
-  const start = Date.now();
-  const idCheck = validateId({ req, res, paramName: 'id', logger, path: '/research/sessions/:id/chats/:chatId/messages', start });
-  if (!idCheck.valid) return;
-  const chatIdCheck = validateId({ req, res, paramName: 'chatId', logger, path: '/research/sessions/:id/chats/:chatId/messages', start });
-  if (!chatIdCheck.valid) return;
-
-  const { message } = req.body;
-  if (!message || typeof message !== 'string' || message.trim().length === 0) {
-    sendResponse({ res, status: 400, error: 'message is required and must be a non-empty string', code: 'VALIDATION_ERROR', logger, method: 'POST', path: '/research/sessions/:id/chats/:chatId/messages', duration: Date.now() - start });
-    return;
-  }
-
-  const parseEntities = req.body.parse_entities !== false;
-  const contextualList = req.body.contextual_list !== false;
-
-  try {
-    const result = await agentChatService.sendChatMessage(db, idCheck.id, chatIdCheck.id, message.trim(), {
-      parse_entities: parseEntities,
-      contextual_list: contextualList,
-    });
-    sendResponse({ res, status: 200, data: result, logger, method: 'POST', path: '/research/sessions/:id/chats/:chatId/messages', duration: Date.now() - start });
-  } catch (err) {
-    logger.error('Send agent chat message error', { sessionId: idCheck.id, chatId: chatIdCheck.id, error: err.message, code: err.code });
-    const status = mapErrorToStatus(err) || 500;
-    sendResponse({ res, status, error: err.message, code: err.code || 'INTERNAL_ERROR', logger, method: 'POST', path: '/research/sessions/:id/chats/:chatId/messages', duration: Date.now() - start });
-  }
-});
-
-/**
- * @openapi
- * /research/sessions/{id}/chats/{chatId}/messages/{messageId}:
- *   delete:
- *     summary: Delete a single agent chat message
- *     tags: [Research]
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- *       - in: path
- *         name: chatId
- *         required: true
- *         schema:
- *           type: integer
- *       - in: path
- *         name: messageId
- *         required: true
- *         schema:
- *           type: integer
- */
-router.delete('/sessions/:id/chats/:chatId/messages/:messageId', async (req, res) => {
-  const start = Date.now();
-  const idCheck = validateId({ req, res, paramName: 'id', logger, path: '/research/sessions/:id/chats/:chatId/messages/:messageId', start });
-  if (!idCheck.valid) return;
-  const chatIdCheck = validateId({ req, res, paramName: 'chatId', logger, path: '/research/sessions/:id/chats/:chatId/messages/:messageId', start });
-  if (!chatIdCheck.valid) return;
-  const messageIdCheck = validateId({ req, res, paramName: 'messageId', logger, path: '/research/sessions/:id/chats/:chatId/messages/:messageId', start });
-  if (!messageIdCheck.valid) return;
-
-  try {
-    const result = await agentChatService.deleteChatMessage(db, idCheck.id, chatIdCheck.id, messageIdCheck.id);
-    sendResponse({ res, status: 200, data: result, logger, method: 'DELETE', path: '/research/sessions/:id/chats/:chatId/messages/:messageId', duration: Date.now() - start });
-  } catch (err) {
-    logger.error('Delete agent chat message error', { sessionId: idCheck.id, chatId: chatIdCheck.id, messageId: messageIdCheck.id, error: err.message });
-    const status = mapErrorToStatus(err) || 500;
-    sendResponse({ res, status, error: err.message, code: err.code || 'INTERNAL_ERROR', logger, method: 'DELETE', path: '/research/sessions/:id/chats/:chatId/messages/:messageId', duration: Date.now() - start });
-  }
-});
-
-/**
- * @openapi
- * /research/sessions/{id}/chats/{chatId}/messages:
- *   delete:
- *     summary: Clear all agent chat messages for a thread
- *     tags: [Research]
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- *       - in: path
- *         name: chatId
- *         required: true
- *         schema:
- *           type: integer
- */
-router.delete('/sessions/:id/chats/:chatId/messages', async (req, res) => {
-  const start = Date.now();
-  const idCheck = validateId({ req, res, paramName: 'id', logger, path: '/research/sessions/:id/chats/:chatId/messages', start });
-  if (!idCheck.valid) return;
-  const chatIdCheck = validateId({ req, res, paramName: 'chatId', logger, path: '/research/sessions/:id/chats/:chatId/messages', start });
-  if (!chatIdCheck.valid) return;
-
-  try {
-    const result = await agentChatService.clearChatHistory(db, idCheck.id, chatIdCheck.id);
-    sendResponse({ res, status: 200, data: result, logger, method: 'DELETE', path: '/research/sessions/:id/chats/:chatId/messages', duration: Date.now() - start });
-  } catch (err) {
-    logger.error('Clear agent chat history error', { sessionId: idCheck.id, chatId: chatIdCheck.id, error: err.message });
-    const status = mapErrorToStatus(err) || 500;
-    sendResponse({ res, status, error: err.message, code: err.code || 'INTERNAL_ERROR', logger, method: 'DELETE', path: '/research/sessions/:id/chats/:chatId/messages', duration: Date.now() - start });
-  }
-});
-
-/**
- * @openapi
- * /research/sessions/{id}/chat:
- *   get:
- *     summary: List agent chat messages for a research session
- *     tags: [Research]
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- *     responses:
- *       200:
- *         description: Chat messages and session context
- */
-router.get('/sessions/:id/chat', async (req, res) => {
-  const start = Date.now();
-  sendResponse({ res, status: 410, error: 'Single-session chat is no longer supported. Use /research/sessions/:id/chats.', code: 'GONE', logger, method: 'GET', path: '/research/sessions/:id/chat', duration: Date.now() - start });
-});
-
-/**
- * @openapi
- * /research/sessions/{id}/chat:
- *   post:
- *     summary: Send a message to the agent in the context of a research session
- *     tags: [Research]
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [message]
- *             properties:
- *               message:
- *                 type: string
- *     responses:
- *       200:
- *         description: Agent reply
- */
-router.post('/sessions/:id/chat', async (req, res) => {
-  const start = Date.now();
-  sendResponse({ res, status: 410, error: 'Single-session chat is no longer supported. Use /research/sessions/:id/chats/:chatId/messages.', code: 'GONE', logger, method: 'POST', path: '/research/sessions/:id/chat', duration: Date.now() - start });
-});
-
-/**
- * @openapi
- * /research/sessions/{id}/chat/messages/{messageId}:
- *   delete:
- *     summary: Delete a single agent chat message
- *     tags: [Research]
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- *       - in: path
- *         name: messageId
- *         required: true
- *         schema:
- *           type: integer
- */
-router.delete('/sessions/:id/chat/messages/:messageId', async (req, res) => {
-  const start = Date.now();
-  sendResponse({ res, status: 410, error: 'Single-session chat is no longer supported. Use /research/sessions/:id/chats/:chatId/messages/:messageId.', code: 'GONE', logger, method: 'DELETE', path: '/research/sessions/:id/chat/messages/:messageId', duration: Date.now() - start });
-});
-
-/**
- * @openapi
- * /research/sessions/{id}/chat:
- *   delete:
- *     summary: Clear all agent chat messages for a session
- *     tags: [Research]
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema:
- *           type: integer
- */
-router.delete('/sessions/:id/chat', async (req, res) => {
-  const start = Date.now();
-  sendResponse({ res, status: 410, error: 'Single-session chat is no longer supported. Use /research/sessions/:id/chats/:chatId/messages.', code: 'GONE', logger, method: 'DELETE', path: '/research/sessions/:id/chat', duration: Date.now() - start });
-});
-
-
-/**
- * @openapi
  * /research/sessions/{id}:
  *   get:
  *     summary: Get a research session
@@ -2214,7 +1783,7 @@ router.post('/sessions/:id/pages', async (req, res) => {
   const idCheck = validateId({ req, res, paramName: 'id', logger, path: '/research/sessions/:id/pages', start });
   if (!idCheck.valid) return;
 
-  const { title } = req.body;
+  const { title, description } = req.body;
   if (!title || typeof title !== 'string' || !title.trim()) {
     sendResponse({ res, status: 400, error: 'title is required', code: 'VALIDATION_ERROR', logger, method: 'POST', path: '/research/sessions/:id/pages', duration: Date.now() - start });
     return;
@@ -2226,7 +1795,7 @@ router.post('/sessions/:id/pages', async (req, res) => {
     return;
   }
 
-  const result = await createSessionPage(db, idCheck.id, title.trim());
+  const result = await createSessionPage(db, idCheck.id, title.trim(), typeof description === 'string' ? description.trim() || null : null);
   if (!result.success) {
     sendResponse({ res, status: mapErrorToStatus(result.code) || 500, error: result.error, code: result.code || 'DATABASE_ERROR', logger, method: 'POST', path: '/research/sessions/:id/pages', duration: Date.now() - start });
     return;
@@ -2293,10 +1862,11 @@ router.put('/steps/:id', async (req, res) => {
     return;
   }
 
-  const { intent_text, envelope } = req.body;
+  const { intent_text, envelope, description } = req.body;
   const updateData = {};
   if (intent_text !== undefined) updateData.rstep_intent_text = intent_text;
   if (envelope !== undefined) updateData.rstep_envelope = envelope;
+  if (description !== undefined) updateData.rstep_description = typeof description === 'string' ? description.trim() || null : null;
 
   if (Object.keys(updateData).length === 0) {
     sendResponse({ res, status: 400, error: 'No fields to update', code: 'VALIDATION_ERROR', logger, method: 'PUT', path: '/research/steps/:id', duration: Date.now() - start });

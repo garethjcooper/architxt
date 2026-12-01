@@ -28,12 +28,12 @@ function makeEdgeMap(entries) {
 describe('toLikeC4 serializer', () => {
   it('emits specification with one element kind per entity type', () => {
     const nodes = [
-      { id: 'a-com:COM-001', labels: ['canonical', 'a-com'], properties: { name: 'Orders API' } },
+      { id: 'a-com:COM-AAA', labels: ['canonical', 'a-com'], properties: { name: 'Orders API' } },
       { id: 'db:DB-001', labels: ['db'], properties: { name: 'Orders DB' } },
     ];
     const edges = [];
     const nodeMap = makeNodeMap([
-      ['a-com:COM-001', { typeName: 'a-com', likec4Shape: 'component' }],
+      ['a-com:COM-AAA', { typeName: 'a-com', likec4Shape: 'component' }],
       ['db:DB-001', { typeName: 'db', likec4Shape: 'storage', defaulted: false }],
     ]);
     const out = toLikeC4(nodes, edges, meta, false, nodeMap, makeEdgeMap([]));
@@ -44,7 +44,7 @@ describe('toLikeC4 serializer', () => {
     assert.match(out, /element db \{/);
     assert.match(out, /shape storage/);
     assert.match(out, /^model \{/m);
-    assert.match(out, /a-com-COM-001 = a-com 'Orders API'/);
+    assert.match(out, /a-com-COM-AAA = a-com 'Orders API'/);
     assert.match(out, /db-DB-001 = db 'Orders DB'/);
     assert.match(out, /views \{\n  view index \{\n    include \*\n  \}\n\}/);
   });

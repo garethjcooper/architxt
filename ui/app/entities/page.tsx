@@ -293,7 +293,7 @@ export default function EntitiesPage() {
   };
 
   return (
-    <PageShell title="Entities" loading={loading}>
+    <PageShell title="Entities" loading={loading} compactHeader>
       <Tabs defaultValue="entities" className="flex flex-col flex-1 min-h-0">
         <TabsList variant="line" className="mb-2 shrink-0">
           <TabsTrigger value="entities" className="text-xs">
@@ -933,7 +933,7 @@ export default function EntitiesPage() {
         onOpenChange={setImportOpen}
         title="Import Entities"
         description="Paste CSV with entity_id, entity_name, entity_type, entity_description, entity_aliases, case_match, word_boundary_match. entity_type must match an existing type name. Aliases are a packed CSV string. case_match and word_boundary_match are optional ('insensitive'/'sensitive' and 'boundaries'/'no-boundaries')."
-        placeholder={`entity_id,entity_name,entity_type,entity_description,entity_aliases,case_match,word_boundary_match\n"COM-001","Billing System","ac","Strategic billing platform","BS, Billing System, BillingSys","insensitive","boundaries"\n"COM-002","Finance Gateway","ac","Core finance API","FG, Finance API","sensitive","no-boundaries"`}
+        placeholder={`entity_id,entity_name,entity_type,entity_description,entity_aliases,case_match,word_boundary_match\n"COM-AAA","Billing System","ac","Strategic billing platform","BS, Billing System, BillingSys","insensitive","boundaries"\n"COM-AAB","Finance Gateway","ac","Core finance API","FG, Finance API","sensitive","no-boundaries"`}
         parser={(input) => parseEntityImport(input, entityTypes.map((t) => ({ type_name: t.type_name, id: t.id })))}
         onImport={async (item) => {
           await entitiesApi.create({

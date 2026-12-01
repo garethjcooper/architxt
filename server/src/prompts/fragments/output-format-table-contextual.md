@@ -14,7 +14,7 @@ Row rules:
 - Each row must represent one distinct finding.
 - Every value in a row must be supported by the source material.
 - If a column is named `evidence`, it must be an array of Hindsight memory IDs that justify the row.
-- Evidence IDs must be the **full, exact** Hindsight memory IDs as they appear in the source material. Do not truncate, shorten, hash, abbreviate, or invent IDs. For example, if the source material lists a memory as `entity-summary-a-com:COM-001` or `mem-abc123def4567890`, emit that exact string; do not reduce it to `abc123de` or any other partial form.
+- Evidence IDs must be the **full, exact** Hindsight memory IDs as they appear in the source material. Do not truncate, shorten, hash, abbreviate, or invent IDs. For example, if the source material lists a memory as `entity-summary-a-com:COM-AAA` or `mem-abc123def4567890`, emit that exact string; do not reduce it to `abc123de` or any other partial form.
 - Do not include rows that are not backed by evidence.
 - Do not summarise a table's content in the `narratives[]` section. A table section is fully expressed by its own `tables[]` entry.
 

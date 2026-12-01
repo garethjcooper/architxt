@@ -257,6 +257,12 @@ async function pollOnce() {
         continue;
       }
 
+      // MCP fire-and-track operations (mcp:*) are settled by the MCP server itself
+      // via .then()/.catch() — they have no upstream Hindsight operation, so skip them.
+      if (typeof localOp.pop_action === 'string' && localOp.pop_action.startsWith('mcp:')) {
+        continue;
+      }
+
       const remoteOp = activeMap.get(localOp.pop_operation_id);
 
       if (remoteOp) {

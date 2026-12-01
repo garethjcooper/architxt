@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Loader2, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -49,6 +50,8 @@ export interface BaseConfig {
   refresh_after_consolidation: boolean;
   exclude_all_mental_models: boolean;
   max_tokens: number;
+  budget: 'low' | 'mid' | 'high';
+  fact_types: string[];
 }
 
 interface ModelDetailsDialogProps {
@@ -89,6 +92,8 @@ function buildBaseConfig(
     exclude_all_mental_models:
       local.exclude_all_mental_models ?? model.exclude_all_mental_models ?? false,
     max_tokens: local.max_tokens ?? model.max_tokens ?? 2048,
+    budget: local.budget ?? model.budget ?? 'mid',
+    fact_types: local.fact_types ?? model.fact_types ?? ['observation'],
   };
 }
 
@@ -103,7 +108,7 @@ function buildDerivedRow(
     ext_id: substitutePlaceholders(baseConfig.ext_id, entity),
     name: substitutePlaceholders(baseConfig.name, entity),
     source_query: substitutePlaceholders(baseConfig.source_query, entity),
-    viewp_description: null,
+    viewp_description: model.viewp_description ?? null,
     viewp_meta: null,
     refresh_mode: overrides.refresh_mode ?? baseConfig.refresh_mode,
     refresh_after_consolidation:
@@ -112,6 +117,8 @@ function buildDerivedRow(
       overrides.exclude_all_mental_models ?? baseConfig.exclude_all_mental_models,
     exclude_mental_model_list: null,
     max_tokens: overrides.max_tokens ?? baseConfig.max_tokens,
+    budget: baseConfig.budget,
+    fact_types: baseConfig.fact_types,
     tags_match_mode: model.tags_match_mode,
     is_template: false,
     is_system_template: false,
@@ -132,6 +139,7 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
   const [isSaving, setIsSaving] = useState(false);
   const [name, setName] = useState(model.name ?? '');
   const [sourceQuery, setSourceQuery] = useState(model.source_query ?? '');
+  const [description, setDescription] = useState(model.viewp_description ?? '');
   const [systemTemplateDefaults, setSystemTemplateDefaults] = useState<
     { role: string; ext_id: string; name: string; source_query: string }[] | null
   >(null);
@@ -143,6 +151,8 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
   const [excludeList, setExcludeList] = useState(model.exclude_mental_model_list ?? '');
   const [maxTokens, setMaxTokens] = useState(model.max_tokens?.toString() ?? '2048');
   const [maxTokensError, setMaxTokensError] = useState<string | null>(null);
+  const [budget, setBudget] = useState<'low' | 'mid' | 'high'>(model.budget ?? 'mid');
+  const [factTypes, setFactTypes] = useState<string[]>(model.fact_types ?? ['observation']);
   const [tagsMatchMode, setTagsMatchMode] = useState<
     'all_strict' | 'any_strict' | 'all' | 'any' | 'exact'
   >(model.tags_match_mode ?? 'all_strict');
@@ -205,8 +215,10 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
       refresh_after_consolidation: refreshAfterConsolidation,
       exclude_all_mental_models: excludeAll,
       max_tokens: parseMaxTokens(maxTokens, model.max_tokens ?? 2048),
+      budget,
+      fact_types: factTypes,
     }),
-    [model.ext_id, effectiveName, sourceQuery, refreshMode, refreshAfterConsolidation, excludeAll, maxTokens, model.max_tokens]
+    [model.ext_id, effectiveName, sourceQuery, refreshMode, refreshAfterConsolidation, excludeAll, maxTokens, model.max_tokens, budget, factTypes]
   );
 
   const derivedRef = useRef(derived);
@@ -220,6 +232,7 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
     if (!open || !model) return;
     setName(model.name ?? '');
     setSourceQuery(model.source_query ?? '');
+    setDescription(model.viewp_description ?? '');
     setRefreshMode(model.refresh_mode ?? 'full');
     setRefreshAfterConsolidation(model.refresh_after_consolidation ?? false);
     setExcludeAll(model.exclude_all_mental_models ?? false);
@@ -290,12 +303,15 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
   const hasChanges =
     (!isSystemTemplate && effectiveName.trim() !== (model.name ?? '').trim()) ||
     sourceQuery.trim() !== (model.source_query ?? '').trim() ||
+    (description ?? '').trim() !== (model.viewp_description ?? '').trim() ||
     refreshMode !== (model.refresh_mode ?? 'full') ||
     refreshAfterConsolidation !== (model.refresh_after_consolidation ?? false) ||
     excludeAll !== (model.exclude_all_mental_models ?? false) ||
     excludeList !== (model.exclude_mental_model_list ?? '') ||
     parsedMaxTokens !== (model.max_tokens ?? 2048) ||
     tagsMatchMode !== (model.tags_match_mode ?? 'all_strict') ||
+    budget !== (model.budget ?? 'mid') ||
+    JSON.stringify([...factTypes].sort()) !== JSON.stringify([...(model.fact_types ?? ['observation'])].sort()) ||
     (!isLockedTemplate && isTemplate !== (model.is_template ?? false)) ||
     (showDerivedPanel && derivedChanged);
 
@@ -468,6 +484,10 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
       const updates: Record<string, any> = {};
       if (!isSystemTemplate && effectiveName.trim() !== (model.name ?? '')) updates.name = effectiveName.trim();
       if (sourceQuery.trim() !== (model.source_query ?? '')) updates.source_query = sourceQuery.trim();
+      const nextDescription = (description ?? '').trim();
+      if (nextDescription !== (model.viewp_description ?? '').trim()) {
+        updates.viewp_description = nextDescription || null;
+      }
       if (refreshMode !== (model.refresh_mode ?? 'full')) updates.refresh_mode = refreshMode;
       if (refreshAfterConsolidation !== (model.refresh_after_consolidation ?? false)) {
         updates.refresh_after_consolidation = refreshAfterConsolidation;
@@ -480,6 +500,11 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
         updates.exclude_mental_model_list = nextExcludeList || null;
       }
       if (tagsMatchMode !== (model.tags_match_mode ?? 'all_strict')) updates.tags_match_mode = tagsMatchMode;
+      if (budget !== (model.budget ?? 'mid')) updates.budget = budget;
+      const currentFactTypes = model.fact_types ?? ['observation'];
+      if (JSON.stringify([...factTypes].sort()) !== JSON.stringify([...currentFactTypes].sort())) {
+        updates.fact_types = factTypes;
+      }
       if (!isLockedTemplate && isTemplate !== (model.is_template ?? false)) updates.is_template = isTemplate;
 
       if (Object.keys(updates).length > 0) {
@@ -645,6 +670,21 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
           />
         </div>
 
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <Label htmlFor="mm-detail-description" className="text-xs uppercase text-foreground-subtle font-medium">
+              Description
+            </Label>
+          </div>
+          <textarea
+            id="mm-detail-description"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="What this model's patches contain and which question they answer (shown to MCP callers)"
+            className={`${inputClass} w-full min-h-0 h-[68px] resize-y`}
+          />
+        </div>
+
         <div className="grid grid-cols-2 gap-4">
           <div className="space-y-2">
             <Label htmlFor="mm-detail-refresh-mode" className="text-xs uppercase text-foreground-subtle font-medium">
@@ -677,6 +717,42 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
               <option value="exact">Exact</option>
             </select>
             <p className="text-[10px] text-foreground-subtle">How tags on this model must match document tags</p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <Label htmlFor="mm-detail-budget" className="text-xs uppercase text-foreground-subtle font-medium">Budget</Label>
+            <select
+              id="mm-detail-budget"
+              value={budget}
+              onChange={(e) => setBudget(e.target.value as 'low' | 'mid' | 'high')}
+              className="w-full h-10 rounded-lg border border-border-strong bg-surface-card px-3 text-sm text-foreground-default focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none"
+            >
+              <option value="low">Low</option>
+              <option value="mid">Mid</option>
+              <option value="high">High</option>
+            </select>
+            <p className="text-[10px] text-foreground-subtle">Synthesis depth when this model runs</p>
+          </div>
+          <div className="space-y-2">
+            <Label className="text-xs uppercase text-foreground-subtle font-medium">Fact Types</Label>
+            <div className="flex flex-wrap items-center gap-3 border border-border-default rounded-lg p-3">
+              {['world', 'experience', 'observation'].map((t) => (
+                <label key={t} className="inline-flex items-center gap-1.5 text-xs text-foreground-faint cursor-pointer">
+                  <Checkbox
+                    checked={factTypes.includes(t)}
+                    onCheckedChange={(checked) =>
+                      setFactTypes((prev) =>
+                        checked === true ? [...prev, t] : prev.filter((x) => x !== t)
+                      )
+                    }
+                  />
+                  {t}
+                </label>
+              ))}
+            </div>
+            <p className="text-[10px] text-foreground-subtle">Fact categories the model may draw on</p>
           </div>
         </div>
 

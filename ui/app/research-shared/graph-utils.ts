@@ -23,7 +23,7 @@ export function resolveNodeType(n: GraphNode): string {
   if (n.type) return n.type;
   if (typeof n.id === 'string' && n.id.includes(':')) {
     // For "found:some-flow" the prefix is the discovered category.
-    // For "a-com:COM-001" the prefix is the known entity type abbreviation.
+    // For "a-com:COM-AAA" the prefix is the known entity type abbreviation.
     const prefix = n.id.split(':')[0];
     return prefix;
   }
@@ -74,7 +74,7 @@ export function buildCanonicalIdMap(nodes: GraphNode[]): Map<string, string> {
     if (normalized.id !== n.id) {
       map.set(n.id, normalized.id);
     }
-    // Also index by a de-prefixed id so "COM-007" can resolve to "a-com:COM-007".
+    // Also index by a de-prefixed id so "COM-ABC" can resolve to "a-com:COM-ABC".
     if (typeof n.id === 'string' && n.id.includes(':')) {
       const bare = n.id.split(':').slice(1).join(':');
       if (!map.has(bare)) map.set(bare, normalized.id);
@@ -119,8 +119,8 @@ export function synthesizeMissingNodesForGraph(
     }
   }
 
-  // Allow bare edge endpoints (e.g. "COM-024") to resolve to qualified global
-  // node ids (e.g. "a-com:COM-024") when the global graph is available.
+  // Allow bare edge endpoints (e.g. "COM-AAQ") to resolve to qualified global
+  // node ids (e.g. "a-com:COM-AAQ") when the global graph is available.
   const canonicalIdMap = buildCanonicalIdMap(graph.nodes || []);
   const edgeMap = new Map<string, GraphEdge>();
   for (const e of graph.edges || []) {

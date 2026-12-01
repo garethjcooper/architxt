@@ -19,13 +19,13 @@ interface ManageModelConfigDialogProps {
   onConfigUpdated: () => void;
 }
 
-type FieldKey = 'refresh_mode' | 'refresh_after_consolidation' | 'exclude_all_mental_models' | 'tags_match_mode' | 'max_tokens';
-type FieldValue = string | boolean | number;
+type FieldKey = 'refresh_mode' | 'refresh_after_consolidation' | 'exclude_all_mental_models' | 'tags_match_mode' | 'max_tokens' | 'budget' | 'fact_types';
+type FieldValue = string | boolean | number | string[];
 
 interface ConfigFieldDef {
   key: FieldKey;
   label: string;
-  kind: 'select' | 'boolean' | 'number';
+  kind: 'select' | 'boolean' | 'number' | 'facttypes';
   options: { value: FieldValue; label: string }[];
   defaultValue: FieldValue;
   min?: number;
@@ -87,13 +87,35 @@ const FIELDS: ConfigFieldDef[] = [
     max: 8192,
     step: 1,
   },
+  {
+    key: 'budget',
+    label: 'Budget',
+    kind: 'select',
+    options: [
+      { value: 'low', label: 'Low' },
+      { value: 'mid', label: 'Mid' },
+      { value: 'high', label: 'High' },
+    ],
+    defaultValue: 'mid',
+  },
+  {
+    key: 'fact_types',
+    label: 'Fact Types',
+    kind: 'facttypes',
+    options: [
+      { value: ['world'], label: 'world' },
+      { value: ['experience'], label: 'experience' },
+      { value: ['observation'], label: 'observation' },
+    ],
+    defaultValue: ['observation'],
+  },
 ];
 
 interface FieldState {
   key: FieldKey;
   selectedValue: FieldValue;
   allSame: boolean;
-  counts: Map<FieldValue, number>;
+  counts: Map<string, number>;
 }
 
 export function ManageModelConfigDialog({
@@ -118,21 +140,24 @@ export function ManageModelConfigDialog({
     const next: Partial<Record<FieldKey, FieldState>> = {};
 
     for (const fieldDef of FIELDS) {
-      const counts = new Map<FieldValue, number>();
+      const counts = new Map<string, number>();
       for (const model of selectedModels) {
-        const value = (model[fieldDef.key] ?? fieldDef.defaultValue) as FieldValue;
+        const raw = model[fieldDef.key] ?? fieldDef.defaultValue;
+        const value = Array.isArray(raw) ? [...raw].sort().join(',') : String(raw as FieldValue);
         counts.set(value, (counts.get(value) || 0) + 1);
       }
 
       // Pick the selected value: majority wins, default on tie or no values
       let selectedValue = fieldDef.defaultValue;
       let maxCount = -1;
-      let ties: FieldValue[] = [];
+      let ties: string[] = [];
 
       for (const [value, count] of counts.entries()) {
         if (count > maxCount) {
           maxCount = count;
-          selectedValue = value;
+          selectedValue = fieldDef.kind === 'facttypes'
+            ? (value === '' ? [] : value.split(','))
+            : (value as FieldValue);
           ties = [value];
         } else if (count === maxCount) {
           ties.push(value);
@@ -208,6 +233,8 @@ export function ManageModelConfigDialog({
         exclude_all_mental_models?: boolean;
         tags_match_mode?: 'all_strict' | 'any_strict' | 'all' | 'any' | 'exact';
         max_tokens?: number;
+        budget?: 'low' | 'mid' | 'high';
+        fact_types?: string[];
       } = {};
       let impactedCount = 0;
 
@@ -217,8 +244,9 @@ export function ManageModelConfigDialog({
         const state = fieldStates[fieldDef.key];
         if (!state) continue;
 
+        const norm = (v: unknown) => (Array.isArray(v) ? [...v].sort().join(',') : v);
         const impacted = selectedModels.filter(
-          (m) => (m[fieldDef.key] ?? fieldDef.defaultValue) !== state.selectedValue
+          (m) => norm(m[fieldDef.key] ?? fieldDef.defaultValue) !== norm(state.selectedValue)
         ).length;
 
         if (impacted > 0) {
@@ -233,6 +261,10 @@ export function ManageModelConfigDialog({
             config.tags_match_mode = state.selectedValue as 'all_strict' | 'any_strict' | 'all' | 'any' | 'exact';
           } else if (fieldDef.key === 'max_tokens') {
             config.max_tokens = state.selectedValue as number;
+          } else if (fieldDef.key === 'budget') {
+            config.budget = state.selectedValue as 'low' | 'mid' | 'high';
+          } else if (fieldDef.key === 'fact_types') {
+            config.fact_types = (state.selectedValue as string[]) ?? [];
           }
         }
       }
@@ -263,17 +295,18 @@ export function ManageModelConfigDialog({
     const state = fieldStates[fieldDef.key];
     if (!state) return null;
 
-    const selectedLabel = fieldDef.options.find((o) => o.value === state.selectedValue)?.label ??
-      (fieldDef.kind === 'number' ? String(state.selectedValue) : '-');
+    const norm = (v: unknown) => (Array.isArray(v) ? [...v].sort().join(',') : v);
+    const selectedLabel = fieldDef.options.find((o) => norm(o.value) === norm(state.selectedValue))?.label ??
+      (fieldDef.kind === 'number' ? String(state.selectedValue) : fieldDef.kind === 'facttypes' ? (state.selectedValue as string[]).join(', ') || '-' : '-');
     const impactedCount = selectedModels.filter(
-      (m) => (m[fieldDef.key] ?? fieldDef.defaultValue) !== state.selectedValue
+      (m) => norm(m[fieldDef.key] ?? fieldDef.defaultValue) !== norm(state.selectedValue)
     ).length;
 
     let statusText: string;
     if (state.allSame) {
       statusText = `Same on all ${selectedModels.length} models`;
     } else {
-      const selectedCount = state.counts.get(state.selectedValue) || 0;
+      const selectedCount = state.counts.get(String(norm(state.selectedValue))) || 0;
       const differentCount = selectedModels.length - selectedCount;
       statusText = `${selectedLabel} selected — ${selectedCount} match, ${differentCount} different`;
     }
@@ -313,7 +346,7 @@ export function ManageModelConfigDialog({
           {fieldDef.kind === 'select' ? (
             <div className="flex items-center gap-1">
               {fieldDef.options.map((option) => {
-                const active = state.selectedValue === option.value;
+                const active = norm(option.value) === norm(state.selectedValue);
                 return (
                   <button
                     key={String(option.value)}
@@ -344,6 +377,28 @@ export function ManageModelConfigDialog({
               }}
               className="w-24 h-8 text-xs bg-surface-card border-border-default text-foreground-default placeholder:text-foreground-subtle focus:border-focus-ring focus:ring-focus-ring-subtle disabled:opacity-40 disabled:cursor-not-allowed"
             />
+          ) : fieldDef.kind === 'facttypes' ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {fieldDef.options.map((option) => {
+                const t = (option.value as string[])[0];
+                const active = (state.selectedValue as string[]).includes(t);
+                return (
+                  <label key={t} className={`inline-flex items-center gap-1 text-xs cursor-pointer ${isFieldEnabled ? 'text-foreground-faint' : 'text-foreground-placeholder opacity-50'}`}>
+                    <Checkbox
+                      checked={active}
+                      disabled={!isFieldEnabled}
+                      onCheckedChange={(checked) => {
+                        if (!isFieldEnabled) return;
+                        const cur = (state.selectedValue as string[]) ?? [];
+                        const next = checked === true ? [...cur, t] : cur.filter((x) => x !== t);
+                        handleToggle(fieldDef, next);
+                      }}
+                    />
+                    {option.label}
+                  </label>
+                );
+              })}
+            </div>
           ) : (
             <Switch
               checked={!!state.selectedValue}
@@ -366,12 +421,13 @@ export function ManageModelConfigDialog({
   }, [fieldStates, enabled]);
 
   const hasChanges = useMemo(() => {
+    const norm = (v: unknown) => (Array.isArray(v) ? [...v].sort().join(',') : v);
     return FIELDS.some((fieldDef) => {
       if (!enabled[fieldDef.key]) return false;
       const state = fieldStates[fieldDef.key];
       if (!state) return false;
       return selectedModels.some(
-        (m) => (m[fieldDef.key] ?? fieldDef.defaultValue) !== state.selectedValue
+        (m) => norm(m[fieldDef.key] ?? fieldDef.defaultValue) !== norm(state.selectedValue)
       );
     });
   }, [fieldStates, selectedModels, enabled]);

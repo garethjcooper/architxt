@@ -130,6 +130,94 @@ export const updatePendingOperationStatus = (db, id, data) => dbExec(() => {
 }, `${TABLE}.updateStatus`);
 
 /**
+ * Set an operation terminal with its result payload (fire-and-track MCP ops).
+ * @param {Object} db
+ * @param {number} id - pop_id
+ * @param {'completed'|'failed'} status
+ * @param {Object} [result] - stored as JSON in pop_result (completed only)
+ * @param {string} [errorMsg] - stored in pop_error_message (failed only)
+ */
+export const settlePendingOperation = (db, id, status, { result, errorMsg } = {}) => dbExec(() => {
+  if (status !== 'completed' && status !== 'failed') throw new Error('Internal: status must be completed|failed');
+  const sql = `UPDATE ${TABLE} SET pop_status = ?, pop_result = ?, pop_error_message = ?, pop_updated_at = CURRENT_TIMESTAMP WHERE ${PK} = ?`;
+  const res = stmt(db, sql).run(status, result != null ? JSON.stringify(result) : null, errorMsg ?? null, requireInt('pop_id', id));
+  return res.changes > 0;
+}, `${TABLE}.settle`);
+
+/**
+ * Find a pending operation by its operation_id, including pop_result.
+ * Used by the MCP get_operation polling tool.
+ * @param {Object} db
+ * @param {string} operationId
+ */
+export const findByOperationIdFull = (db, operationId) => dbExec(() => {
+  const sql = `
+    SELECT ${PK}, pop_operation_id, pop_server_id, pop_bank_id, pop_doc_id,
+           pop_rs_id, pop_rstep_id, pop_ext_id, pop_action, pop_status,
+           pop_error_message, pop_result, pop_created_at, pop_updated_at
+    FROM ${TABLE}
+    WHERE pop_operation_id = ?
+    LIMIT 1
+  `;
+  const row = stmt(db, sql).get(operationId);
+  if (!row) return null;
+  if (row.pop_result && typeof row.pop_result === 'string') {
+    try { row.pop_result = JSON.parse(row.pop_result); } catch { /* leave as string */ }
+  }
+  return row;
+}, `${TABLE}.findByOperationIdFull`);
+
+/**
+ * Fetch one operation by pop_id including result (for MCP get_operation polling).
+ * @param {Object} db
+ * @param {number} id - pop_id
+ */
+export const getPendingOperationFull = (db, id) => dbExec(() => {
+  const sql = `
+    SELECT ${PK}, pop_operation_id, pop_server_id, pop_bank_id, pop_doc_id,
+           pop_rs_id, pop_rstep_id, pop_ext_id, pop_action, pop_status,
+           pop_error_message, pop_result, pop_created_at, pop_updated_at
+    FROM ${TABLE}
+    WHERE ${PK} = ?
+    LIMIT 1
+  `;
+  const row = stmt(db, sql).get(requireInt('pop_id', id));
+  if (!row) return null;
+  if (row.pop_result && typeof row.pop_result === 'string') {
+    try { row.pop_result = JSON.parse(row.pop_result); } catch { /* leave as string */ }
+  }
+  return row;
+}, `${TABLE}.getFull`);
+
+/**
+ * List recent operations for a server+bank (MCP list_operations), newest first,
+ * optionally restricted to MCP-originated actions.
+ * @param {Object} db
+ * @param {number} serverId
+ * @param {string} bankId
+ * @param {{limit?: number, actionPrefix?: string}} [options]
+ */
+export const listPendingOperations = (db, serverId, bankId, options = {}) => dbExec(() => {
+  const { limit = 20, actionPrefix } = options;
+  const conditions = ['pop_server_id = ?', 'pop_bank_id = ?'];
+  const values = [requireInt('pop_server_id', serverId), bankId];
+  if (actionPrefix) {
+    conditions.push('pop_action LIKE ?');
+    values.push(`${actionPrefix}%`);
+  }
+  const sql = `
+    SELECT ${PK}, pop_operation_id, pop_server_id, pop_bank_id, pop_ext_id,
+           pop_action, pop_status, pop_error_message, pop_created_at, pop_updated_at
+    FROM ${TABLE}
+    WHERE ${conditions.join(' AND ')}
+    ORDER BY pop_created_at DESC
+    LIMIT ?
+  `;
+  values.push(requireInt('limit', limit));
+  return stmt(db, sql).all(...values);
+}, `${TABLE}.list`);
+
+/**
  * Update the pending operation tied to a research step.
  * Used by local async research runners to mirror step completion/failure
  * into the global Hindsight operation indicator.

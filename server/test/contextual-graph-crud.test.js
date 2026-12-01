@@ -46,88 +46,88 @@ describe('contextual graph CRUD', () => {
   });
 
   it('upserts and retrieves a node with parsed labels/properties', () => {
-    const result = upsertNode(db, serverId, 'Mozart-API', 'svc:SVC-005', ['canonical', 'active'], {
+    const result = upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAG', ['canonical', 'active'], {
       provenance: { source: 'hindsight' } });
     assert.equal(result.success, true);
 
-    const row = getNode(db, serverId, 'Mozart-API', 'svc:SVC-005').data;
-    assert.equal(row.cgn_id, 'svc:SVC-005');
+    const row = getNode(db, serverId, 'Demo-API', 'svc:SVC-AAG').data;
+    assert.equal(row.cgn_id, 'svc:SVC-AAG');
     assert.deepEqual(row.cgn_labels, ['canonical', 'active']);
     assert.equal(row.cgn_properties.provenance.source, 'hindsight');
   });
 
   it('filters nodes by labels and id prefix', () => {
-    upsertNode(db, serverId, 'Mozart-API', 'svc:SVC-005', ['canonical'], {});
-    upsertNode(db, serverId, 'Mozart-API', 'uncanonical:rate-limiter', ['uncanonical', 'grounded'], {});
+    upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAG', ['canonical'], {});
+    upsertNode(db, serverId, 'Demo-API', 'uncanonical:rate-limiter', ['uncanonical', 'grounded'], {});
 
-    const canonical = listNodes(db, serverId, 'Mozart-API', { labels: ['canonical'] }).data;
+    const canonical = listNodes(db, serverId, 'Demo-API', { labels: ['canonical'] }).data;
     assert.equal(canonical.length, 1);
 
-    const prefix = listNodes(db, serverId, 'Mozart-API', { idPrefix: 'uncanonical:' }).data;
+    const prefix = listNodes(db, serverId, 'Demo-API', { idPrefix: 'uncanonical:' }).data;
     assert.equal(prefix.length, 1);
     assert.equal(prefix[0].cgn_id, 'uncanonical:rate-limiter');
   });
 
   it('upserts and retrieves an edge with parsed properties', () => {
-    upsertNode(db, serverId, 'Mozart-API', 'svc:SVC-005', ['canonical'], {});
-    upsertNode(db, serverId, 'Mozart-API', 'svc:SVC-006', ['canonical'], {});
+    upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAG', ['canonical'], {});
+    upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAH', ['canonical'], {});
 
-    const result = upsertEdge(db, serverId, 'Mozart-API', 'edge-1', 'svc:SVC-005', 'svc:SVC-006', 'calls', {
+    const result = upsertEdge(db, serverId, 'Demo-API', 'edge-1', 'svc:SVC-AAG', 'svc:SVC-AAH', 'calls', {
       directed: true,
       provenance: { source: 'edge-ctx' } });
     assert.equal(result.success, true);
 
-    const row = getEdge(db, serverId, 'Mozart-API', 'edge-1').data;
-    assert.equal(row.cge_source_id, 'svc:SVC-005');
+    const row = getEdge(db, serverId, 'Demo-API', 'edge-1').data;
+    assert.equal(row.cge_source_id, 'svc:SVC-AAG');
     assert.equal(row.cge_type, 'calls');
     assert.equal(row.cge_properties.directed, true);
   });
 
   it('filters edges by source, target, type, and directed flag', () => {
-    upsertNode(db, serverId, 'Mozart-API', 'a', [], {});
-    upsertNode(db, serverId, 'Mozart-API', 'b', [], {});
-    upsertNode(db, serverId, 'Mozart-API', 'c', [], {});
+    upsertNode(db, serverId, 'Demo-API', 'a', [], {});
+    upsertNode(db, serverId, 'Demo-API', 'b', [], {});
+    upsertNode(db, serverId, 'Demo-API', 'c', [], {});
 
-    upsertEdge(db, serverId, 'Mozart-API', 'e1', 'a', 'b', 'calls', { directed: true });
-    upsertEdge(db, serverId, 'Mozart-API', 'e2', 'b', 'c', null, { directed: false });
+    upsertEdge(db, serverId, 'Demo-API', 'e1', 'a', 'b', 'calls', { directed: true });
+    upsertEdge(db, serverId, 'Demo-API', 'e2', 'b', 'c', null, { directed: false });
 
-    const fromA = listEdges(db, serverId, 'Mozart-API', { sourceId: 'a' }).data;
+    const fromA = listEdges(db, serverId, 'Demo-API', { sourceId: 'a' }).data;
     assert.equal(fromA.length, 1);
 
-    const toC = listEdges(db, serverId, 'Mozart-API', { targetId: 'c' }).data;
+    const toC = listEdges(db, serverId, 'Demo-API', { targetId: 'c' }).data;
     assert.equal(toC.length, 1);
 
-    const undirected = listEdges(db, serverId, 'Mozart-API', { undirected: true }).data;
+    const undirected = listEdges(db, serverId, 'Demo-API', { undirected: true }).data;
     assert.equal(undirected.length, 1);
 
-    const nullType = listEdges(db, serverId, 'Mozart-API', { type: null }).data;
+    const nullType = listEdges(db, serverId, 'Demo-API', { type: null }).data;
     assert.equal(nullType.length, 1);
   });
 
   it('deletes a node and all attached edges', () => {
-    upsertNode(db, serverId, 'Mozart-API', 'a', [], {});
-    upsertNode(db, serverId, 'Mozart-API', 'b', [], {});
-    upsertEdge(db, serverId, 'Mozart-API', 'e1', 'a', 'b', 'calls', {});
-    upsertEdge(db, serverId, 'Mozart-API', 'e2', 'b', 'a', 'calls', {});
+    upsertNode(db, serverId, 'Demo-API', 'a', [], {});
+    upsertNode(db, serverId, 'Demo-API', 'b', [], {});
+    upsertEdge(db, serverId, 'Demo-API', 'e1', 'a', 'b', 'calls', {});
+    upsertEdge(db, serverId, 'Demo-API', 'e2', 'b', 'a', 'calls', {});
 
-    const result = deleteNode(db, serverId, 'Mozart-API', 'a');
+    const result = deleteNode(db, serverId, 'Demo-API', 'a');
     assert.equal(result.data.deleted, true);
 
-    assert.equal(getNode(db, serverId, 'Mozart-API', 'a').data, null);
-    assert.equal(getEdge(db, serverId, 'Mozart-API', 'e1').data, null);
-    assert.equal(getEdge(db, serverId, 'Mozart-API', 'e2').data, null);
-    assert.notEqual(getNode(db, serverId, 'Mozart-API', 'b').data, null);
+    assert.equal(getNode(db, serverId, 'Demo-API', 'a').data, null);
+    assert.equal(getEdge(db, serverId, 'Demo-API', 'e1').data, null);
+    assert.equal(getEdge(db, serverId, 'Demo-API', 'e2').data, null);
+    assert.notEqual(getNode(db, serverId, 'Demo-API', 'b').data, null);
   });
 
   it('deletes a single edge without touching nodes', () => {
-    upsertNode(db, serverId, 'Mozart-API', 'a', [], {});
-    upsertNode(db, serverId, 'Mozart-API', 'b', [], {});
-    upsertEdge(db, serverId, 'Mozart-API', 'e1', 'a', 'b', 'calls', {});
+    upsertNode(db, serverId, 'Demo-API', 'a', [], {});
+    upsertNode(db, serverId, 'Demo-API', 'b', [], {});
+    upsertEdge(db, serverId, 'Demo-API', 'e1', 'a', 'b', 'calls', {});
 
-    const result = deleteEdge(db, serverId, 'Mozart-API', 'e1');
+    const result = deleteEdge(db, serverId, 'Demo-API', 'e1');
     assert.equal(result.data.deleted, true);
-    assert.equal(getEdge(db, serverId, 'Mozart-API', 'e1').data, null);
-    assert.notEqual(getNode(db, serverId, 'Mozart-API', 'a').data, null);
+    assert.equal(getEdge(db, serverId, 'Demo-API', 'e1').data, null);
+    assert.notEqual(getNode(db, serverId, 'Demo-API', 'a').data, null);
   });
 
   it('lists distinct scopes from nodes and edges', () => {

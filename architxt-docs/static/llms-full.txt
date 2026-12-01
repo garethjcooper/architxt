@@ -70,7 +70,7 @@ URL: https://architxtlabs.com/
     <h2>Other ways in</h2>
     <ul>
       <li> – explore and compose the contextual graph visually.</li>
-      <li> – ask the architxt agent about your bank and move answers into curated pages.</li>
+      <li> – run Reflect queries, browse the graph, and curate pages.</li>
       <li> – manage the living contextual graph layer on top of a Hindsight bank.</li>
       <li><a href="https://www.youtube.com/watch?v=9Nssbypo2xo">Quick start video</a> – watch the walkthrough on YouTube.</li>
       <li><a href="https://hindsight.vectorize.io/blog/2026/07/03/architxt-hindsight-temporal-mosaic">Temporal Mosaic blog post</a> – read the original announcement.</li>
@@ -890,20 +890,6 @@ These toggles are independent of the LLM denoiser and run rule-based cleanup on 
 | `ARCHITXT_HINDSIGHT_POLL_INTERVAL_MS` | `5000` | How often the Hindsight poller checks pending operations. |
 | `ARCHITXT_HINDSIGHT_STALE_THRESHOLD_MS` | `300000` | Milliseconds before a pending Hindsight operation is marked stale. |
 
-## Workspace agent chat
-
-These settings control the LLM used by the Workspace **Chat** panel when it classifies intent, recalls memories, and synthesizes answers.
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `ARCHITXT_AGENT_PROVIDER` | `ollama_cloud` | Provider name for chat agent calls. |
-| `ARCHITXT_AGENT_API_KEY` | *(empty)* | API key. Only needed if the selected provider requires one. |
-| `ARCHITXT_AGENT_BASE_URL` | *(empty)* | Override the provider's base URL. |
-| `ARCHITXT_AGENT_MODEL` | *(provider default)* | Model used for chat intent classification and synthesis. |
-| `ARCHITXT_AGENT_TEMPERATURE` | `0.7` | Sampling temperature. |
-| `ARCHITXT_AGENT_TIMEOUT_MS` | `300000` | Request timeout in milliseconds (5 minutes). |
-| `ARCHITXT_AGENT_CLASSIFY_INTENT_MAX_TOKENS` | `2048` | Maximum tokens when the agent classifies the intent of a chat message. Reasoning models consume tokens before emitting JSON, so low limits can cause empty responses. |
-
 ## Contextual graph sync daemon
 
 | Variable | Default | Purpose |
@@ -1003,6 +989,10 @@ The **Servers** page is where you register and manage the Hindsight servers that
 
 This page describes how to add a server, check its health, and open the bank-level contextual-graph settings.
 
+## Searching servers
+
+Use the **search box** in the page toolbar to filter the server list as you type. It matches against both the server **Name** and its **Base URL**, so you can find a server by either. Clear the box (× button) to show all servers again.
+
 ## What the Servers page shows
 
 The page lists every Hindsight server you have registered. Each row shows:
@@ -1046,7 +1036,7 @@ Select one or more servers and click the **Delete** toolbar button. Deleting a s
 ## Where servers fit into architxt
 
 ```text
-   Servers  ──►  Graph Banks dialog  ──►  Context Patches / Workspace
+   Servers  ──►  Graph Banks dialog  ──►  Context Graph / Workspace
       │                                          │
       └──────────►  Hindsight Sync  ─────────────┘
 ```
@@ -1055,7 +1045,7 @@ Servers are the top-level data source. Everything that touches a Hindsight bank 
 
 ## Summary
 
-Register Hindsight servers on the **Servers** page, check their health, and use the **Banks** button to configure which banks architxt should manage as contextual graphs. With a healthy server and at least one enabled bank, you can move on to Hindsight Sync, Context Patches, or the Workspace.
+Register Hindsight servers on the **Servers** page, check their health, and use the **Banks** button to configure which banks architxt should manage as contextual graphs. With a healthy server and at least one enabled bank, you can move on to Hindsight Sync, Context Graph, or the Workspace.
 ---
 
 # Quick Start
@@ -1076,6 +1066,10 @@ Make sure you have completed [Prerequisites](./prerequisites) and [Installation]
 - Docling available and a GPU recommended for larger PDFs.
 - An LLM provider configured in `server/.env`.
 - A Hindsight server running.
+
+:::info Navigation layout
+The left nav groups related pages: **Documents** rolls up Entities, Tags, Contexts, Metadata and Trace Profiles; **Mental Models** rolls up Template Roles; **Hindsight Sync** rolls up Bank Settings and Servers. Click a group header to open its page, or the chevron to collapse/expand its children. When the sidebar is collapsed, children appear as icon-only shortcuts. The nav scrolls independently when it grows taller than the window.
+:::
 
 ## 1. Prepare the knowledge base
 
@@ -1222,7 +1216,7 @@ Click the **daemon status monitor** in the header bar to open the operations pol
 
 ## 6. Run the contextual-graph sync job
 
-1. Open **Context Patches** → **Sync Jobs** from the left nav.
+1. Open **Context Graph** → **Sync Jobs** from the left nav.
 2. Click the **Run sync job** button and confirm.
 
 The first run imports the grounded entity graph from Hindsight and builds the initial context patches (mental models). You should see something like this in the **Import Skeleton** stage:
@@ -1253,7 +1247,7 @@ Wait for all Hindsight operations to finish before diagnosing mental-model issue
 
 ### Inspect the graph
 
-On the same **Context Patches** page, open the **Graph** tab. You will see:
+On the same **Context Graph** page, open the **Graph** tab. You will see:
 
 - Entities from Hindsight.
 - Grounded edges with a red side marker.
@@ -1945,6 +1939,8 @@ The following fields are shown when you create or edit a mental model in the arc
 | **Exclude All Mental Models** | `exclude_all_mental_models` | Hide every other mental model from this one during refresh. | [Tags and visibility](https://hindsight.vectorize.io/developer/api/mental-models#tags-and-visibility) |
 | **Exclude List** | `exclude_mental_model_list` | Comma-separated list of other mental model IDs to exclude. | [Tags and visibility](https://hindsight.vectorize.io/developer/api/mental-models#tags-and-visibility) |
 | **Max Tokens** | `max_tokens` | Answer token budget. Allowed range: 1–8192. | [Structured output](https://hindsight.vectorize.io/developer/api/mental-models#structured-output) |
+| **Budget** | `budget` | Synthesis depth: `low`, `mid` (default), or `high`. |
+| **Fact Types** | `fact_types` | Fact categories the model may draw on: `world`, `experience`, `observation` (default: `observation` only). |
 | **Entity Template** | `is_template` | Derive one mental model per related entity. | |
 
 ### Refresh Mode
@@ -2181,6 +2177,7 @@ Divergence is checked on:
 - **Name**
 - Composed query vs Hindsight's source query
 - **Max Tokens**
+- **Budget** and **Fact Types** (compared inside Hindsight's `trigger`; an empty fact-type selection is stored as `null`, which Hindsight treats as all types)
 - **Refresh Mode**
 - **Refresh After Consolidation**
 - **Exclude All Mental Models**
@@ -2856,10 +2853,31 @@ Views are opened as tabs in the panel header.
 | Action | How it works |
 |---|---|
 | **New view** | Creates a blank view named automatically. |
-| **Rename** | Edits the active view name. |
+| **Rename (pencil)** | Edits the active view name **and description** — the dialog has "Name" and "Description (optional)" fields; the description is shown in `list_context_artifacts kind=view` over MCP. |
 | **Delete** | Removes the active view permanently. |
 | **Undo / Redo** | Steps through changes to the active view. |
 | **Timeline** | Toggles the timeline panel for the active view. |
+
+### MCP assist
+
+The **MCP assist** slider sits in the panel header, left of the **Controls** slider. It is off by default and everything behaves as usual. When you turn it **on** — useful when an agent is editing the same view over MCP — auto-save on every change is suspended:
+
+- Your local edits (node moves, graph changes, control tweaks) are held unsaved instead of overwriting the server state, so MCP-side changes are not clobbered.
+- A **Save** button (disk icon) appears next to the rename pencil; it is highlighted when there are unsaved changes. Click it to persist everything at once.
+- The active view **refreshes automatically every 5 seconds**, so changes made over MCP appear live on the canvas.
+
+Turn the slider off to return to per-change auto-save; any still-unsaved local changes are discarded.
+
+### View groups
+
+Views are organized into **groups**, filtered by the group selector in the top bar. Every bank has a default **Views WIP** group — new views are created in it, and existing views were moved there when groups were introduced.
+
+Group management lives in the **top bar** (pencil / trash / plus buttons next to the group selector), where you can:
+
+- **Create** a new group (with an optional description).
+- **Rename** or **edit the description** of the selected group. Deleting a group **cascade-deletes its views** (same convention as workspaces).
+
+View groups are also exposed over MCP: `list_view_groups`, `save_view_group`, `update_view_group`, `delete_view_group`, and `save_view`/`update_view` accept a `group_id` (`vg:<uuid>`); `list_context_artifacts kind=view` rows carry the group.
 
 ## Export
 
@@ -2892,7 +2910,7 @@ Open view tabs and active panel layout are restored per server and bank when you
 ## How it fits into architxt
 
 ```text
-Context Patches ──► contextual graph ──► Views
+Context Graph ──► contextual graph ──► Views
                                             │
                                             ├── canvas editing
                                             ├── mental-model detail
@@ -2900,7 +2918,7 @@ Context Patches ──► contextual graph ──► Views
                                             └── export / send to Workspace
 ```
 
-- **Context Patches** builds and maintains the graph.
+- **Context Graph** builds and maintains the graph.
 - **Views** lets you inspect, arrange, and compose that graph visually.
 - **Workspace** receives view content through curated pages.
 
@@ -3087,7 +3105,7 @@ The **Workspace** is where you explore the contextual graph, run **Reflect** que
 
 ## Primary UI areas
 
-The Workspace page is divided into a top control bar, a left-hand work panel, a middle result/preview panel, and an optional right-hand **Chat** panel. Each area can be resized by dragging the handles between panes; double-click a handle to reset it. Use the **Data** and **Chat** toggles in the top bar to show or hide the left and right columns.
+The Workspace page is divided into a top control bar, a left-hand work panel, and a right-hand result/preview panel. Each area can be resized by dragging the handles between panes; double-click a handle to reset it. Use the **Data** toggle in the top bar to show or hide the left column.
 
 ### Top bar
 
@@ -3099,7 +3117,6 @@ The top bar ties the Workspace to a specific Hindsight server and memory bank, a
 | **Session selector** | Pick an existing research session or start a new one. Sessions are scoped to the selected server and bank. |
 | **New / Edit / Delete session** | Create a new session, rename the active one, or delete it. Deleted sessions cannot be recovered. |
 | **Data toggle** | Show or hide the left-hand data/query column. |
-| **Chat toggle** | Show or hide the right-hand Chat panel. |
 
 Sessions are the unit of persistence in the Workspace. A session remembers your Reflect history, curated pages, and the state of your tabbed views. The last active session for a given server/bank pair is restored automatically when you return.
 
@@ -3113,29 +3130,27 @@ The left column is split vertically into a **scope/query area** on top and a **b
 | **Entity spine** | A filterable list of all grounded entities in the selected bank. It gives you a quick overview of what is in the graph, but is read-only here. |
 | **Contextual data** | Shows entities that have attached mental models grouped under each entity. See [Contextual data](./contextual-data) for details. |
 
-### Right panel: preview, curated pages, and chat
+### Right panel: preview and curated pages
 
-The right side is now split into a middle result/preview area and a dedicated **Chat** column. The result area shows either a read-only preview or an editable curated page, depending on the active tab. The Chat column is described in detail on the [Chat](./chat) page.
+The right side is a tabbed result/preview area. It shows either a read-only preview or an editable curated page, depending on the active tab.
 
 | Tab type | Purpose |
 |---|---|
 | **Preview** | The default anchor tab. Displays the result of a Reflect query, a selected step from the session history, or a mental-model content preview. |
 | **View tabs** | Read-only tabs opened from the Contextual data panel, the Reflect history, or other preview actions. Each view tab isolates one result. See [Preview and curated pages](./preview-and-curated-pages) for details. |
 | **Curated page tabs** | Editable pages where you compose narratives, tables, diagrams, and graphs from the session. Curated pages are saved inside the session. See [Preview and curated pages](./preview-and-curated-pages) for details. |
-| **Chat threads** | Threaded agent conversations tied to the session. See [Chat](./chat) for details. |
 
 Curated-page tabs show a dirty indicator when they have unsaved edits. You can save, rename, or delete the active curated page from the tab bar.
 
 ## Session management
 
-A session is a container for a single research thread. When you create a session, it is empty: no queries, no pages, no view tabs, no chat threads. As you work, the session accumulates:
+A session is a container for a single research thread. When you create a session, it is empty: no queries, no pages, no view tabs. As you work, the session accumulates:
 
 - Reflect query submissions and their results.
 - Curated pages you create.
 - View tabs you open from Contextual data or Reflect history.
-- Chat threads and their message history.
 
-Sessions are identified by an ID and a title. The title is optional; the UI falls back to the session ID and creation date. You can rename a session at any time.
+Sessions are identified by an ID and a title. The title is optional; the UI falls back to the session ID and creation date. You can rename a session at any time, and give it an optional **Description** — the create/edit session dialog has a "Description (optional)" field under the name, useful for noting what the session is for. The same applies to curated pages: the pencil (Edit) action on a page tab opens a dialog with **Title** and **Description (optional)** fields.
 
 :::tip[One session per server/bank pair]
 Sessions are tied to a specific server and bank. Switching banks changes which sessions are available, but your open tabs and queries adapt to the new selection through the underlying research session hook.
@@ -3145,160 +3160,29 @@ Sessions are tied to a specific server and bank. Switching banks changes which s
 
 1. Choose a server and bank.
 2. Create or select a session.
-3. Type an AQL query in the **Scope / Reflect query** pane and submit it, or open a Chat thread and ask a question.
-4. The Reflect result appears in the **Preview** tab as an envelope (narrative, graph, tables, diagrams). The Chat result appears in the Chat column as a synthesized response with an envelope; AQL threads additionally return a structured AQL query you can copy into Reflect.
-5. From either result, you can copy content into a curated page.
-6. Curated pages are edited, saved, and managed as tabs in the middle panel.
+3. Type an AQL query in the **Scope / Reflect query** pane and submit it.
+4. The Reflect result appears in the **Preview** tab as an envelope (narrative, graph, tables, diagrams).
+5. From the result, you can copy content into a curated page.
+6. Curated pages are edited, saved, and managed as tabs in the right panel.
 
 ## How it fits into architxt
 
 ```text
 Contextual Graph / Hindsight  ──►  Workspace
                                         │
-            ┌───────────────────────────┼───────────────────────────┐
-            ▼                           ▼                           ▼
-       Reflect queries            Contextual data                   Chat
-       (questions to bank)        (attached mental models)          (agent Q&A)
-            │                           │                           │
-            └──────────►  Curated pages ◄───────────────────────────┘
-                         (composed findings)
+            ┌───────────────────────────┼───────────────┐
+            ▼                           ▼               ▼
+       Reflect queries            Contextual data   Curated pages
+       (questions to bank)        (attached models)   (composed findings)
 ```
 
-- **Context Patches** builds and maintains the graph and mental models that appear in the Workspace.
+- **Context Graph** builds and maintains the graph and mental models that appear in the Workspace.
 - **Reflect** provides the query engine and result envelopes.
-- **Chat** adds a conversational layer with recall, synthesis, and merged edge-context graphs.
-- **Workspace** gives you a persistent place to run queries, inspect model output, chat with the agent, and write pages.
+- **Workspace** gives you a persistent place to run queries, inspect model output, and write pages.
 
 ## Summary
 
-The Workspace is the user-facing research surface of architxt. Its top bar selects the data source and session and toggles the left data and right chat columns; its left panel provides querying and graph browsing; its middle panel previews results and hosts editable curated pages; and its right Chat panel lets you ask the agent about the bank.
----
-
-# Chat
-URL: https://architxtlabs.com/workspace/chat
-# Chat
-
-The **Chat** panel is the third column in the Workspace. It lets you have a focused, threaded conversation with the architxt agent about the entities, memories, and relationships in the active Hindsight bank. Each research session can contain multiple isolated chat threads, so you can keep separate conversations for different questions.
-
-## Where it lives
-
-The Chat panel sits to the right of the curated-page area in the Workspace. You can show or hide it with the **Chat** toggle in the top control bar, and you can resize it by dragging the handle between the page area and the chat column.
-
-## Chat threads
-
-A thread is an independent conversation inside a research session. The thread bar at the top of the chat column lists open threads and provides controls for managing them.
-
-| Action | How to use it |
-|---|---|
-| **Create a normal thread** | Click the **+** button. New threads are named `Chat 1`, `Chat 2`, and so on. |
-| **Create an AQL thread** | Click the **AQL** button (architxt icon) next to the **+** button. New AQL threads are named `aql1`, `aql2`, and so on. |
-| **Switch threads** | Click a tab, or choose a thread from the dropdown. The dropdown also lists threads that have been closed but still exist. |
-| **Rename a thread** | Click the pencil button and type a new name. |
-| **Delete a thread** | Click the trash button. Deleting a thread removes all of its messages. |
-| **Close other tabs** | Click the **X** button to close every thread tab except the active one. The threads themselves remain available from the dropdown. |
-
-Threads are tied to the selected research session. Switching sessions switches to that session's set of threads. Open threads and the active thread are restored when you return, and the Workspace does not automatically open a thread when it first loads.
-
-## Sending a message
-
-The chat input is a CodeMirror editor that behaves like a small text area with autocomplete:
-
-Type a plain-language question about the bank, for example "What depends on the billing service?" or "Explain the customer onboarding flow."
-- `[[` opens the entity/edge reference completer. Choose an entity to insert a canonical reference such as `[[Billing Service (Component:EXAMPLE-001)]]`.
-- `##` opens the block-reference completer if the current chat turn produced an AQL query with named blocks.
-- Press **Enter** to send.
-- Press **Alt+Enter** or **Shift+Enter** to insert a new line without sending.
-
-The placeholder text changes depending on the thread type:
-
-| Thread type | Placeholder guidance |
-|---|---|
-| Normal chat | Ask questions to retrieve summary, graph and contextual data. Type `[[` to show entities and edge list. |
-| AQL thread | Describe the AQL query you want to build. Type `[[` to reference entities and edges. Every response generates a structured AQL query. |
-
-Messages are saved as you send them, so reloading the page or returning later restores the thread history.
-
-## AQL threads
-
-An AQL thread is a dedicated conversation that builds structured AQL queries. Use it when you want the agent to help you compose an AQL query for a Reflect request, a mental model, or a curated-page section rather than just answering a free-form question.
-
-What makes AQL threads different:
-
-- Every agent response renders a generated AQL query in addition to any explanation.
-- The query appears in a readable, wrapped block under **Generated AQL** in the response envelope.
-- The chat input placeholder reminds you that every response produces a structured AQL query.
-- AQL threads are badged with the architxt icon and a purple accent on the tab.
-
-You can use the generated AQL in two ways:
-
-- **Copy AQL to Reflect input** — hover the generated AQL output and click the **Copy AQL** button in the top-right hover group. This copies the raw AQL into the Reflect query input so you can run it as a Reflect query. If the Reflect input already contains text, a standard confirmation dialog warns you before overwriting it.
-- **Add to page** — like any other envelope section, you can copy the AQL or its explanation into a curated page.
-
-:::tip[Start with intent, not syntax]
-You do not need to write perfect AQL in an AQL thread. Describe what you want, for example "Show me a graph of everything that calls the Payment Gateway", and let the agent generate the block directives and references for you.
-:::
-
-## Chat options
-
-The chat panel has two switches above the input that control how the agent handles normal chat messages. They do not change how the input looks; they change what the agent does after you send a message.
-
-| Option | Default | What it does |
-|---|---|---|
-| **Parse Entities** | On | Scans your message for entity names, `[[...]]` references, and edge mentions. Any matches are resolved to canonical `type:entity_id` form and passed to recall, so the agent can retrieve facts about those specific entities. When off, the agent treats your message as plain text and does not resolve entity references. |
-| **Contextual List** | Off | After the agent produces an answer, looks up the mental models attached to the entities in the answer (node summaries, plain models, derived models, and edge-context models) and shows them in a card below the reply. This gives quick links to related contextual data without leaving the chat. When off, the response shows only the synthesized answer and any graph. |
-
-In an AQL thread the **Contextual List** switch is disabled, because AQL threads focus on producing a query rather than collecting contextual models.
-
-## How the agent responds
-
-1. **Entity resolution** — extracts any entity or edge references from your message and resolves them to canonical `type:entity_id` form.
-2. **Recall from Hindsight** — when the session is backed by a Hindsight bank, the agent runs a recall query against world facts and observations, weighted toward the resolved entities.
-3. **Synthesis** — a reasoning model summarizes the recalled memories as a concise IT-architect-style answer. The response is plain prose; inline source markers such as `[1]` or `【...】` are forbidden.
-4. **Graph merge** — edge-context graphs for the resolved and synthesized entities are merged into a single graph you can inspect.
-5. **Contextual items** — attached mental models for the same entities are collected and shown below the response.
-
-The final reply is rendered as a unified envelope: narrative, graph, and contextual items in one place.
-
-## Reading the response
-
-| Part | What it shows |
-|---|---|
-| **Agent response card** | The synthesized answer, collapsed to a fixed height by default. Click **Show more** to expand it, or **Show less** to collapse it. |
-| **Envelope viewer** | If the response has structured sections, the card renders the full `EnvelopeViewer` with the usual controls. Use **Add to page** to copy a section into the active curated page. |
-| **Graph button / evidence icon** | Opens the merged edge-context graph. Evidence collected from the graph edges is available in the evidence modal. |
-| **Contextual data card** | Lists mental models attached to the entities in the response: node summaries, capability models, discovery models, and edge-context models. Each item shows the entity name, model role, and title. Empty unless **Contextual List** is enabled. |
-| **Generated AQL block** | Appears only in AQL threads. Shows the structured AQL query the agent built for your request, ready to be copied into Reflect. |
-
-The agent response card shows the model name and token count at the bottom when the reply came from the LLM synthesizer.
-
-## Contextual data card
-
-The card below an agent reply works like a compact version of the main Contextual data panel:
-
-- **ALL / NODES / EDGES** toggles filter the list by scope.
-- Type in the search box to filter by entity name, id, role, or model title. Searches are multi-word AND, so `ime charging` matches items that contain both words somewhere in their visible fields.
-- Click an item to open its model in the current curated-page tab, or click the external-link icon to open it in a new tab.
-- Items are deduplicated and sorted by role scope: entity summaries first, then capability models, discovery models, and edge-context models.
-
-## How it fits into the Workspace
-
-```text
-Research session
-        │
-        ├── Reflect queries ──► Preview / results
-        ├── Curated pages ──► Editable findings
-        └── Chat threads ─────► Agent-driven Q&A with recall + graph
-```
-
-Chat reuses the same entity resolver, recall, and contextual-data paths as Reflect and the Contextual Graph Manager. The difference is that Chat wraps them in a conversational thread with synthesized answers and a merged evidence graph.
-
-## Summary
-
-- Chat is a third Workspace column with threaded conversations per session.
-- Threads can be created, renamed, deleted, and reopened from the dropdown.
-- The agent resolves entities, recalls memories, synthesizes an answer, and merges edge-context graphs.
-- Replies render as unified envelopes with narrative, graph, evidence, and attached mental models.
-- Use the response controls to add sections directly to a curated page.
+The Workspace is the user-facing research surface of architxt. Its top bar selects the data source and session and toggles the left data column; its left panel provides querying and graph browsing; and its right panel previews results and hosts editable curated pages.
 ---
 
 # Contextual data
@@ -3362,7 +3246,7 @@ Edge-context models can be discovered from both endpoints of a relationship. The
 In other parts of architxt, mental models are managed in different places:
 
 - **Plain and derived** models are created and edited on the main **Mental Models** page and in the Hindsight sync flows.
-- **Contextual** models are produced automatically by the Context Patches sync job.
+- **Contextual** models are produced automatically by the Context Graph sync job.
 - **Edge-context** models are built from the relationships in the contextual graph.
 
 The Contextual data panel is the only place where all of these are brought together under the entity they describe. This makes it the right surface for:
@@ -3387,10 +3271,9 @@ All four rows appear when you expand **Acme Corp** in the Contextual data panel,
 
 ## Relationship to other surfaces
 
-- **Context Patches → Mental Models tab** shows every contextual/role-based model for the bank at once. The Contextual data panel filters that same information to a single entity and mixes in plain and derived models. That tab now also supports scope filters (**All / Empty / Failed**) and search, which mirrors the filtering behavior in the Contextual data panel.
+- **Context Graph → Mental Models tab** shows every contextual/role-based model for the bank at once. The Contextual data panel filters that same information to a single entity and mixes in plain and derived models. That tab now also supports scope filters (**All / Empty / Failed**) and search, which mirrors the filtering behavior in the Contextual data panel.
 - **Mental Models (main page)** is where you create and edit plain and derived models; their content flows here.
 - **Workspace → Preview / View tabs** is where you land when you click or open a model from this panel.
-- **Workspace → Chat** reuses the same contextual-item list, scoped to the entities the agent resolved in a reply.
 - **Curated pages** let you copy content from previewed models into a composed page.
 
 ## Summary
@@ -3451,7 +3334,7 @@ The panel header contains filter chips that limit the visible session items by w
 
 ### Searching session items
 
-A freetext search filter in the panel header lets you narrow the list by title or query text. Multi-word searches use AND matching, so `charging singleview` shows only items that contain both words.
+A freetext search filter in the panel header lets you narrow the list by title or query text. Multi-word searches use AND matching, so `charging ratingsys` shows only items that contain both words.
 
 ### What each item shows
 
@@ -3520,7 +3403,7 @@ Reflect queries and session items are the question-and-answer loop of the Worksp
 URL: https://architxtlabs.com/workspace/preview-and-curated-pages
 # Preview and curated pages
 
-The middle of the Workspace is a tabbed surface split into two kinds of tabs: **Preview** tabs are read-only, and **curated page** tabs are editable. Both are scoped to the active research session, so what you open and save travels with the session. The Chat column on the far right also produces envelope-like responses that can be copied into curated pages.
+The middle of the Workspace is a tabbed surface split into two kinds of tabs: **Preview** tabs are read-only, and **curated page** tabs are editable. Both are scoped to the active research session, so what you open and save travels with the session.
 
 ## Preview tabs
 
@@ -3550,11 +3433,11 @@ Each envelope is independent. The preview tab shows whichever directive produced
 | **Render Markdown** | Toggle inline Markdown rendering for source blocks. Defaults to on. |
 
 :::tip[Copy to a curated page]
-From a preview or from a Chat agent response you can copy a section directly into an open curated page. This is the fastest way to move from a Reflect answer or chat result to a composed document.
+From a preview you can copy a section directly into an open curated page. This is the fastest way to move from a Reflect answer to a composed document.
 :::
 
 :::tip[Markdown spacing]
-When a preview or chat response contains multiple envelope sections, the renderer inserts blank lines between sections so that headings and prose do not run together.
+When a preview contains multiple envelope sections, the renderer inserts blank lines between sections so that headings and prose do not run together.
 :::
 
 ## Curated pages
@@ -3591,7 +3474,7 @@ A curated-page tab shows a dirty indicator while edits are being saved. Once aut
 
 ## Evidence modal
 
-When a preview or chat graph includes evidence, you can open the evidence modal to inspect the source documents and memories behind it.
+When a preview graph includes evidence, you can open the evidence modal to inspect the source documents and memories behind it.
 
 | Control | Behavior |
 |---|---|
@@ -3599,18 +3482,16 @@ When a preview or chat graph includes evidence, you can open the evidence modal 
 | **Chunk text** | The text of a chunk appears when you expand it. Selecting a document loads all of its chunks at once. |
 | **Document metadata** | Document details appear when you expand a source document. |
 
-## From preview or chat to curated page
+## From preview to curated page
 
 The typical flow is:
 
-1. Run a Reflect query, open a mental-model preview, or ask the Chat agent a question.
-2. Inspect the result in a read-only Preview tab or in the Chat column.
-3. Copy one or more sections from the preview or chat response.
+1. Run a Reflect query or open a mental-model preview.
+2. Inspect the result in a read-only Preview tab.
+3. Copy one or more sections from the preview response.
 4. Paste them into a curated page, or create a new page from the copied content.
 5. Edit, reorder, and supplement the sections until the page says what you need.
 6. Save the curated page to persist it in the session.
-
-Agent responses in Chat also expose an **Add to page** action on each envelope section, so you can move a chat result into a curated page without switching tabs.
 
 ## How it fits into the Workspace
 
@@ -4164,13 +4045,13 @@ Evidence is the set of source memory references behind every focus result. It ap
 URL: https://architxtlabs.com/context-patches/overview
 # Overview
 
-**Context Patches** is the part of architxt that builds and maintains a **contextual graph** on top of a Hindsight memory bank. It imports the bank's skeleton, discovers candidate nodes and edges, deploys contextual mental models, and keeps everything in sync through background jobs.
+**Context Graph** is the part of architxt that builds and maintains a **contextual graph** on top of a Hindsight memory bank. It imports the bank's skeleton, discovers candidate nodes and edges, deploys contextual mental models, and keeps everything in sync through background jobs.
 
-Think of it as the ongoing bridge between Hindsight's raw memory data and architxt's structured graph view. While Hindsight Sync moves documents, entities, mental models, directives, and settings between architxt and a bank, Context Patches keeps the graph itself alive: importing what Hindsight knows, proposing new candidates, deploying role-based models, and rerunning patches when config changes.
+Think of it as the ongoing bridge between Hindsight's raw memory data and architxt's structured graph view. While Hindsight Sync moves documents, entities, mental models, directives, and settings between architxt and a bank, Context Graph keeps the graph itself alive: importing what Hindsight knows, proposing new candidates, deploying role-based models, and rerunning patches when config changes.
 
-## What Context Patches does
+## What Context Graph does
 
-When you open the **Context Patches** page and choose a server and bank, you can:
+When you open the **Context Graph** page and choose a server and bank, you can:
 
 - Inspect the grounded **Graph** of entities and relationships already imported from Hindsight.
 - Review **Candidates** — nodes and edges the system discovered but has not yet promoted into the graph.
@@ -4222,14 +4103,14 @@ The page is organized into four tabs:
 - [Mental Models](./mental-models) — contextual mental models attached to the graph and their content.
 - [Sync Jobs](./sync-jobs) — history, status, and manual triggers for contextual sync jobs.
 
-## How Context Patches fits into architxt
+## How Context Graph fits into architxt
 
 ```text
    Hindsight Memory Bank
           │
           │  skeleton (entities / relationships)
           ▼
-   Context Patches  ──►  Contextual Graph
+   Context Graph  ──►  Contextual Graph
           │                     │
           │                     ▼
           │            Contextual Mental Models
@@ -4238,11 +4119,11 @@ The page is organized into four tabs:
    Sync Jobs  ◄──────────  Retain / Observe / Reflect
 ```
 
-Context Patches takes the bank's skeleton, builds the graph, proposes candidates, and deploys the contextual models that feed back into Hindsight's retention, observation, and reflection pipeline.
+Context Graph takes the bank's skeleton, builds the graph, proposes candidates, and deploys the contextual models that feed back into Hindsight's retention, observation, and reflection pipeline.
 
 ## Summary
 
-Context Patches is where you manage the living graph on top of a Hindsight bank. Choose a server and bank, read the config badges, run or monitor sync jobs, and inspect the graph, candidates, mental models, and job history across the four tabs.
+Context Graph is where you manage the living graph on top of a Hindsight bank. Choose a server and bank, read the config badges, run or monitor sync jobs, and inspect the graph, candidates, mental models, and job history across the four tabs.
 ---
 
 # Graph
@@ -4654,7 +4535,7 @@ The Mental Models tab gives you a read-mostly view of every contextual mental mo
 URL: https://architxtlabs.com/context-patches/sync-jobs
 # Sync Jobs
 
-The **Sync Jobs** tab is the operational heart of Context Patches. It shows the history of every contextual-graph sync job for the selected server and bank, lets you inspect each stage, and gives you full logs and issue lists so you can tell what happened and why.
+The **Sync Jobs** tab is the operational heart of Context Graph. It shows the history of every contextual-graph sync job for the selected server and bank, lets you inspect each stage, and gives you full logs and issue lists so you can tell what happened and why.
 
 ## Job list
 
@@ -4762,11 +4643,11 @@ This page explains each setting and destructive action in the **Graph Banks** di
 2. Find the Hindsight server that owns the bank.
 3. Click **Banks** in the rightmost column.
 
-The dialog lists every bank on that server. Each bank can be enabled or disabled for contextual-graph management. Only enabled banks appear in the **Context Patches** page selectors.
+The dialog lists every bank on that server. Each bank can be enabled or disabled for contextual-graph management. Only enabled banks appear in the **Context Graph** page selectors.
 
 ## Enabling a bank
 
-Use the checkbox on each bank row to include it in contextual-graph management. Disabling a bank removes it from the Context Patches selectors but does **not** delete any data.
+Use the checkbox on each bank row to include it in contextual-graph management. Disabling a bank removes it from the Context Graph selectors but does **not** delete any data.
 
 ## Mode
 
@@ -4774,7 +4655,7 @@ Each enabled bank runs in one of two modes.
 
 | Mode | What it does |
 |---|---|
-| **Manual** | The bank appears in Context Patches, but nothing happens automatically. You run sync jobs by clicking **Run sync job** in the Context Manager. |
+| **Manual** | The bank appears in Context Graph, but nothing happens automatically. You run sync jobs by clicking **Run sync job** in the Context Manager. |
 | **Auto** | A background sync job runs repeatedly on the configured refresh interval. Requires the sync daemon to be running. |
 
 Switching to **Auto** also reveals the **Interval** field.
@@ -4862,7 +4743,7 @@ Click **Save Changes** to write the configuration back to the server record. The
                     └── clean / clear actions
                           │
                           ▼
-                   Context Patches  ◄──►  Hindsight bank
+                   Context Graph  ◄──►  Hindsight bank
 ```
 
 Bank graph settings are the control plane for contextual graphs. They decide which banks are managed, how aggressively they sync, and give you the tools to reset a bank's graph, views, or mental models when needed.
@@ -5136,6 +5017,8 @@ For each row that exists on both sides, architxt checks:
 | **Name** | The model name differs. |
 | **Source query** | The composed query in architxt differs from Hindsight's stored `source_query`. This catches changes to the prompt, AQL directives, placeholders, and runtime variables. |
 | **Max tokens** | The token budgets are not equal. |
+| **Budget** | The budget values differ (`low` / `mid` / `high`). |
+| **Fact types** | The fact-type sets differ. architxt compares the value as stored (default `["observation"]`); a Hindsight `null` counts as all three types, so `null` vs `["observation"]` is divergent. |
 | **Refresh mode** | The refresh mode strings differ (for example `full` vs `delta`). |
 | **Refresh after consolidation** | One side refreshes after consolidation and the other does not. |
 | **Exclude all mental models** | The global exclusion flag differs. |
@@ -5214,6 +5097,8 @@ The values compared and transferred map to Hindsight mental-model fields as foll
 | `mm_name` | `name` | Display name. |
 | `composed_query` | `source_query` | Final composed prompt, including AQL blocks and substituted placeholders. |
 | `mm_max_tokens` | `max_tokens` | Token budget. |
+| `mm_budget` | `budget` | `low`, `mid` (default), or `high`. |
+| `mm_fact_types` | `fact_types` | JSON array subset of `world` / `experience` / `observation` (default `["observation"]`). |
 | `mm_refresh_mode` | `trigger.mode` | `full` or `delta`. |
 | `mm_refresh_after_consolidation` | `trigger.refresh_after_consolidation` | Boolean. |
 | `mm_exclude_all_mental_models` | `trigger.exclude_mental_models` | Boolean. |
@@ -5236,7 +5121,7 @@ The values compared and transferred map to Hindsight mental-model fields as foll
 
 ## Summary
 
-Mental model sync compares plain models, derived instances, and contextual models against the Hindsight bank. Divergence is checked on name, composed query, tokens, refresh settings, exclusions, tag matching, tags, and response schema. Plain models can be pushed and pulled freely. Derived models can be pushed and can have their override fields pulled. Contextual models are read-only in the sync UI because they are managed by the contextual graph.
+Mental model sync compares plain models, derived instances, and contextual models against the Hindsight bank. Divergence is checked on name, composed query, tokens, budget, fact types, refresh settings, exclusions, tag matching, tags, and response schema. Plain models can be pushed and pulled freely. Derived models can be pushed and can have their override fields pulled. Contextual models are read-only in the sync UI because they are managed by the contextual graph.
 ---
 
 # Directives
@@ -5833,6 +5718,278 @@ The mining uses the same `sequenceProfile` semantics as extraction — mandatory
 The trace-profile-aware document endpoints live under `/api/v1/documents` and are documented on the [Documents](../core-concepts/documents#trace-documents) page — in particular `POST /documents` (with `source_type: "trace"` and `trace_profile`) and `POST /documents/batch/updateconfig` (which accepts `trace_profile` alongside `timestamp` and applies it only to trace-type documents).
 ---
 
+# MCP Server Overview
+URL: https://architxtlabs.com/mcp-server/overview
+# MCP Server Overview
+
+architxt exposes **two MCP (Model Context Protocol) endpoints** so external agents — other LLMs, orchestrators, CLI tools — can query architxt's knowledge directly. Both are mounted at the server root:
+
+```
+POST http://<architxt-host>:3000/mcp          ← query surface (context graph, stored context, evidence, ask)
+POST http://<architxt-host>:3000/mcp/manage   ← manage surface (instance health, ingested documents)
+```
+
+It speaks the **stateless Streamable HTTP** revision (`mcp-protocol-version: 2026-07-28`): every request is independent, authenticated by a per-request `_meta` envelope, and routed via `mcp-method` / `mcp-name` headers. There is no session handshake to maintain.
+
+Both endpoints report the same `serverInfo.name` (`architxt`), so hosts disambiguate them through their own client config key (e.g. `architxt` and `architxt-manage`), never through differing product names. The split is **hard**: each endpoint's `tools/list` contains only its own surface — a query-only client never sees `health`/`list_documents`, and the manage endpoint never sees the query tools.
+
+## What it is for
+
+The MCP surface is designed for **agent-to-agent "deep dives"**: a caller model that has been asked an architecture question can resolve entities, walk the integration graph, read prebuilt mental models, ground every claim in source memories, and run a fresh `ask` — all through typed tools with self-documenting descriptions.
+
+It is **not** a replacement for the architxt UI or REST API; it is a read-only, agent-optimized projection of the same data.
+
+## Design principles
+
+| Principle | What it means in practice |
+|---|---|
+| **Stateless per request** | A fresh MCP server instance handles each POST. No sessions, no shared mutable state; scope travels as explicit `server_id`/`bank_id` arguments. |
+| **Local-first** | Graph, entity, and catalog reads hit architxt's local SQLite (`contextual_graph_nodes/edges`, `edge_types`, `entity_types`) and return in under 100ms. Hindsight is only touched for memory content and LLM operations. |
+| **Token-bounded outputs** | Long-running LLM calls return a handle, not a wall of text; payloads are trimmed by default (`detail=summary`, `format=content`) with `full` opt-in. |
+| **Grounded by default** | Every graph edge and ask result carries evidence memory ids, and dedicated tools (`get_memory`, `resolve_memory_evidence`, `get_chunk`) trace any claim back to raw ingested text. |
+| **Self-documenting schemas** | Tool descriptions carry when-to-use guidance, the exploration ladder, and tuning-knob trade-offs; enums are declared in the JSON schema where the valid set is closed. |
+| **Uniform envelope** | Every list-like result is ``; failures are structured `isError` results, never crashes. |
+
+## Registering the server in a caller
+
+Any MCP client that supports Streamable HTTP can register architxt. For Hermes-style clients this is a `config.yaml` entry:
+
+```yaml
+mcp_servers:
+  architxt:
+    url: "http://192.168.1.205:3000/mcp"
+    timeout: 180
+  architxt-manage:
+    url: "http://192.168.1.205:3000/mcp/manage"
+```
+
+Tools then appear natively as `mcp_architxt_\<tool\>`. The per-request `_meta` envelope is handled by the client SDK; hand-rolled callers must send `mcp-protocol-version: 2026-07-28`, `mcp-method: tools/list|tools/call`, `mcp-name: \<tool\>`, and `params._meta` with `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities`.
+
+## Default scope
+
+Each architxt server row can declare an **MCP default server and bank** (managed in the Servers UI / REST). Every tool accepts optional `server_id` / `bank_id`; when omitted they fall back to these defaults, and if no default is configured the tool returns a structured error telling the caller which arguments to pass.
+
+## Pages in this section
+
+- [Tools and exploration ladder](./mcp-server-tools) — every tool, what it returns, and the required answer workflow
+- [Async operations](./mcp-server-async) — the handle/poll pattern for the long-running `ask` call
+- [Protocols, envelopes, and conventions](./mcp-server-protocol) — request shape, result envelope, error model, payload-trimming knobs
+---
+
+# Tools and the Exploration Ladder
+URL: https://architxtlabs.com/mcp-server/mcp-server-tools
+# Tools and the Exploration Ladder
+
+The MCP server exposes **21 query tools** on `POST /mcp` plus two manage tools on `POST /mcp/manage`, and three resources on the query endpoint. Tool descriptions are the primary guidance surface: each one names when to use it, its place in the workflow, and its tuning knobs. The server `instructions` and the `architxt://workflow` resource define the required answer sequence (below).
+
+## The answer workflow (required sequence)
+
+```
+PHASE A — gather what is already known (all local, sub-100ms):
+  A1. search_entities            — resolve entities in the question to node ids
+  A2. get_entity_graph / find_paths (+ list_synthesis_templates to learn what the graph holds)
+  A3. list_context_artifacts entities=[ids from A1] → get_context_artifact format=content — stored artifacts for related entities. ALWAYS pass entities: omit = unscoped dump of the whole bank (resolved_entities=null flags a dropped scope)
+  A4. get_memory / resolve_memory_evidence / get_chunk — ground specific claims via evidence ids
+DECISION 1: enough to answer? YES → answer now (cite mental-model ext_ids / memory ids). NO → Phase B.
+PHASE B — ask ONCE with a narrow question (optionally AQL-structured) targeting the named gaps (async handle → get_operation).
+DECISION 2: enough now? YES → answer. NO → formulate the deeper question but ASK THE USER first.
+```
+
+Rules: never call `ask` before Phase A; never call it twice without user approval; graph node selection happens in `search_entities`/`get_entity_graph`, not inside `query` text.
+
+## Tool reference
+
+### Discovery and catalogs (query endpoint, local, sub-100ms)
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `list_servers` | — | Configured Hindsight servers incl. MCP defaults |
+| `list_banks` | `server_id` | Banks on a server |
+| `list_edge_types` | — | `edge_types` catalog: name, description, ArchiMate mapping — valid values for `find_paths.edge_types` |
+| `list_entity_types` | — | `entity_types` catalog: name, description, id prefix — interprets node `labels` |
+| `list_synthesis_templates` | `role` optional | Synthesis template catalog — the shapes `list_context_artifacts kind=synthesis` can return (role, ext_id pattern, AQL source query, max_tokens, refresh mode) |
+| `list_context_artifacts` | `entities[]`, `kinds[]` optional | Stored context artifacts (synthesis / query_result / view / curated_page) linked to graph entities; rows carry ids to read with `get_context_artifact` and a `description` where one is set. `kind=view` rows also carry `group_id`/`group` (the view's view group) |
+
+### Workspaces / sessions and curated pages (local writes, sub-100ms)
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `list_sessions` | — | Research sessions (workspaces) in scope: id, title, status, `description` when set, scope entity ids |
+| `create_session` | `title` | Create a workspace; optional `description`, `scope_entity_ids` — returns the session id for `save_curated_page` |
+| `update_session` | `session_id` | Partial patch — `title` and/or `description` (empty string clears); status/scope changes are parked |
+| `delete_session` | `session_id`, `confirm: true` | Permanently deletes the workspace and cascades its steps/pages — rejected without `confirm: true` |
+| `save_curated_page` | `session_id`, `title`, `sections[]` | Save ask sections as a curated page; optional `description` shown in `list_context_artifacts kind=curated_page` |
+
+### Views and view groups (local writes, sub-100ms)
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `save_view` | `name`, `nodes[]` | Create a view from canonical graph refs; optional `description`, `diagram_type`, `group_id` (`vg:<uuid>` — omit to file under the default "Views WIP" group). Returns `view:<uuid>` |
+| `update_view` | `view_id` | Patch a view — `name`, `description`, `diagram_type`, `group_id` (move between groups), or replacement `graph` |
+| `delete_view` | `view_id`, `confirm: true` | Permanently deletes one view and cascade-deletes its timeline snapshots — rejected without `confirm: true`; for whole groups use `delete_view_group` |
+| `arrange_view` | `view_id`, `mode` | Layout: `auto` (server ELK), `manual` positions, or `viewport` |
+| `list_view_groups` | — | View groups in scope, ids as `vg:<uuid>`, with optional `description` per group |
+| `save_view_group` | `name` | Create a view group (optional `description`, like workspaces) — returns `vg:<uuid>` |
+| `update_view_group` | `group_id` | Rename a group and/or set its `description` (empty string clears); move *views* with `update_view group_id` instead |
+| `delete_view_group` | `group_id`, `confirm: true` | Permanently deletes the group and **cascade-deletes its views** (same convention as workspaces) — rejected without `confirm: true` |
+
+### Manage endpoint (`POST /mcp/manage`)
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `health` | — | ``; use first to confirm reachability |
+| `list_documents` | — | Ingested documents, newest first, optional status filter |
+
+### Local contextual graph (sub-100ms, no Hindsight call)
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `search_entities` | `query` | Matching graph nodes by id / display name / alias fragment |
+| `search_edges` | `query` | Matching graph edges by id / type / label / endpoint fragment; optional `edge_types` whitelist, `detail=full` adds evidence + synthesis pointers |
+| `get_entity_graph` | `entity` | Neighborhood around an entity; `depth` 1–2. `detail=summary` (default) = nodes only; `detail=skeleton` = nodes + weighted Hindsight co-occurrence edges only, sorted by weight desc with optional `min_weight` (~13KB vs ~142KB full — relevance-ranked, the recommended shape); `detail=with_graph` = all typed edges (largest payload) |
+| `find_paths` | `from`, `to` | Shortest paths between two entities (BFS, `max_depth` 1–4, `max_paths` 1–10), optional `edge_types` whitelist; each hop carries edge type, label, and evidence ids |
+
+### Ask and synthesis (the LLM-costly tool)
+
+| Tool | Required args | Notes |
+|---|---|---|
+| `ask` | `question` (plain NL or AQL) | Ask architxt anything beyond the local graph/mental models: searches stored knowledge, synthesizes, returns the UnifiedEnvelope (narrative/graph/tables/diagrams + evidence). **Async** — see [Async operations](./mcp-server-async). Knobs: `budget` (low/mid/high), `max_tokens` (default 4096), `fact_types`, `exclude_mental_models` (default false). See the `aql://grammar` resource. |
+| `get_context_artifact` | `artifact_id` | One stored artifact by id from `list_context_artifacts`; uniform read across kinds — `synthesis` serves mental-model content from Hindsight (storage GET, always content-only ~5KB; there is **no raw mode** — the full payload is 300KB+ and breaks MCP clients that truncate large results), `query_result`/`curated_page` return the saved step's UnifiedEnvelope locally, `view` returns snapshot metadata (rendered diagram in the UI). `detail=metadata` omits the envelope; `detail=provenance` returns synthesis derivation metadata (source_query, trigger, based_on evidence ids) instead of the envelope |
+
+### Evidence grounding (storage GETs, sub-100ms)
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `get_memory` | `memory_id` | One memory; `detail=summary` (fact text) or `full` (+ `chunk_id`, `document_id`) |
+| `get_chunk` | `chunk_id` | Raw source chunk text (server-scoped, no bank) |
+| `resolve_memory_evidence` | `memory_ids` | Batch-resolves ids to source documents/chunks; `max_memory_ids` (default 10), `include_chunks=false` default keeps payload to ids/indexes |
+
+### Async operations
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `get_operation` | `operation_id` | Status + result/error of a tracked operation |
+| `list_operations` | — | Recent `mcp:*` operations for the scope, `limit` bounded |
+
+## Resources
+
+| URI | Content |
+|---|---|
+| `architxt://workflow` | The required answer workflow: Phase A local gathering → Decision 1 → one targeted `ask` → Decision 2 → ask before deeper analysis |
+| `aql://grammar` | Compact reference for the Architxt Query Language used by `ask` |
+| `architxt://envelope` | UnifiedEnvelope schema — output shape of `ask` and mental models, and how evidence ids trace to source memories |
+
+## Enums vs catalogs
+
+- **Closed, code-owned vocabularies** are JSON-schema `enum`s on the tool input (`detail`, `budget`, `format`, `mode`, `tags_match`, fact `types`) — they appear in `tools/list` and cannot be set to invalid values.
+- **Data-driven vocabularies** (edge types, entity types) are *not* hardcoded enums because the valid set lives in the database and changes without a deploy. Callers learn them from the `list_edge_types` / `list_entity_types` tools; the consuming tool description says so explicitly (unknown `edge_types` filter values are silently dropped).
+---
+
+# Async Operations (Handles)
+URL: https://architxtlabs.com/mcp-server/mcp-server-async
+# Async Operations (Handles)
+
+LLM-costly work — the `ask` tool — takes 40–90s live. Instead of holding the HTTP request open (which risks client timeouts; the Hermes client default is 120s), `query` uses the **fire-and-track handle pattern**:
+
+1. The tool starts the work **without awaiting it**, inserts a row into the local `pending_operations` table (`pop_action = mcp:ask`, `pop_status = 'running'`), and returns immediately — typically **under 100ms**:
+
+   ```json
+   
+   ```
+
+2. When the Hindsight call settles, the server updates the same row to `completed` (result in `pop_result`) or `failed` (`pop_error_message`). This works because the architxt process is long-running and the promise lives on the server — under the stateless MCP pattern the HTTP request has already returned while the work continues. The ops table only tracks *state*; it does not care how the work was executed.
+
+3. The caller polls with a cheap, synchronous MCP call:
+
+   ```
+   get_operation 
+   ```
+
+   until `operation.pop_status` is `completed` or `failed`, then reads `operation.pop_result` (for `ask`: `pop_result.data.envelope` holds the UnifiedEnvelope).
+
+`list_operations ` shows recent `mcp:*` operations for the current scope.
+
+## Caller flow
+
+```
+ask            →       (instant)
+get_operation  →                      (poll, ms each)
+get_operation  →         (terminal)
+```
+
+`ask` is async-only; there is no sync escape hatch (a blocking call can exceed client timeouts).
+
+## Timing expectations (live, dev01)
+
+| Tool class | Latency |
+|---|---|
+| Local graph / catalogs / evidence GETs | under 100ms |
+| `get_context_artifact` synthesis `detail=summary` (78KB storage GET) | ~70ms — prefer `format=content` (~5KB) |
+| `ask` (via handle) | handle under 100ms; completion 40–90s |
+---
+
+# Protocol, Envelopes, and Conventions
+URL: https://architxtlabs.com/mcp-server/mcp-server-protocol
+# Protocol, Envelopes, and Conventions
+
+## Transport and request shape
+
+- **Endpoints:** `POST /mcp` (query surface) and `POST /mcp/manage` (manage surface: `health`, `list_documents`), both mounted at the server root, *not* under `/api/v1`. REST API remains `/api/v1/*`. Both report `serverInfo.name: "architxt"`.
+- **Protocol revision:** `2026-07-28`, stateless Streamable HTTP. Send header `mcp-protocol-version: 2026-07-28`.
+- **Routing headers:** `mcp-method: tools/list | tools/call` and `mcp-name: \<tool-or-resource\>`.
+- **Per-request envelope:** every request body must carry `params._meta` with:
+
+  ```json
+  
+      },
+      "name": "ask",
+      "arguments": 
+    }
+  }
+  ```
+
+  Missing envelope keys are rejected with `-32602` naming the missing keys.
+
+- **Statelessness:** a fresh MCP server instance handles each request; nothing is retained between calls. All scope is explicit arguments (`server_id`, `bank_id`), falling back to the server's configured MCP defaults.
+
+## Result envelope
+
+List-like results use a uniform shape:
+
+```json
+
+```
+
+`itemsKey` is tool-specific (`memories`, `nodes`, `paths`, `edge_types`, `entity_types`, `mental_models`, `operations`, …). Item objects are flat and documented in each tool's description.
+
+## Errors
+
+- Tool-level failures return HTTP 200 with `result.isError: true` and a JSON body `` (per-request logging records these as `[tool isError]`).
+- Protocol/validation failures return JSON-RPC errors (`-32602` invalid params, `-32600` bad request, `-32603` internal).
+- Unresolvable local entities return `count: 0` with a `hint` pointing at the right next step (e.g. "run search_entities first").
+
+## Scope resolution
+
+Every tool resolves scope as: **explicit `server_id`/`bank_id` argument → the server row's MCP default (`mcp_default` / `mcp_default_bank`) → structured error**. Defaults are managed in the Servers UI / REST API (`/api/v1/servers`).
+
+## Payload trimming (token economy)
+
+Long payloads are trimmed by default to keep caller context small:
+
+| Knob | Effect |
+|---|---|
+| `detail=summary` on `get_memory` | Drops `scores`, `metadata`, timestamps; keeps `id/type/text/entities/tags` + `chunk_id`/`document_id` (~50% smaller) |
+| `format=content` on `get_context_artifact` (synthesis) | Always on — strips the Hindsight payload to just the model content (~300KB → ~5KB); no raw mode exists |
+| `detail=provenance` on `get_context_artifact` (synthesis) | Derivation metadata instead of content: source_query, trigger, outcome, based_on evidence ids, delta ops — the reflect_response text blob is dropped |
+| `include_chunks=false` on `resolve_memory_evidence` | Evidence rollup returns ids/indexes only, not raw chunk text |
+| `max_memory_ids` on `resolve_memory_evidence` | Caps batch size (default 10, reports `truncated_count`) |
+| `detail=full` on `get_memory` | Opts into the complete memory payload (chunk_id, document_id, source_memory_ids) |
+
+## Provenance and grounding
+
+Claims are traceable end-to-end: graph edges and ask envelopes carry evidence **memory ids** → `get_memory` / `resolve_memory_evidence` resolve them to documents and chunks → `get_chunk` returns the raw ingested text. The `ask` tool description instructs callers to cite provenance per claim (mental-model ext_id / evidence memory ids) and to fold model content forward into follow-up answers. The `architxt://envelope` resource documents the UnifiedEnvelope output shape.
+---
+
 # Query your architecture, don’t hunt for it.
 URL: https://architxtlabs.com/benefits
 
@@ -6128,6 +6285,91 @@ architxt lowers this barrier by shipping a domain-aware architecture pipeline ra
 | Multi-Agent Relational KG | A Multi-Agent System for Semantic Mapping of Relational Data to Knowledge Graphs | [2511.06455](https://arxiv.org/abs/2511.06455) | 2025 | Forward-looking |
 | FabKG | A Knowledge graph of Manufacturing Science domain | [2206.10318](https://arxiv.org/abs/2206.10318) | 2022 | Forward-looking |
 | Legacy Modernization | Model-Driven Legacy System Modernization at Scale | [2602.04341](https://arxiv.org/abs/2602.04341) | 2026 | Forward-looking |
+---
+
+# Monitoring
+URL: https://architxtlabs.com/monitoring
+# Monitoring
+
+The **Monitoring** page is the live operations view of your architxt instance. It shows whether the architxt server itself and every external service it depends on are healthy, which background daemons are running, how much work is queued, and a live trace of MCP tool calls made by connected agents.
+
+Open it from the sidebar (**Monitoring**). The page auto-refreshes every 10 seconds; click **Refresh** to update immediately. The header line shows how many services are healthy, when the page last refreshed, and the auto-refresh interval.
+
+## Status strip
+
+Four cards across the top summarize the server at a glance:
+
+| Card | What it means |
+|---|---|
+| **Server** | Server status and environment, plus the running version and commit when available. |
+| **Uptime** | How long the architxt server process has been running. |
+| **Documents processing** | Number of documents currently in extraction. |
+| **Pending operations** | Number of pending async MCP operations, with the MCP error count over the trace window as a sub-line. |
+
+## Services
+
+The **Services** table lists every external dependency architxt checks, plus the architxt server itself as the last row (**architxt server (self)**).
+
+| Column | What it means |
+|---|---|
+| **Service** | Name of the service — `docling-serve`, `gotenberg`, `gitdiagram-serve`, or one row per registered Hindsight server. A status icon shows health at a glance. |
+| **URL** | The configured endpoint for the service (blank for Hindsight servers, which are managed on the [Servers](./getting-started/servers) page). |
+| **Status** | A **healthy** / **down** badge. Each check runs with a 5-second timeout, so one unreachable service only marks its own row as down. |
+| **Detail** | Extra information — `ok` or `unreachable` for external services, the Hindsight version for healthy Hindsight servers, and the protocol plus response time for the self-check row. |
+
+Use this table to answer "is the problem architxt or one of its dependencies?" before digging into daemons or the call trace.
+
+## Daemons
+
+The **Daemons** table lists the background worker processes architxt spawns as child processes:
+
+| Column | What it means |
+|---|---|
+| **Daemon** | `extract daemon` (document extraction), `hindsight poll daemon` (Hindsight operations polling), or `contextual graph sync daemon`. |
+| **Status** | **running**, **down** (spawned but not responding), or **disabled** (not spawned in this environment). |
+| **PID** | Operating-system process id when the daemon is spawned, otherwise `—`. |
+
+A daemon showing **disabled** simply means it is not running in this deployment — not that something failed.
+
+## MCP call trace
+
+The **MCP call trace** table records tool calls made against architxt's MCP endpoint, newest first. It is the fastest way to see what connected agents are actually doing — and to debug a call that returned an error.
+
+| Column | What it means |
+|---|---|
+| **When** | Timestamp with milliseconds; hover for a relative time ("3 minutes ago"). |
+| **Client** | The caller, taken from the `x-architxt-client` header. Calls without the header show `—` (hover explains "unattributed caller"). |
+| **Tool** | The MCP tool or method name. Repeated `get_operation` polls for the same operation are collapsed into one row with a ×N badge. |
+| **Question** | A short preview of the request (for example the Reflect question). |
+| **Params** | The call's parameters, excluding `question`/`query`, rendered as `key=value` pairs. |
+| **Result** | A preview of the response. |
+| **Duration** | Wall-clock time of the call (`ms` under a second, otherwise seconds with one decimal). |
+| **Status** | HTTP-style status, plus the result size in bytes when known. Error rows are highlighted in the Tool column. |
+
+Click the chevron at the end of a row to expand it and see the full JSON record of that call.
+
+### Filtering and collapsing
+
+- **Client filter** — a dropdown (shown when at least one caller has identified itself) narrows the trace to a single client; **all clients** clears the filter.
+- **collapse polls** — a slider, enabled by default; turn it off to see every `get_operation` poll as its own row.
+
+The footer line summarizes the view: how many rows are shown versus raw calls, the number of calls in the last 24 hours, and the error count.
+
+### Clearing the trace
+
+Click **Clear trace** (disabled when the trace is empty) to delete all recorded MCP call rows. A confirmation dialog shows how many rows will be deleted; the action cannot be undone. Clearing the trace removes history only — it does not affect servers, daemons, or queued work.
+
+## Where monitoring fits into architxt
+
+```text
+   Monitoring  ──►  services (Hindsight, docling-serve, Gotenberg, gitdiagram-serve)
+      │
+      ├──►  daemons (extract / Hindsight poll / graph sync)
+      ├──►  queues (documents processing, pending MCP operations)
+      └──►  MCP call trace  ◄──  agents calling the /mcp endpoint
+```
+
+Server health is also checked per registered server on the [Servers](./getting-started/servers) page; the Monitoring page aggregates those checks together with everything else in one place.
 ---
 
 # Where architxt fits

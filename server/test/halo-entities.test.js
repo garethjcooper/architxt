@@ -65,8 +65,8 @@ describe('normalizeHindsightEntities', () => {
 
   it('paginates through Hindsight entities and resolves canonical architxt nodes', async () => {
     seedEntities(db, [
-      { type: 'app-com', entityId: 'COM-001', name: 'Alpha' },
-      { type: 'app-com', entityId: 'COM-002', name: 'Beta' },
+      { type: 'app-com', entityId: 'COM-AAA', name: 'Alpha' },
+      { type: 'app-com', entityId: 'COM-AAB', name: 'Beta' },
       { type: 'app-per', entityId: 'PER-001', name: 'Alice' },
     ]);
 
@@ -74,15 +74,15 @@ describe('normalizeHindsightEntities', () => {
       success: true,
       data: {
         items: [
-          { id: 'h1', canonical_name: 'app-com:COM-001', mention_count: 5 },
-          { id: 'h2', canonical_name: 'app-com:COM-002', mention_count: 3 },
+          { id: 'h1', canonical_name: 'app-com:COM-AAA', mention_count: 5 },
+          { id: 'h2', canonical_name: 'app-com:COM-AAB', mention_count: 3 },
           { id: 'h3', canonical_name: 'app-per:PER-001', mention_count: 2 },
         ],
         total: 3,
       },
     }));
 
-    const result = await normalizeHindsightEntities(1, 'Mozart-API', db, { limit: 1000 }, fetchEntities);
+    const result = await normalizeHindsightEntities(1, 'Demo-API', db, { limit: 1000 }, fetchEntities);
 
     assert.equal(lastCallOptions.options.limit, 1000);
     assert.equal(result.success, true);
@@ -90,62 +90,62 @@ describe('normalizeHindsightEntities', () => {
     assert.equal(result.edges.length, 0);
 
     const byId = Object.fromEntries(result.nodes.map((n) => [n.id, n]));
-    assert.equal(byId['COM-001'].label, 'Alpha');
-    assert.equal(byId['COM-001'].type, 'app-com');
-    assert.equal(byId['COM-002'].label, 'Beta');
+    assert.equal(byId['COM-AAA'].label, 'Alpha');
+    assert.equal(byId['COM-AAA'].type, 'app-com');
+    assert.equal(byId['COM-AAB'].label, 'Beta');
     assert.equal(byId['PER-001'].label, 'Alice');
   });
 
   it('drops Hindsight entities that do not map to architxt entities', async () => {
     seedEntities(db, [
-      { type: 'app-com', entityId: 'COM-003', name: 'Gamma' },
+      { type: 'app-com', entityId: 'COM-AAI', name: 'Gamma' },
     ]);
 
     const fetchEntities = makeFetchEntities(() => ({
       success: true,
       data: {
         items: [
-          { id: 'h1', canonical_name: 'app-com:COM-003', mention_count: 5 },
+          { id: 'h1', canonical_name: 'app-com:COM-AAI', mention_count: 5 },
           { id: 'hX', canonical_name: 'unknown-type:GHOST-001', mention_count: 99 },
         ],
         total: 2,
       },
     }));
 
-    const result = await normalizeHindsightEntities(1, 'Mozart-API', db, {}, fetchEntities);
+    const result = await normalizeHindsightEntities(1, 'Demo-API', db, {}, fetchEntities);
 
     assert.equal(result.success, true);
     assert.equal(result.nodes.length, 1);
-    assert.equal(result.nodes[0].id, 'COM-003');
+    assert.equal(result.nodes[0].id, 'COM-AAI');
   });
 
   it('deduplicates by canonical architxt entity id', async () => {
     seedEntities(db, [
-      { type: 'app-com', entityId: 'COM-004', name: 'Delta' },
+      { type: 'app-com', entityId: 'COM-AAJ', name: 'Delta' },
     ]);
 
     const fetchEntities = makeFetchEntities(() => ({
       success: true,
       data: {
         items: [
-          { id: 'h1', canonical_name: 'app-com:COM-004', mention_count: 5 },
+          { id: 'h1', canonical_name: 'app-com:COM-AAJ', mention_count: 5 },
           { id: 'h2', canonical_name: 'Delta', mention_count: 3 },
         ],
         total: 2,
       },
     }));
 
-    const result = await normalizeHindsightEntities(1, 'Mozart-API', db, {}, fetchEntities);
+    const result = await normalizeHindsightEntities(1, 'Demo-API', db, {}, fetchEntities);
 
     assert.equal(result.success, true);
     assert.equal(result.nodes.length, 1);
-    assert.equal(result.nodes[0].id, 'COM-004');
+    assert.equal(result.nodes[0].id, 'COM-AAJ');
   });
 
   it('returns error when fetch fails', async () => {
     const fetchEntities = makeFetchEntities(() => ({ success: false, error: 'timeout', code: 'TIMEOUT' }));
 
-    const result = await normalizeHindsightEntities(1, 'Mozart-API', db, {}, fetchEntities);
+    const result = await normalizeHindsightEntities(1, 'Demo-API', db, {}, fetchEntities);
 
     assert.equal(result.success, false);
     assert.equal(result.code, 'TIMEOUT');

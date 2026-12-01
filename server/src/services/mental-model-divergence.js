@@ -68,12 +68,29 @@ export function buildMentalModelDivergence(arch, hind) {
     (hind.tags || []).slice().sort()
   );
   const responseSchemaDiffers = schemaDiffers(arch.response_schema, hind.response_schema);
+  const budgetDiffers = (arch.budget ?? 'mid') !== (hind.budget ?? 'mid');
+  // Hindsight treats fact_types: null as "all types" (world+experience+observation).
+  // architxt's own default for an unset column is ['observation'], so only the
+  // Hindsight side expands null; the architxt side must be compared as stored.
+  const ALL_FACT_TYPES = ['world', 'experience', 'observation'];
+  const hindFactTypes = !Array.isArray(hind.fact_types) || hind.fact_types.length === 0
+    ? ALL_FACT_TYPES
+    : hind.fact_types;
+  const archFactTypes = Array.isArray(arch.fact_types) && arch.fact_types.length > 0
+    ? arch.fact_types
+    : ['observation'];
+  const factTypesDiffers = !arraySetEqual(
+    archFactTypes.slice().sort(),
+    hindFactTypes.slice().sort()
+  );
 
   return {
     name_differs: nameDiffers,
     source_query_differs: sourceQueryDiffers,
     tags_differs: tagsDiffers,
     max_tokens_differs: maxTokensDiffers,
+    budget_differs: budgetDiffers,
+    fact_types_differs: factTypesDiffers,
     refresh_mode_differs: refreshModeDiffers,
     refresh_after_consolidation_differs: refreshAfterConsolidationDiffers,
     exclude_all_mental_models_differs: excludeAllDiffers,

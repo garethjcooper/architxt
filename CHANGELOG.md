@@ -2,6 +2,27 @@
 
 All notable changes to architxt are documented in this file.
 
+## [0.5.4] - 2026-11-30
+
+### Added
+
+- **Mental model budget & fact types** (feat/v054): `budget` (`low`/`mid`/`high`, default `mid`) and `fact_types` (`world`/`experience`/`observation`, default `["observation"]`) on mental models end-to-end — DB, CRUD/REST, Hindsight push/pull (sent inside `trigger`, empty fact-type selection stored as `null` = all types), divergence detection and compare modal, and the sync UI badges.
+- **Views MCP assist toggle** (feat/v054): when ON, auto-save is suspended and edits are stashed locally (Save button next to pencil, accent when dirty) with a 5s view re-fetch to pick up MCP changes; OFF discards the stash.
+- **View groups** (feat/v054): default `Views WIP` group, group selector + add/edit/delete in the Views toolbar, flat group-filtered list, group and view descriptions over MCP and REST.
+- MCP tools: `delete_view` (confirm-gated), view-group tools, `update_session`/`delete_session`, `add_curated_section`/`delete_curated_section`.
+- Workspace and curated-page descriptions in add/edit modals.
+
+### Changed
+
+- Hindsight image bumped to `ghcr.io/vectorize-io/hindsight:1.3.0` (tag now published on ghcr.io).
+- Collapsible nav groups (Documents, Hindsight Sync, Mental Models) with icon-only links when collapsed.
+- Compact headers across pages; "Context Patches" renamed to "Context Graph".
+- Servers page search filter; Settings section cards use icon-only pencil edit buttons; Monitoring poll toggle uses a Switch.
+
+### Removed
+
+- Workspace chat removed end-to-end (feat/v054).
+
 ## [0.5.3] - 2026-11-23
 
 ### Fixed

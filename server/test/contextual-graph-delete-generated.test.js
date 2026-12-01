@@ -36,11 +36,11 @@ describe('deleteGeneratedModels', () => {
 
   it('parses working graph refs and deletes from Hindsight, clearing local refs', async () => {
     const { upsertNode } = await import('../src/db/crud/contextual-graph.js');
-    upsertNode(db, serverId, 'Mozart-API', 'svc:SVC-005', ['canonical', 'active'], {
+    upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAG', ['canonical', 'active'], {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ role: 'sys_entity_summary', ext_id: 'entity-summary-svc:SVC-005', attached_at: '2026-08-01' }],
+        model_refs: [{ role: 'sys_entity_summary', ext_id: 'entity-summary-svc:SVC-AAG', attached_at: '2026-08-01' }],
         updated_at: '2026-08-01' } });
 
     const deletedRemote = [];
@@ -49,40 +49,40 @@ describe('deleteGeneratedModels', () => {
       return { success: true };
     };
 
-    const result = await deleteGeneratedModels(db, serverId, 'Mozart-API', { deleteFromHindsight });
+    const result = await deleteGeneratedModels(db, serverId, 'Demo-API', { deleteFromHindsight });
 
     assert.equal(result.success, true);
-    assert.deepEqual(result.deleted, ['entity-summary-svc:SVC-005']);
-    assert.deepEqual(deletedRemote, ['entity-summary-svc:SVC-005']);
+    assert.deepEqual(result.deleted, ['entity-summary-svc:SVC-AAG']);
+    assert.deepEqual(deletedRemote, ['entity-summary-svc:SVC-AAG']);
     assert.equal(result.cleared.nodes, 1);
     assert.equal(result.cleared.edges, 0);
 
     const { getNode } = await import('../src/db/crud/contextual-graph.js');
-    const node = getNode(db, serverId, 'Mozart-API', 'svc:SVC-005').data;
+    const node = getNode(db, serverId, 'Demo-API', 'svc:SVC-AAG').data;
     assert.equal(node.cgn_properties.provenance.model_refs, undefined);
     assert.equal(node.cgn_properties.provenance.source, 'contextual-graph');
   });
 
   it('supports dry-run without deleting', async () => {
     const { upsertNode } = await import('../src/db/crud/contextual-graph.js');
-    upsertNode(db, serverId, 'Mozart-API', 'svc:SVC-005', ['canonical', 'active'], {
+    upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAG', ['canonical', 'active'], {
       provenance: {
-        model_refs: [{ role: 'sys_entity_summary', ext_id: 'entity-summary-svc:SVC-005' }] } });
+        model_refs: [{ role: 'sys_entity_summary', ext_id: 'entity-summary-svc:SVC-AAG' }] } });
 
     const deleteFromHindsight = async () => { throw new Error('should not be called'); };
 
-    const result = await deleteGeneratedModels(db, serverId, 'Mozart-API', { dry_run: true, deleteFromHindsight });
+    const result = await deleteGeneratedModels(db, serverId, 'Demo-API', { dry_run: true, deleteFromHindsight });
 
     assert.equal(result.success, true);
     assert.equal(result.dry_run, true);
-    assert.deepEqual(result.ext_ids, ['entity-summary-svc:SVC-005']);
+    assert.deepEqual(result.ext_ids, ['entity-summary-svc:SVC-AAG']);
     assert.deepEqual(result.deleted, []);
   });
 
   it('can delete explicit ext_ids without parsing', async () => {
     const { upsertNode } = await import('../src/db/crud/contextual-graph.js');
-    upsertNode(db, serverId, 'Mozart-API', 'svc:SVC-005', ['canonical', 'active'], {
-      provenance: { model_refs: [{ role: 'sys_entity_summary', ext_id: 'entity-summary-svc:SVC-005' }] } });
+    upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAG', ['canonical', 'active'], {
+      provenance: { model_refs: [{ role: 'sys_entity_summary', ext_id: 'entity-summary-svc:SVC-AAG' }] } });
 
     const deletedRemote = [];
     const deleteFromHindsight = async (_serverId, _bankId, extId) => {
@@ -90,11 +90,11 @@ describe('deleteGeneratedModels', () => {
       return { success: true };
     };
 
-    const result = await deleteGeneratedModels(db, serverId, 'Mozart-API', {
-      ext_ids: ['entity-summary-svc:SVC-005', 'entity-summary-svc:SVC-006'],
+    const result = await deleteGeneratedModels(db, serverId, 'Demo-API', {
+      ext_ids: ['entity-summary-svc:SVC-AAG', 'entity-summary-svc:SVC-AAH'],
       deleteFromHindsight });
 
-    assert.deepEqual(result.deleted.sort(), ['entity-summary-svc:SVC-005', 'entity-summary-svc:SVC-006']);
+    assert.deepEqual(result.deleted.sort(), ['entity-summary-svc:SVC-AAG', 'entity-summary-svc:SVC-AAH']);
     assert.equal(result.cleared.nodes, 1);
   });
 });

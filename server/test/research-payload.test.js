@@ -72,17 +72,17 @@ describe('intent.buildTopicQuery size', () => {
 
   it('does not double-prefix an already-qualified entity id', () => {
     const query = 'What is the billing service?';
-    const topic = makeTopic(query, [{ id: 'a-com:COM-001', kind: 'entity', type: 'a-com', label: 'Billing Engine' }]);
+    const topic = makeTopic(query, [{ id: 'a-com:COM-AAA', kind: 'entity', type: 'a-com', label: 'Billing Engine' }]);
 
     const q = buildTopicQuery(topic, {});
-    assert.ok(q.includes('Selected entities: Billing Engine (a-com:COM-001)'), 'should use qualified id as-is');
-    assert.ok(!q.includes('a-com:a-com:COM-001'), 'should not duplicate the type prefix');
+    assert.ok(q.includes('Selected entities: Billing Engine (a-com:COM-AAA)'), 'should use qualified id as-is');
+    assert.ok(!q.includes('a-com:a-com:COM-AAA'), 'should not duplicate the type prefix');
   });
 });
 
 describe('tool-plan research call', () => {
   it('makeResearchCall builds a single reflect call with response_schema', () => {
-    const call = makeResearchCall('What is [[BillDB (COM-011)]]?', makeSelections(2), { budget: 'low' });
+    const call = makeResearchCall('What is [[BillingDb (COM-AAX)]]?', makeSelections(2), { budget: 'low' });
 
     assert.equal(call.name, 'research_reflect');
     assert.equal(call.args.mode, 'reflect');
@@ -96,12 +96,12 @@ describe('tool-plan research call', () => {
   });
 
   it('makeResearchCall omits selections when empty', () => {
-    const call = makeResearchCall('What is BillDB?', [], {});
+    const call = makeResearchCall('What is BillingDb?', [], {});
     assert.ok(!call.args.query.includes('Selected entities:'));
   });
 
   it('makeResearchCall includes type and tag filters', () => {
-    const call = makeResearchCall('What is BillDB?', [], { types: ['service'], tags: ['billing'], tags_match: 'all' });
+    const call = makeResearchCall('What is BillingDb?', [], { types: ['service'], tags: ['billing'], tags_match: 'all' });
     assert.ok(call.args.query.includes('Limit to types:'));
     assert.ok(call.args.query.includes('Filter by tags:'));
     assert.equal(call.args.types.join(','), 'service');
@@ -109,9 +109,9 @@ describe('tool-plan research call', () => {
   });
 
   it('makeResearchCall does not double-prefix an already-qualified entity id', () => {
-    const call = makeResearchCall('Explain billing.', [{ id: 'a-com:COM-001', kind: 'entity', type: 'a-com', label: 'Billing' }], {});
-    assert.ok(call.args.query.includes('Selected entities: Billing (a-com:COM-001)'), 'should use qualified id as-is');
-    assert.ok(!call.args.query.includes('a-com:a-com:COM-001'), 'should not duplicate the type prefix');
+    const call = makeResearchCall('Explain billing.', [{ id: 'a-com:COM-AAA', kind: 'entity', type: 'a-com', label: 'Billing' }], {});
+    assert.ok(call.args.query.includes('Selected entities: Billing (a-com:COM-AAA)'), 'should use qualified id as-is');
+    assert.ok(!call.args.query.includes('a-com:a-com:COM-AAA'), 'should not duplicate the type prefix');
   });
 });
 
@@ -121,11 +121,11 @@ describe('tool-plan response parsing', () => {
       success: true,
       data: {
         structured_output: {
-          findings: [{ id: 'f-1', statement: 'MongoDB is the primary DB.', confidence: 0.9, source_fact_ids: ['m1'] }],
+          findings: [{ id: 'f-1', statement: 'DocStore is the primary DB.', confidence: 0.9, source_fact_ids: ['m1'] }],
           seams: [{ id: 's-1', type: 'gap', description: 'Migration timeline unclear.', source_fact_ids: [] }],
-          narrative: '# BillDB\n\nUses MongoDB.',
+          narrative: '# BillingDb\n\nUses DocStore.',
         },
-        text: 'Uses MongoDB as its primary database.',
+        text: 'Uses DocStore as its primary database.',
         usage: { total_tokens: 123 },
       },
     });
@@ -135,7 +135,7 @@ describe('tool-plan response parsing', () => {
     assert.deepEqual(result.findings[0].source_fact_ids, ['m1']);
     assert.equal(result.seams.length, 1);
     assert.equal(result.seams[0].type, 'gap');
-    assert.equal(result.narrative, '# BillDB\n\nUses MongoDB.');
+    assert.equal(result.narrative, '# BillingDb\n\nUses DocStore.');
   });
 
   it('parseResearchResponse fails fast when structured_output is missing', () => {
@@ -186,7 +186,7 @@ describe('tool-plan response parsing', () => {
   });
 
   it('parseSynthesisResponse extracts Markdown from Reflect text', () => {
-    const markdown = '# BillDB\n\nIt is a billing database.';
+    const markdown = '# BillingDb\n\nIt is a billing database.';
     const result = parseSynthesisResponse(
       { success: true, data: { text: markdown, usage: { total_tokens: 50 } } },
       'reflect',

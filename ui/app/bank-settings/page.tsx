@@ -96,10 +96,14 @@ export default function BankSettingsPage() {
       <div className="flex flex-col flex-1 min-h-0">
         <div className="flex items-center justify-end gap-4 mb-4 shrink-0">
           {!isEditing ? (
-            <Button onClick={() => setIsEditing(true)} className="h-8 bg-accent-primary-solid hover:bg-accent-primary-solid-hover text-foreground-default">
-              <Pencil className="h-3.5 w-3.5 mr-1.5" />
-              Edit
-            </Button>
+            <button
+              type="button"
+              onClick={() => setIsEditing(true)}
+              className="h-7 w-7 inline-flex items-center justify-center rounded bg-surface-panel border border-border-default text-foreground-faint hover:bg-surface-panel hover:text-foreground-default transition-colors"
+              title="Edit bank settings"
+            >
+              <Pencil className="h-4 w-4" />
+            </button>
           ) : (
             <div className="flex items-center gap-2">
               <Button onClick={handleReset} variant="outline" size="sm" className="h-8">

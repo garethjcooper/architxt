@@ -44,7 +44,7 @@ describe('contextual-graph route', () => {
   beforeEach(() => {
     db = makeDb();
     serverId = seedServer(db);
-    bankId = 'Mozart-API';
+    bankId = 'Demo-API';
   });
 
   describe('GET /export', () => {
@@ -514,11 +514,11 @@ describe('contextual-graph route', () => {
     });
 
     it('exports C4 Structurizr DSL using entity/edge type mappings', async () => {
-      upsertNode(db, serverId, bankId, 'a-com:COM-001', ['canonical', 'a-com'], { name: 'Customer Service' });
-      upsertNode(db, serverId, bankId, 'b-act:ACT-001', ['canonical', 'b-act'], { name: 'User' });
-      upsertNode(db, serverId, bankId, 'a-svc:SVC-001', ['canonical', 'a-svc'], { name: 'API' });
-      upsertEdge(db, serverId, bankId, 'e1', 'a-com:COM-001', 'a-svc:SVC-001', 'calls', {});
-      upsertEdge(db, serverId, bankId, 'e2', 'b-act:ACT-001', 'a-com:COM-001', 'sends', {});
+      upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'a-com'], { name: 'Customer Service' });
+      upsertNode(db, serverId, bankId, 'b-act:ACT-AAK', ['canonical', 'b-act'], { name: 'User' });
+      upsertNode(db, serverId, bankId, 'a-svc:SVC-AAC', ['canonical', 'a-svc'], { name: 'API' });
+      upsertEdge(db, serverId, bankId, 'e1', 'a-com:COM-AAA', 'a-svc:SVC-AAC', 'calls', {});
+      upsertEdge(db, serverId, bankId, 'e2', 'b-act:ACT-AAK', 'a-com:COM-AAA', 'sends', {});
 
       const app = makeApp({ db });
       const res = await request(app)
@@ -530,19 +530,19 @@ describe('contextual-graph route', () => {
       const text = res.text;
       assert.ok(text.includes('workspace {'));
       assert.ok(text.includes('Customer Service'));
-      assert.ok(text.includes('a_com_com_001 = container'));
-      assert.ok(text.includes('b_act_act_001 = person'));
-      assert.ok(text.includes('mozart_api_system.a_com_com_001 -> mozart_api_system.a_svc_svc_001'));
-      assert.ok(text.includes('b_act_act_001 -> mozart_api_system.a_com_com_001'));
+      assert.ok(text.includes('a_com_com_aaa = container'));
+      assert.ok(text.includes('b_act_act_aak = person'));
+      assert.ok(text.includes('demo_api_system.a_com_com_aaa -> demo_api_system.a_svc_svc_aac'));
+      assert.ok(text.includes('b_act_act_aak -> demo_api_system.a_com_com_aaa'));
       assert.ok(text.includes('}'));
     });
 
     it('exports C4 Mermaid using entity/edge type mappings', async () => {
-      upsertNode(db, serverId, bankId, 'a-com:COM-001', ['canonical', 'a-com'], { name: 'Customer Service' });
-      upsertNode(db, serverId, bankId, 'b-act:ACT-001', ['canonical', 'b-act'], { name: 'User' });
-      upsertNode(db, serverId, bankId, 'a-svc:SVC-001', ['canonical', 'a-svc'], { name: 'API' });
-      upsertEdge(db, serverId, bankId, 'e1', 'a-com:COM-001', 'a-svc:SVC-001', 'calls', {});
-      upsertEdge(db, serverId, bankId, 'e2', 'b-act:ACT-001', 'a-com:COM-001', 'sends', {});
+      upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'a-com'], { name: 'Customer Service' });
+      upsertNode(db, serverId, bankId, 'b-act:ACT-AAK', ['canonical', 'b-act'], { name: 'User' });
+      upsertNode(db, serverId, bankId, 'a-svc:SVC-AAC', ['canonical', 'a-svc'], { name: 'API' });
+      upsertEdge(db, serverId, bankId, 'e1', 'a-com:COM-AAA', 'a-svc:SVC-AAC', 'calls', {});
+      upsertEdge(db, serverId, bankId, 'e2', 'b-act:ACT-AAK', 'a-com:COM-AAA', 'sends', {});
 
       const app = makeApp({ db });
       const res = await request(app)
@@ -554,16 +554,16 @@ describe('contextual-graph route', () => {
       const text = res.text;
       assert.ok(text.includes('C4Container'));
       assert.ok(text.includes('Customer Service'));
-      assert.ok(text.includes('Container(a_com_com_001'));
-      assert.ok(text.includes('Person(b_act_act_001'));
-      assert.ok(text.includes('Rel(a_com_com_001, a_svc_svc_001'));
-      assert.ok(text.includes('Rel(b_act_act_001, a_com_com_001'));
+      assert.ok(text.includes('Container(a_com_com_aaa'));
+      assert.ok(text.includes('Person(b_act_act_aak'));
+      assert.ok(text.includes('Rel(a_com_com_aaa, a_svc_svc_aac'));
+      assert.ok(text.includes('Rel(b_act_act_aak, a_com_com_aaa'));
     });
 
     it('exports LikeC4 DSL using entity/edge types as kinds', async () => {
-      upsertNode(db, serverId, bankId, 'a-com:COM-001', ['canonical', 'a-com'], { name: 'Customer Service' });
-      upsertNode(db, serverId, bankId, 'a-svc:SVC-001', ['canonical', 'a-svc'], { name: 'API' });
-      upsertEdge(db, serverId, bankId, 'e1', 'a-com:COM-001', 'a-svc:SVC-001', 'calls', {});
+      upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'a-com'], { name: 'Customer Service' });
+      upsertNode(db, serverId, bankId, 'a-svc:SVC-AAC', ['canonical', 'a-svc'], { name: 'API' });
+      upsertEdge(db, serverId, bankId, 'e1', 'a-com:COM-AAA', 'a-svc:SVC-AAC', 'calls', {});
 
       const app = makeApp({ db });
       const res = await request(app)
@@ -578,9 +578,9 @@ describe('contextual-graph route', () => {
       assert.ok(text.includes('element a-svc'));
       assert.ok(text.includes('relationship calls'));
       assert.ok(text.includes('model {'));
-      assert.ok(text.includes("a-com-COM-001 = a-com 'Customer Service'"));
-      assert.ok(text.includes("a-svc-SVC-001 = a-svc 'API'"));
-      assert.ok(text.includes("a-com-COM-001 -[calls]-> a-svc-SVC-001"));
+      assert.ok(text.includes("a-com-COM-AAA = a-com 'Customer Service'"));
+      assert.ok(text.includes("a-svc-SVC-AAC = a-svc 'API'"));
+      assert.ok(text.includes("a-com-COM-AAA -[calls]-> a-svc-SVC-AAC"));
       assert.ok(text.includes('views {'));
       assert.ok(text.includes('view index'));
     });
@@ -596,9 +596,9 @@ describe('contextual-graph route', () => {
     });
 
     it('exports ArchiMate XML using entity/edge type mappings', async () => {
-      upsertNode(db, serverId, bankId, 'a-com:COM-001', ['canonical', 'a-com'], { name: 'Customer Service' });
-      upsertNode(db, serverId, bankId, 'a-svc:SVC-001', ['canonical', 'a-svc'], { name: 'API' });
-      upsertEdge(db, serverId, bankId, 'e1', 'a-com:COM-001', 'a-svc:SVC-001', 'calls', {});
+      upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'a-com'], { name: 'Customer Service' });
+      upsertNode(db, serverId, bankId, 'a-svc:SVC-AAC', ['canonical', 'a-svc'], { name: 'API' });
+      upsertEdge(db, serverId, bankId, 'e1', 'a-com:COM-AAA', 'a-svc:SVC-AAC', 'calls', {});
 
       const app = makeApp({ db });
       const res = await request(app)
@@ -609,7 +609,7 @@ describe('contextual-graph route', () => {
       assert.equal(res.headers['content-type'], 'application/xml; charset=utf-8');
       const xml = res.text;
       assert.ok(xml.includes('<model xmlns="http://www.opengroup.org/xsd/archimate/3.0/"'));
-      assert.ok(xml.includes('<name xml:lang="en">Mozart-API</name>'));
+      assert.ok(xml.includes('<name xml:lang="en">Demo-API</name>'));
       assert.ok(xml.includes('<elements>'));
       assert.ok(xml.includes('</elements>'));
       assert.ok(xml.includes('<relationships>'));
@@ -761,8 +761,8 @@ describe('contextual-graph route', () => {
     });
 
     it('returns nodes scoped to (server_id, bank_id)', async () => {
-      upsertNode(db, serverId, bankId, 'svc:SVC-005', ['active'], { display_name: 'Billing' });
-      upsertNode(db, serverId, 'Other-Bank', 'svc:SVC-006', ['active'], { display_name: 'Other' });
+      upsertNode(db, serverId, bankId, 'svc:SVC-AAG', ['active'], { display_name: 'Billing' });
+      upsertNode(db, serverId, 'Other-Bank', 'svc:SVC-AAH', ['active'], { display_name: 'Other' });
 
       const app = makeApp({ db });
       const res = await request(app)
@@ -771,7 +771,7 @@ describe('contextual-graph route', () => {
 
       assert.equal(res.status, 200);
       assert.equal(res.body.length, 1);
-      assert.equal(res.body[0].id, 'svc:SVC-005');
+      assert.equal(res.body[0].id, 'svc:SVC-AAG');
     });
   });
 
@@ -787,15 +787,15 @@ describe('contextual-graph route', () => {
     });
 
     it('returns a node by id', async () => {
-      upsertNode(db, serverId, bankId, 'svc:SVC-005', ['active'], { display_name: 'Billing' });
+      upsertNode(db, serverId, bankId, 'svc:SVC-AAG', ['active'], { display_name: 'Billing' });
 
       const app = makeApp({ db });
       const res = await request(app)
-        .get('/api/v1/contextual-graph/nodes/svc:SVC-005')
+        .get('/api/v1/contextual-graph/nodes/svc:SVC-AAG')
         .query({ server_id: serverId, bank_id: bankId });
 
       assert.equal(res.status, 200);
-      assert.equal(res.body.id, 'svc:SVC-005');
+      assert.equal(res.body.id, 'svc:SVC-AAG');
       assert.equal(res.body.properties.display_name, 'Billing');
     });
   });
@@ -804,7 +804,7 @@ describe('contextual-graph route', () => {
     it('upserts a node', async () => {
       const app = makeApp({ db });
       const res = await request(app)
-        .post('/api/v1/contextual-graph/nodes/svc:SVC-005')
+        .post('/api/v1/contextual-graph/nodes/svc:SVC-AAG')
         .send({
           server_id: serverId,
           bank_id: bankId,
@@ -812,18 +812,18 @@ describe('contextual-graph route', () => {
           properties: { display_name: 'Billing Service' } });
 
       assert.equal(res.status, 200);
-      assert.equal(res.body.id, 'svc:SVC-005');
+      assert.equal(res.body.id, 'svc:SVC-AAG');
       assert.deepEqual(res.body.labels, ['active', 'canonical']);
     });
   });
 
   describe('DELETE /nodes/:id', () => {
     it('deletes a node and returns 204', async () => {
-      upsertNode(db, serverId, bankId, 'svc:SVC-005', ['active'], { display_name: 'Billing' });
+      upsertNode(db, serverId, bankId, 'svc:SVC-AAG', ['active'], { display_name: 'Billing' });
 
       const app = makeApp({ db });
       const res = await request(app)
-        .delete('/api/v1/contextual-graph/nodes/svc:SVC-005')
+        .delete('/api/v1/contextual-graph/nodes/svc:SVC-AAG')
         .query({ server_id: serverId, bank_id: bankId });
 
       assert.equal(res.status, 204);

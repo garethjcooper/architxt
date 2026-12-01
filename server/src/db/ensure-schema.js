@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
+import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
 import { stmt } from '../cache.js';
 import { createLogger } from '../utils/logger.js';
@@ -52,6 +53,8 @@ function ensureMissingTables(db) {
       mm_is_template TEXT DEFAULT 'false',
       mm_template_role TEXT,
       mm_max_tokens INTEGER DEFAULT 2048,
+      mm_budget TEXT DEFAULT 'mid' CHECK (mm_budget IN ('low', 'mid', 'high')),
+      mm_fact_types TEXT,
       mm_viewp_description TEXT,
       mm_viewp_meta JSON,
       mm_dimension TEXT,
@@ -108,6 +111,7 @@ function ensureMissingTables(db) {
         rstep_error_message TEXT,
         rstep_calls JSON,
         rstep_title TEXT,
+        rstep_description TEXT,
         rstep_visible_to_user INTEGER DEFAULT 1,
         rstep_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
         FOREIGN KEY (rs_id) REFERENCES research_sessions(rs_id) ON DELETE CASCADE,
@@ -141,35 +145,6 @@ function ensureMissingTables(db) {
         rs_tag_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
         PRIMARY KEY (tag_id, rs_id),
         FOREIGN KEY (tag_id) REFERENCES tags(tag_id) ON DELETE CASCADE,
-        FOREIGN KEY (rs_id) REFERENCES research_sessions(rs_id) ON DELETE CASCADE
-      )`
-    },
-    {
-      name: 'agent_chat_threads',
-      ddl: `CREATE TABLE IF NOT EXISTS agent_chat_threads (
-        act_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        rs_id INTEGER NOT NULL,
-        act_title TEXT NOT NULL,
-        act_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
-        act_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
-        FOREIGN KEY (rs_id) REFERENCES research_sessions(rs_id) ON DELETE CASCADE
-      )`
-    },
-    {
-      name: 'agent_chat_messages',
-      ddl: `CREATE TABLE IF NOT EXISTS agent_chat_messages (
-        acm_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        act_id INTEGER NOT NULL,
-        rs_id INTEGER NOT NULL,
-        acm_role TEXT NOT NULL CHECK (acm_role IN ('user', 'agent', 'system')),
-        acm_content TEXT NOT NULL,
-        acm_model TEXT,
-        acm_context_snapshot JSON,
-        acm_tool_log JSON,
-        acm_envelope JSON,
-        acm_contextual_items JSON,
-        acm_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
-        FOREIGN KEY (act_id) REFERENCES agent_chat_threads(act_id) ON DELETE CASCADE,
         FOREIGN KEY (rs_id) REFERENCES research_sessions(rs_id) ON DELETE CASCADE
       )`
     },
@@ -297,20 +272,36 @@ function ensureMissingTables(db) {
       )`
     },
     {
+      name: 'view_groups',
+      ddl: `CREATE TABLE IF NOT EXISTS view_groups (
+        vgrp_id TEXT PRIMARY KEY,
+        vgrp_server_id INTEGER NOT NULL,
+        vgrp_bank_id TEXT NOT NULL,
+        vgrp_name TEXT NOT NULL,
+        vgrp_description TEXT,
+        vgrp_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+        vgrp_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+        FOREIGN KEY (vgrp_server_id) REFERENCES servers(svr_id) ON DELETE CASCADE
+      )`
+    },
+    {
       name: 'views',
       ddl: `CREATE TABLE IF NOT EXISTS views (
         view_id TEXT PRIMARY KEY,
         view_server_id INTEGER NOT NULL,
         view_bank_id TEXT NOT NULL,
         view_name TEXT NOT NULL,
+        view_description TEXT,
         view_diagram_type TEXT NOT NULL DEFAULT 'flowchart',
+        view_group_id TEXT,
         view_graph JSON NOT NULL,
         view_layout JSON NOT NULL,
         view_style_defaults JSON,
         view_timeline JSON NOT NULL DEFAULT '[]',
         view_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
         view_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
-        FOREIGN KEY (view_server_id) REFERENCES servers(svr_id) ON DELETE CASCADE
+        FOREIGN KEY (view_server_id) REFERENCES servers(svr_id) ON DELETE CASCADE,
+        FOREIGN KEY (view_group_id) REFERENCES view_groups(vgrp_id) ON DELETE CASCADE
       )`
     },
     {
@@ -350,6 +341,28 @@ function ensureMissingTables(db) {
         tfp_used_version_id INTEGER,
         tfp_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
         tfp_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+      )`
+    },
+    {
+      name: 'mcp_tool_calls',
+      ddl: `CREATE TABLE IF NOT EXISTS mcp_tool_calls (
+        mtc_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        mtc_ts TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+        mtc_method TEXT NOT NULL,
+        mtc_tool TEXT NOT NULL,
+        mtc_arg_keys TEXT,
+        mtc_preview TEXT,
+        mtc_params TEXT,
+        mtc_budget TEXT,
+        mtc_mode TEXT,
+        mtc_max_tokens INTEGER,
+        mtc_duration_ms INTEGER,
+        mtc_status INTEGER,
+        mtc_is_error INTEGER DEFAULT 0 NOT NULL,
+        mtc_result_bytes INTEGER,
+        mtc_result_preview TEXT,
+        mtc_operation_id TEXT,
+        mtc_client TEXT
       )`
     }
   ];
@@ -552,6 +565,50 @@ function ensureBuiltinPromptTemplates(db) {
  * Ensure the single-row bank_settings table exists with default values.
  * Idempotent: inserts the default row only if the table is empty.
  */
+/**
+ * Seed a default "Views WIP" group per (server, bank) and assign all existing
+ * views in that scope to it. Idempotent: existing groups named "Views WIP" are
+ * reused, and views are only re-pointed when their group is missing or NULL.
+ * Runs after ensureMissingTables/ensureMissingColumns so view_groups and
+ * views.view_group_id exist.
+ */
+function ensureDefaultViewGroups(db) {
+  const groupsExist = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'view_groups'").get();
+  const viewsExist = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'views'").get();
+  const serversExist = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'servers'").get();
+  if (!groupsExist || !viewsExist || !serversExist) return 0;
+  const viewCols = new Set(db.prepare('PRAGMA table_info(views)').all().map((r) => r.name));
+  if (!viewCols.has('view_group_id')) return 0;
+
+  let changed = 0;
+  const nowIso = new Date().toISOString();
+  const scopes = db.prepare('SELECT DISTINCT view_server_id, view_bank_id FROM views').all();
+  const insertGroup = db.prepare(
+    `INSERT INTO view_groups (vgrp_id, vgrp_server_id, vgrp_bank_id, vgrp_name, vgrp_created_at, vgrp_updated_at)
+     VALUES (?, ?, ?, 'Views WIP', ?, ?)`
+  );
+  const findGroup = db.prepare(
+    'SELECT vgrp_id FROM view_groups WHERE vgrp_server_id = ? AND vgrp_bank_id = ? AND vgrp_name = ?'
+  );
+  const assignViews = db.prepare(
+    'UPDATE views SET view_group_id = ?, view_updated_at = CURRENT_TIMESTAMP WHERE view_server_id = ? AND view_bank_id = ? AND (view_group_id IS NULL OR view_group_id NOT IN (SELECT vgrp_id FROM view_groups))'
+  );
+
+  for (const scope of scopes) {
+    let group = findGroup.get(scope.view_server_id, scope.view_bank_id, 'Views WIP');
+    if (!group) {
+      const id = randomUUID();
+      insertGroup.run(id, scope.view_server_id, scope.view_bank_id, nowIso, nowIso);
+      group = { vgrp_id: id };
+      changed++;
+      logger.info('Seeded default view group "Views WIP"', { server_id: scope.view_server_id, bank_id: scope.view_bank_id });
+    }
+    const res = assignViews.run(group.vgrp_id, scope.view_server_id, scope.view_bank_id);
+    changed += res.changes;
+  }
+  return changed;
+}
+
 function ensureBankSettingsDefaults(db) {
   const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'bank_settings'").get();
   if (!tableExists) return 0;
@@ -772,13 +829,14 @@ export const CONTEXTUAL_GRAPH_TEMPLATES = [
     extId: 'entity-summary-{entity-id}',
     name: 'Entity summary: {entity-name}',
     role: 'sys_entity_summary',
+    description: 'Summary of a single entity: core role, responsibilities, and relationships to other components. Answers "what is X and what does it do".',
     sourceQuery: `[[{entity-name} ({entity-id})]].
 #narrative
 #narrative-name Summary {entity-name} ({entity-id})
 Describe its core architectural role, responsibilities, and relationships to other components.
 #end`,
     maxTokens: 8192,
-    refreshMode: 'full',
+    refreshMode: 'delta',
     refreshAfterConsolidation: 'false',
     excludeAllMentalModels: 'true',
     tagsMatchMode: 'any',
@@ -787,6 +845,7 @@ Describe its core architectural role, responsibilities, and relationships to oth
     extId: 'entity-capabilities-{entity-id}',
     name: 'Entity capabilities: {entity-name}',
     role: 'sys_entity_capabilities',
+    description: 'Structured table of an entity\'s major architectural capabilities with responsibility, purpose, business-capability mapping. Answers "what can X do".',
     sourceQuery: `[[{entity-name} ({entity-id})]].
 #table
 #table-name Capabilities {entity-name} ({entity-id})
@@ -800,7 +859,7 @@ Also populate the table-level evidence array with the full Hindsight memory IDs 
 List its major capabilities, each with its purpose, responsibility, business capability mapping, and evidence.
 #end`,
     maxTokens: 8192,
-    refreshMode: 'full',
+    refreshMode: 'delta',
     refreshAfterConsolidation: 'false',
     excludeAllMentalModels: 'true',
     tagsMatchMode: 'any',
@@ -809,6 +868,7 @@ List its major capabilities, each with its purpose, responsibility, business cap
     extId: 'edge-ctx-{source-id}|{target-id}',
     name: 'Edge context: {source-name} ↔ {target-name}',
     role: 'sys_edge_context',
+    description: 'Table of every identified relationship between an entity pair, with type, label, detail, protocol, format, frequency, auth, encryption, and evidence. Answers "how does A connect/integrate with B".',
     sourceQuery: `#table
 #table-name Edge Context [[{source-name} ({source-id})]] - [[{target-name} ({target-id})]]
 
@@ -842,7 +902,7 @@ List every distinct relationship and interaction between [[{source-name} ({sourc
 - evidence ids
 #end`,
     maxTokens: 8192,
-    refreshMode: 'full',
+    refreshMode: 'delta',
     refreshAfterConsolidation: 'false',
     excludeAllMentalModels: 'true',
     tagsMatchMode: 'any',
@@ -851,9 +911,10 @@ List every distinct relationship and interaction between [[{source-name} ({sourc
     extId: 'discover-{seed-id}',
     name: 'Discover around {seed-name}',
     role: 'sys_discovery_context',
+    description: 'Graph of candidate related components adjacent to a seed entity, with hypothesized edges — for discovery, not confirmed facts. Answers "what else relates to X".',
     sourceQuery: 'Seed entity: {seed-id} ({seed-name}).\n#graph\n#graph-name Discovery {seed-id} ({seed-name})\nSuggest candidate related components, systems, or entities that interact with or are adjacent to this seed, and describe how they connect. Candidates should use the same node id as the seed for any known neighbor; only use a bare lowercase slug for genuinely new candidates.\n#end',
     maxTokens: 8192,
-    refreshMode: 'full',
+    refreshMode: 'delta',
     refreshAfterConsolidation: 'false',
     excludeAllMentalModels: 'true',
     tagsMatchMode: 'any',
@@ -922,8 +983,8 @@ function ensureContextualGraphTemplates(db) {
 
   let seeded = 0;
   const insertIfMissing = db.prepare(`
-    INSERT OR IGNORE INTO mental_models (mm_ext_id, mm_name, mm_source_query, mm_is_template, mm_template_role, mm_max_tokens, mm_refresh_mode, mm_refresh_after_consolidation, mm_exclude_all_mental_models, mm_tags_match_mode)
-    VALUES (?, ?, ?, 'true', ?, ?, ?, ?, ?, ?)
+    INSERT OR IGNORE INTO mental_models (mm_ext_id, mm_name, mm_source_query, mm_is_template, mm_template_role, mm_max_tokens, mm_budget, mm_fact_types, mm_refresh_mode, mm_refresh_after_consolidation, mm_exclude_all_mental_models, mm_tags_match_mode, mm_viewp_description)
+    VALUES (?, ?, ?, 'true', ?, ?, 'mid', '["observation"]', ?, ?, ?, ?, ?)
   `);
 
   for (const t of CONTEXTUAL_GRAPH_TEMPLATES) {
@@ -938,6 +999,7 @@ function ensureContextualGraphTemplates(db) {
         t.refreshAfterConsolidation,
         t.excludeAllMentalModels,
         t.tagsMatchMode,
+        t.description ?? null,
       );
 
       if (result.changes > 0) {
@@ -956,14 +1018,17 @@ function ensureContextualGraphTemplates(db) {
     SET mm_source_query = ?,
         mm_name = ?,
         mm_max_tokens = ?,
+        mm_budget = COALESCE(mm_budget, 'mid'),
+        mm_fact_types = COALESCE(mm_fact_types, '["observation"]'),
         mm_refresh_mode = ?,
         mm_refresh_after_consolidation = ?,
         mm_exclude_all_mental_models = ?,
-        mm_tags_match_mode = ?
+        mm_tags_match_mode = ?,
+        mm_viewp_description = CASE WHEN mm_viewp_description IS NULL OR mm_viewp_description = '' THEN ? ELSE mm_viewp_description END
     WHERE mm_is_template = ?
       AND mm_template_role = ?
       AND mm_ext_id = ?
-      AND mm_source_query != ?
+      AND (mm_source_query != ? OR mm_viewp_description IS NULL OR mm_viewp_description = '' OR mm_fact_types IS NULL)
   `);
 
   for (const t of CONTEXTUAL_GRAPH_TEMPLATES) {
@@ -976,6 +1041,7 @@ function ensureContextualGraphTemplates(db) {
         t.refreshAfterConsolidation,
         t.excludeAllMentalModels,
         t.tagsMatchMode,
+        t.description ?? null,
         'true',
         t.role,
         t.extId,
@@ -1018,18 +1084,22 @@ function relaxResearchStepsParentCascade(db) {
 
   // SQLite only supports a limited subset of ALTER TABLE, so recreate the
   // table when adding a column. Existing columns are preserved.
-  const columns = [
+  // The recreated table intentionally drops legacy columns, so copy only the
+  // columns present in BOTH the source table and the new table definition.
+  const newTableColumns = [
     'rstep_id', 'rs_id', 'rstep_parent_step_id', 'rstep_intent_text', 'rstep_raw_query', 'rstep_selections',
     'rstep_action_type', 'rstep_origin', 'rstep_parameters', 'rstep_viewpoint_ids', 'rstep_envelope',
-    'rstep_status', 'rstep_error_message',
-    'rstep_tool_calls_used', 'rstep_tool_tokens_used', 'rstep_synthesis_tokens_used',
-    'rstep_truncated_by', 'rstep_visible_to_user', 'rstep_created_at'
+    'rstep_status', 'rstep_error_message', 'rstep_tool_calls_used', 'rstep_calls',
+    'rstep_visible_to_user', 'rstep_created_at'
   ];
+  const existing = new Set(db.pragma('table_info(research_steps)').map((c) => c.name));
+  const columns = newTableColumns.filter((c) => existing.has(c));
   const colList = columns.join(', ');
 
   try {
     db.pragma('foreign_keys = OFF');
 
+    db.exec('DROP TABLE IF EXISTS _research_steps_new');
     db.exec(`CREATE TABLE _research_steps_new (
       rstep_id INTEGER PRIMARY KEY AUTOINCREMENT,
       rs_id INTEGER NOT NULL,
@@ -1097,6 +1167,8 @@ function removeMentalModelCheckConstraints(db) {
       mm_is_template TEXT DEFAULT 'false',
       mm_template_role TEXT,
       mm_max_tokens INTEGER DEFAULT 2048,
+      mm_budget TEXT DEFAULT 'mid' CHECK (mm_budget IN ('low', 'mid', 'high')),
+      mm_fact_types TEXT,
       mm_viewp_description TEXT,
       mm_viewp_meta JSON,
       mm_dimension TEXT,
@@ -1105,7 +1177,7 @@ function removeMentalModelCheckConstraints(db) {
       mm_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
       mm_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
     )`,
-    columns: ['mm_id', 'mm_ext_id', 'mm_name', 'mm_source_query', 'mm_refresh_after_consolidation', 'mm_refresh_mode', 'mm_exclude_all_mental_models', 'mm_exclude_mental_model_list', 'mm_tags_match_mode', 'mm_is_template', 'mm_template_role', 'mm_max_tokens', 'mm_viewp_description', 'mm_viewp_meta', 'mm_dimension', 'mm_returns', 'mm_concatenation', 'mm_created_at', 'mm_updated_at']
+    columns: ['mm_id', 'mm_ext_id', 'mm_name', 'mm_source_query', 'mm_refresh_after_consolidation', 'mm_refresh_mode', 'mm_exclude_all_mental_models', 'mm_exclude_mental_model_list', 'mm_tags_match_mode', 'mm_is_template', 'mm_template_role', 'mm_max_tokens', 'mm_budget', 'mm_fact_types', 'mm_viewp_description', 'mm_viewp_meta', 'mm_dimension', 'mm_returns', 'mm_concatenation', 'mm_created_at', 'mm_updated_at']
   };
 
   const mentalModelEntitiesInfo = {
@@ -1392,20 +1464,6 @@ function ensureDocumentsFts(db) {
 }
 
 /**
- * Ensure agent_chat_messages index exists for existing tables created before
- * the index was added to the schema DDL.
- */
-function ensureAgentChatIndexes(db) {
-  const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_chat_messages'").get();
-  if (!tableExists) return 0;
-  const existing = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='agent_chat_messages' AND name='idx_agent_chat_messages_session'").get();
-  if (existing) return 0;
-  db.exec('CREATE INDEX idx_agent_chat_messages_session ON agent_chat_messages(rs_id, acm_created_at)');
-  logger.info('Created idx_agent_chat_messages_session index');
-  return 1;
-}
-
-/**
  * Drop dormant research_artifacts and research_artifact_outputs tables.
  * They were never wired to any CRUD, route or service, so it is safe to
  * remove them from existing databases.
@@ -1554,30 +1612,6 @@ function extendDocumentsSourceTypeCheck(db) {
   }
 }
 
-function migrateAgentChatThreads(db) {
-  const threadsTableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_chat_threads'").get();
-  const messagesTableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_chat_messages'").get();
-  if (!threadsTableExists || !messagesTableExists) return 0;
-
-  const hasActId = db.prepare("SELECT name FROM pragma_table_info('agent_chat_messages') WHERE name = 'act_id'").get();
-  if (!hasActId) return 0;
-
-  const legacyCount = db.prepare('SELECT COUNT(*) AS cnt FROM agent_chat_messages WHERE act_id IS NULL').get();
-  if (!legacyCount || legacyCount.cnt === 0) return 0;
-
-  const sessions = db.prepare('SELECT DISTINCT rs_id FROM agent_chat_messages WHERE act_id IS NULL').all();
-  let migrated = 0;
-  for (const { rs_id } of sessions) {
-    const title = 'Chat 1';
-    const threadResult = db.prepare('INSERT INTO agent_chat_threads (rs_id, act_title) VALUES (?, ?)').run(rs_id, title);
-    const actId = threadResult.lastInsertRowid;
-    const updated = db.prepare('UPDATE agent_chat_messages SET act_id = ? WHERE rs_id = ? AND act_id IS NULL').run(actId, rs_id);
-    migrated += updated.changes;
-  }
-  logger.info(`Migrated ${migrated} legacy agent chat message(s) into default threads`);
-  return migrated;
-}
-
 function ensureMissingColumns(db) {
   const migrations = [
     {
@@ -1616,6 +1650,14 @@ function ensureMissingColumns(db) {
         {
           name: 'svr_contextual_graph_banks',
           ddl: 'ALTER TABLE servers ADD COLUMN svr_contextual_graph_banks JSON'
+        },
+        {
+          name: 'svr_mcp_default',
+          ddl: 'ALTER TABLE servers ADD COLUMN svr_mcp_default INTEGER DEFAULT 0 NOT NULL'
+        },
+        {
+          name: 'svr_mcp_default_bank',
+          ddl: 'ALTER TABLE servers ADD COLUMN svr_mcp_default_bank TEXT'
         }
       ]
     },
@@ -1629,6 +1671,10 @@ function ensureMissingColumns(db) {
         {
           name: 'pop_rstep_id',
           ddl: 'ALTER TABLE pending_operations ADD COLUMN pop_rstep_id INTEGER'
+        },
+        {
+          name: 'pop_result',
+          ddl: 'ALTER TABLE pending_operations ADD COLUMN pop_result JSON'
         }
       ]
     },
@@ -1650,40 +1696,33 @@ function ensureMissingColumns(db) {
       ]
     },
     {
-      table: 'agent_chat_threads',
+      table: 'views',
       columns: [
         {
-          name: 'act_is_aql',
-          ddl: 'ALTER TABLE agent_chat_threads ADD COLUMN act_is_aql INTEGER NOT NULL DEFAULT 0 CHECK (act_is_aql IN (0, 1))'
+          name: 'view_description',
+          ddl: 'ALTER TABLE views ADD COLUMN view_description TEXT'
+        },
+        {
+          name: 'view_group_id',
+          ddl: 'ALTER TABLE views ADD COLUMN view_group_id TEXT REFERENCES view_groups(vgrp_id) ON DELETE CASCADE'
         }
       ]
     },
     {
-      table: 'agent_chat_messages',
+      table: 'view_groups',
       columns: [
         {
-          name: 'act_id',
-          ddl: 'ALTER TABLE agent_chat_messages ADD COLUMN act_id INTEGER REFERENCES agent_chat_threads(act_id) ON DELETE CASCADE'
-        },
+          name: 'vgrp_description',
+          ddl: 'ALTER TABLE view_groups ADD COLUMN vgrp_description TEXT'
+        }
+      ]
+    },
+    {
+      table: 'research_steps',
+      columns: [
         {
-          name: 'acm_model',
-          ddl: 'ALTER TABLE agent_chat_messages ADD COLUMN acm_model TEXT'
-        },
-        {
-          name: 'acm_tool_log',
-          ddl: 'ALTER TABLE agent_chat_messages ADD COLUMN acm_tool_log JSON'
-        },
-        {
-          name: 'acm_envelope',
-          ddl: 'ALTER TABLE agent_chat_messages ADD COLUMN acm_envelope JSON'
-        },
-        {
-          name: 'acm_contextual_items',
-          ddl: 'ALTER TABLE agent_chat_messages ADD COLUMN acm_contextual_items JSON'
-        },
-        {
-          name: 'acm_build_aql',
-          ddl: 'ALTER TABLE agent_chat_messages ADD COLUMN acm_build_aql JSON'
+          name: 'rstep_description',
+          ddl: 'ALTER TABLE research_steps ADD COLUMN rstep_description TEXT'
         }
       ]
     },
@@ -1758,6 +1797,14 @@ function ensureMissingColumns(db) {
         {
           name: 'mm_template_role',
           ddl: 'ALTER TABLE mental_models ADD COLUMN mm_template_role TEXT'
+        },
+        {
+          name: 'mm_budget',
+          ddl: "ALTER TABLE mental_models ADD COLUMN mm_budget TEXT DEFAULT 'mid' CHECK (mm_budget IN ('low', 'mid', 'high'))"
+        },
+        {
+          name: 'mm_fact_types',
+          ddl: 'ALTER TABLE mental_models ADD COLUMN mm_fact_types TEXT'
         }
       ]
     },
@@ -1872,6 +1919,27 @@ function ensureMissingColumns(db) {
         {
           name: 'edt_updated_at',
           ddl: "ALTER TABLE edge_types ADD COLUMN edt_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL"
+        }
+      ]
+    },
+    {
+      table: 'mcp_tool_calls',
+      columns: [
+        {
+          name: 'mtc_result_preview',
+          ddl: 'ALTER TABLE mcp_tool_calls ADD COLUMN mtc_result_preview TEXT'
+        },
+        {
+          name: 'mtc_mode',
+          ddl: 'ALTER TABLE mcp_tool_calls ADD COLUMN mtc_mode TEXT'
+        },
+        {
+          name: 'mtc_params',
+          ddl: 'ALTER TABLE mcp_tool_calls ADD COLUMN mtc_params TEXT'
+        },
+        {
+          name: 'mtc_client',
+          ddl: 'ALTER TABLE mcp_tool_calls ADD COLUMN mtc_client TEXT'
         }
       ]
     }
@@ -2064,6 +2132,7 @@ function migrateLegacyStepsToEnvelopeAndDropLegacyColumns(db) {
   logger.warn('Recreating research_steps to remove rstep_canvas_state and rstep_synthesis');
   db.pragma('foreign_keys = OFF');
   try {
+    db.exec('DROP TABLE IF EXISTS _research_steps_new');
     db.exec(`CREATE TABLE _research_steps_new (
       rstep_id INTEGER PRIMARY KEY AUTOINCREMENT,
       rs_id INTEGER NOT NULL,
@@ -2326,6 +2395,7 @@ export function ensureSchema(db) {
     const created = ensureMissingTables(db);
     const templatesSeeded = ensureBuiltinPromptTemplates(db);
     const added = ensureMissingColumns(db);
+    const defaultViewGroupsSeeded = ensureDefaultViewGroups(db);
     backfillTemplateRoleTimestamps(db);
     const removed = removeMentalModelCheckConstraints(db);
     const templateRoleUniqueRemoved = removeMentalModelTemplateRoleUnique(db);
@@ -2348,15 +2418,13 @@ export function ensureSchema(db) {
     const standardEdgeTypesSeeded = ensureStandardEdgeTypes(db);
     const standardEntityTypesSeeded = ensureStandardEntityTypes(db);
     const idPlaceholderMigrated = migrateLegacyIdPlaceholder(db);
-    const agentChatIndexes = ensureAgentChatIndexes(db);
     const droppedResearchArtifacts = dropDormantResearchArtifactTables(db);
-    migrateAgentChatThreads(db);
-    if (created > 0 || added > 0 || removed > 0 || templateRoleUniqueRemoved > 0 || promptTemplateFixed > 0 || relaxed > 0 || nullableDocId > 0 || researchFkFixed > 0 || sourceTypeExtended > 0 || ftsCreated || normalized > 0 || templatesSeeded > 0 || cgIndexes > 0 || cgSchemaFixed > 0 || cgTemplates > 0 || mmReturnsMigrated > 0 || curatedPagesMigrated > 0 || templateRolesSeeded > 0 || templateRoleUniqueIndex || bankSettingsSeeded > 0 || standardEdgeTypesSeeded > 0 || standardEntityTypesSeeded > 0 || idPlaceholderMigrated > 0 || agentChatIndexes > 0 || droppedResearchArtifacts > 0) {
-      logger.info(`Additive migration complete — ${created} new table(s), ${templatesSeeded} prompt template(s) seeded, ${cgTemplates} contextual-graph template(s), ${added} new column(s), ${removed} CHECK constraint(s) removed, ${templateRoleUniqueRemoved} mm_template_role UNIQUE constraint(s) removed, ${promptTemplateFixed} prompt template CHECK(s) removed, ${relaxed} FK action(s) relaxed, ${nullableDocId} pending_ops nullable fix, ${researchFkFixed} research_sessions FK fix, ${sourceTypeExtended} doc_source_type CHECK extension(s), FTS table created: ${ftsCreated}, entity inheritance normalizations: ${normalized}, contextual-graph tables recreated: ${cgSchemaFixed}, contextual-graph indexes created: ${cgIndexes}, mental model returns migrated: ${mmReturnsMigrated}, curated-page envelope migrations: ${curatedPagesMigrated}, template roles seeded: ${templateRolesSeeded}, template role unique index: ${templateRoleUniqueIndex}, bank settings seeded: ${bankSettingsSeeded}, standard edge types seeded: ${standardEdgeTypesSeeded}, standard entity types seeded: ${standardEntityTypesSeeded}, id placeholder migrated: ${idPlaceholderMigrated}, agent chat indexes created: ${agentChatIndexes}, dormant research artifact tables dropped: ${droppedResearchArtifacts}`);
+    if (created > 0 || added > 0 || removed > 0 || templateRoleUniqueRemoved > 0 || promptTemplateFixed > 0 || relaxed > 0 || nullableDocId > 0 || researchFkFixed > 0 || sourceTypeExtended > 0 || ftsCreated || normalized > 0 || templatesSeeded > 0 || cgIndexes > 0 || cgSchemaFixed > 0 || cgTemplates > 0 || mmReturnsMigrated > 0 || curatedPagesMigrated > 0 || templateRolesSeeded > 0 || templateRoleUniqueIndex || bankSettingsSeeded > 0 || standardEdgeTypesSeeded > 0 || standardEntityTypesSeeded > 0 || idPlaceholderMigrated > 0 || droppedResearchArtifacts > 0 || defaultViewGroupsSeeded > 0) {
+      logger.info(`Additive migration complete — ${created} new table(s), ${templatesSeeded} prompt template(s) seeded, ${cgTemplates} contextual-graph template(s), ${added} new column(s), ${removed} CHECK constraint(s) removed, ${templateRoleUniqueRemoved} mm_template_role UNIQUE constraint(s) removed, ${promptTemplateFixed} prompt template CHECK(s) removed, ${relaxed} FK action(s) relaxed, ${nullableDocId} pending_ops nullable fix, ${researchFkFixed} research_sessions FK fix, ${sourceTypeExtended} doc_source_type CHECK extension(s), FTS table created: ${ftsCreated}, entity inheritance normalizations: ${normalized}, contextual-graph tables recreated: ${cgSchemaFixed}, contextual-graph indexes created: ${cgIndexes}, mental model returns migrated: ${mmReturnsMigrated}, curated-page envelope migrations: ${curatedPagesMigrated}, template roles seeded: ${templateRolesSeeded}, template role unique index: ${templateRoleUniqueIndex}, bank settings seeded: ${bankSettingsSeeded}, standard edge types seeded: ${standardEdgeTypesSeeded}, standard entity types seeded: ${standardEntityTypesSeeded}, id placeholder migrated: ${idPlaceholderMigrated}, dormant research artifact tables dropped: ${droppedResearchArtifacts}`);
     } else {
       logger.info('Database schema already present — no missing tables or columns');
     }
-    return created > 0 || added > 0 || removed > 0 || templateRoleUniqueRemoved > 0 || promptTemplateFixed > 0 || relaxed > 0 || nullableDocId > 0 || researchFkFixed > 0 || sourceTypeExtended > 0 || ftsCreated || normalized > 0 || templatesSeeded > 0 || cgIndexes > 0 || cgSchemaFixed > 0 || cgTemplates > 0 || mmReturnsMigrated > 0 || curatedPagesMigrated > 0 || templateRolesSeeded > 0 || templateRoleUniqueIndex || bankSettingsSeeded > 0 || standardEdgeTypesSeeded > 0 || standardEntityTypesSeeded > 0 || idPlaceholderMigrated > 0 || agentChatIndexes > 0 || droppedResearchArtifacts > 0;
+    return created > 0 || added > 0 || removed > 0 || templateRoleUniqueRemoved > 0 || promptTemplateFixed > 0 || relaxed > 0 || nullableDocId > 0 || researchFkFixed > 0 || sourceTypeExtended > 0 || ftsCreated || normalized > 0 || templatesSeeded > 0 || cgIndexes > 0 || cgSchemaFixed > 0 || cgTemplates > 0 || mmReturnsMigrated > 0 || curatedPagesMigrated > 0 || templateRolesSeeded > 0 || templateRoleUniqueIndex || bankSettingsSeeded > 0 || standardEdgeTypesSeeded > 0 || standardEntityTypesSeeded > 0 || idPlaceholderMigrated > 0 || droppedResearchArtifacts > 0 || defaultViewGroupsSeeded > 0;
   }
 
   if (!fs.existsSync(schemaPath)) {

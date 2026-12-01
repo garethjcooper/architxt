@@ -4,7 +4,7 @@
  * 100% decoupled - only HTTP calls to Express backend
  */
 
-import type { Document, DocumentProcessingOptions, Context, Directive, Tag, Server, ContextualGraphBankConfig, Metadata, Entity, EntityType, EdgeType, MentalModel, DerivedMentalModel, MentalModelEntityOverrides, MentalModelReturns, BankSettings, View, CreateViewRequest, UpdateViewRequest, ViewTimelineSlice, C4Element, ArchiMateElement, LikeC4Shape, TraceProfile, TraceProfileVersion, TraceEngineManifest, TraceProfileValidationResult, TraceProfileSuggestionResult, TraceProfileFieldExtractionResult, TraceProfileDiscoveryHistogramResult, TraceProfileSequencePreviewResult } from '../types';
+import type { Document, DocumentProcessingOptions, Context, Directive, Tag, Server, ContextualGraphBankConfig, Metadata, Entity, EntityType, EdgeType, MentalModel, DerivedMentalModel, MentalModelEntityOverrides, MentalModelReturns, BankSettings, View, ViewGroup, CreateViewGroupRequest, UpdateViewGroupRequest, CreateViewRequest, UpdateViewRequest, ViewTimelineSlice, C4Element, ArchiMateElement, LikeC4Shape, TraceProfile, TraceProfileVersion, TraceEngineManifest, TraceProfileValidationResult, TraceProfileSuggestionResult, TraceProfileFieldExtractionResult, TraceProfileDiscoveryHistogramResult, TraceProfileSequencePreviewResult } from '../types';
 
 const API_URL = '/api/v1';  // Relative - uses Next.js rewrite to backend
 
@@ -524,7 +524,7 @@ export const serversApi = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  update: (id: number, data: { base_url?: string; name?: string; api_key?: string; api_version?: string; contextual_graph_banks?: ContextualGraphBankConfig[] }) => 
+  update: (id: number, data: { base_url?: string; name?: string; api_key?: string; api_version?: string; contextual_graph_banks?: ContextualGraphBankConfig[]; mcp_default?: boolean; mcp_default_bank?: string | null }) => 
     fetchApi<void>(`/servers/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data),
@@ -816,9 +816,12 @@ export const mentalModelsApi = {
     exclude_all_mental_models?: boolean;
     exclude_mental_model_list?: string;
     max_tokens?: number;
+    budget?: 'low' | 'mid' | 'high';
+    fact_types?: string[];
     tags_match_mode?: 'all_strict' | 'any_strict' | 'all' | 'any' | 'exact';
     is_template?: boolean;
     template_role?: string;
+    viewp_description?: string | null;
   }) => fetchApi<{ id: number }>('/mentalmodels', {
     method: 'POST',
     body: JSON.stringify(data),
@@ -832,8 +835,11 @@ export const mentalModelsApi = {
     exclude_all_mental_models?: boolean;
     exclude_mental_model_list?: string;
     max_tokens?: number;
+    budget?: 'low' | 'mid' | 'high';
+    fact_types?: string[];
     tags_match_mode?: 'all_strict' | 'any_strict' | 'all' | 'any' | 'exact';
     is_template?: boolean;
+    viewp_description?: string | null;
   }) => fetchApi<{ success: boolean }>(`/mentalmodels/${id}`, {
     method: 'PUT',
     body: JSON.stringify(data),
@@ -959,6 +965,8 @@ export const mentalModelsApi = {
     exclude_all_mental_models?: boolean | null;
     tags_match_mode?: 'all_strict' | 'any_strict' | 'all' | 'any' | 'exact' | null;
     max_tokens?: number | null;
+    budget?: 'low' | 'mid' | 'high' | null;
+    fact_types?: string[] | null;
   }) =>
     fetchApi<{ success: boolean; models_updated: number; entities_updated: number }>(
       '/mentalmodels/batch/updateconfig',
@@ -1007,6 +1015,75 @@ export const templateRolesApi = {
 export const healthApi = {
   check: () => 
     fetchApi<{ status: string; timestamp: string }>('/health'),
+};
+
+// Monitoring overview
+export type MonitoringService = {
+  name: string;
+  url: string | null;
+  ok: boolean;
+  detail: string;
+  ms?: number | null;
+};
+
+export type MonitoringDaemon = {
+  name: string;
+  spawned: boolean;
+  running: boolean;
+  pid: number | null;
+};
+
+export type MonitoringMcpCall = {
+  mtc_id: number;
+  mtc_ts: string;
+  mtc_method: string;
+  mtc_tool: string;
+  mtc_arg_keys: string[] | null;
+  mtc_preview: string | null;
+  mtc_params: Record<string, string | number | boolean> | null;
+  mtc_budget: string | null;
+  mtc_mode: string | null;
+  mtc_max_tokens: number | null;
+  mtc_duration_ms: number | null;
+  mtc_status: number | null;
+  mtc_is_error: number;
+  mtc_result_bytes: number | null;
+  mtc_result_preview: string | null;
+  mtc_operation_id: string | null;
+  mtc_client: string | null;
+};
+
+export type MonitoringOverview = {
+  server: { status: string; env: string; version: { version: string; commit: string } | null; uptime_s: number };
+  self_check: { ok: boolean; ms: number; url: string; error?: string };
+  services: MonitoringService[];
+  mcp_endpoint: { url: string; protocol: string };
+  daemons: MonitoringDaemon[];
+  queues: { documents_processing: number; pending_operations: number };
+  mcp_trace: {
+    stats: { total_rows_kept: number | null; last_24h: number; errors: number };
+    calls: MonitoringMcpCall[];
+  };
+  checked_at: string;
+  duration_ms: number;
+};
+
+export const monitoringApi = {
+  overview: () => fetchApi<MonitoringOverview>('/monitoring/overview'),
+};
+
+// MCP trace (mounted under /api/v1/mcp)
+export const mcpTraceApi = {
+  list: (params?: { limit?: number; tool?: string; method?: string; client?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.limit != null) q.set('limit', String(params.limit));
+    if (params?.tool) q.set('tool', params.tool);
+    if (params?.method) q.set('method', params.method);
+    if (params?.client) q.set('client', params.client);
+    const qs = q.toString();
+    return fetchApi<{ count: number; calls: MonitoringMcpCall[] }>(`/mcp/trace${qs ? '?' + qs : ''}`);
+  },
+  clear: () => fetchApi<{ cleared: number }>('/mcp/trace', { method: 'DELETE' }),
 };
 
 export type HindsightDocument = {
@@ -1708,127 +1785,6 @@ export interface ResearchSession {
   updated_at: string;
 }
 
-export interface AgentChatThread {
-  act_id: number;
-  rs_id: number;
-  title: string;
-  is_aql: boolean;
-  message_count: number;
-  act_created_at: string;
-  act_updated_at: string;
-}
-
-export interface AgentChatMessage {
-  acm_id: number;
-  act_id: number;
-  rs_id: number;
-  role: 'user' | 'agent';
-  content: string;
-  model?: string;
-  usage?: {
-    prompt_tokens?: number;
-    completion_tokens?: number;
-    total_tokens?: number;
-  };
-  /** Hindsight memory ids the synthesis cited as sources, if any. */
-  evidence?: string[];
-  /** Unified envelope containing the agent response narrative and optional graph. */
-  envelope?: UnifiedEnvelope;
-  /** Existing contextual/session items attached to the entities in this message, persisted with the message. */
-  contextual_items?: Array<{
-    ext_id: string;
-    name: string;
-    role: string;
-    template_role?: string;
-    kind: 'contextual_ref' | 'derived_model' | 'plain_model' | 'edge_context' | string;
-    entity_id?: string | null;
-    source_id?: string | null;
-    target_id?: string | null;
-  }>;
-  acm_created_at: string;
-  acm_updated_at: string;
-}
-
-export interface AgentChatHistory {
-  thread: AgentChatThread;
-  messages: AgentChatMessage[];
-  provider: string;
-  model: string;
-  server_id: number | null;
-  bank_id: string | null;
-}
-
-export interface AgentChatList {
-  threads: AgentChatThread[];
-  provider: string;
-  model: string;
-}
-
-export interface AgentChatOutputIntent {
-  focus: string[];
-  reason: string;
-  explicit: boolean;
-  names: Record<string, string>;
-  queries: Record<string, string>;
-  sections?: Array<{
-    focus: string;
-    name: string;
-    query: string;
-    diagram_type?: string;
-    table?: { columns: string[] };
-  }>;
-  aql?: string;
-  table?: {
-    columns: string[];
-  };
-  diagram_type?: string;
-  model?: string;
-  usage?: {
-    prompt_tokens?: number;
-    completion_tokens?: number;
-    total_tokens?: number;
-  };
-}
-
-export interface AgentChatQueryState {
-  intent?: AgentChatOutputIntent | null;
-  aql?: string | null;
-  resolved_entity_refs?: string[];
-  resolved_entities?: Array<{
-    db_id: number;
-    entity_id: string;
-    name: string;
-    type_name: string;
-    canonical_reference: string;
-    matched_text?: string;
-    from_tag?: boolean;
-    ranges?: Array<{ start: number; end: number }>;
-  }>;
-  contextual_items?: Array<{
-    ext_id: string;
-    name: string;
-    role: string;
-    template_role?: string;
-    kind: 'contextual_ref' | 'derived_model' | 'plain_model' | 'edge_context' | string;
-    entity_id?: string | null;
-    source_id?: string | null;
-    target_id?: string | null;
-  }>;
-  created_at: string;
-}
-
-export interface AgentChatSendResponse {
-  session_id: number;
-  thread_id: number;
-  user_message_id: number;
-  agent_message_id: number;
-  reply: AgentChatMessage;
-  query_state?: AgentChatQueryState;
-  /** Unified envelope returned by the agent response. */
-  envelope?: UnifiedEnvelope;
-  server_id?: number | null;
-  bank_id?: string | null;
-}
 
 export interface ContextRelatedEntityHit {
   kind: 'node' | 'edge_source' | 'edge_target' | 'narrative' | string;
@@ -1948,6 +1904,7 @@ export interface ResearchStep {
   parent_step_id: number | null;
   intent_text: string;
   title: string | null;
+  description: string | null;
   raw_query: string | null;
   action_type: string;
   parameters: Record<string, any> | null;
@@ -1968,6 +1925,7 @@ export interface ResearchStepSummary {
   parent_step_id: number | null;
   intent_text: string;
   title: string | null;
+  description: string | null;
   raw_query: string | null;
   action_type: string;
   parameters: Record<string, any> | null;
@@ -2134,10 +2092,6 @@ export const researchApi = {
       body: JSON.stringify(payload),
     }, { timeoutMs: 30000 }),
 
-  // Agent chat within a research session
-  listChatThreads: (sessionId: number) =>
-    fetchApi<AgentChatList>(`/research/sessions/${sessionId}/chats`),
-
   eligibleTemplateModels: (payload: {
     server_id: number;
     bank_id: string;
@@ -2206,13 +2160,13 @@ export const researchApi = {
       body: JSON.stringify(data),
     }),
 
-  createSessionPage: (sessionId: number, title: string) =>
+  createSessionPage: (sessionId: number, title: string, description?: string | null) =>
     fetchApi<ResearchStepSummary>(`/research/sessions/${sessionId}/pages`, {
       method: 'POST',
-      body: JSON.stringify({ title }),
+      body: JSON.stringify({ title, ...(description != null ? { description } : {}) }),
     }),
 
-  updateCuratedPage: (stepId: number, data: { intent_text?: string; canvas?: unknown; synthesis?: { narrative?: string }; envelope?: UnifiedEnvelope }) =>
+  updateCuratedPage: (stepId: number, data: { intent_text?: string; description?: string | null; canvas?: unknown; synthesis?: { narrative?: string }; envelope?: UnifiedEnvelope }) =>
     fetchApi<ResearchStep>(`/research/steps/${stepId}`, {
       method: 'PUT',
       body: JSON.stringify(data),
@@ -2220,43 +2174,6 @@ export const researchApi = {
 
   deleteSession: (sessionId: number) =>
     fetchApi<{ deleted: true; session_id: number }>(`/research/sessions/${sessionId}`, {
-      method: 'DELETE',
-    }),
-
-  // Agent chat within a research session
-  createChatThread: (sessionId: number, title?: string, is_aql?: boolean) =>
-    fetchApi<AgentChatThread>(`/research/sessions/${sessionId}/chats`, {
-      method: 'POST',
-      body: JSON.stringify({ title, is_aql }),
-    }),
-
-  renameChatThread: (sessionId: number, threadId: number, title: string) =>
-    fetchApi<AgentChatThread>(`/research/sessions/${sessionId}/chats/${threadId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ title }),
-    }),
-
-  deleteChatThread: (sessionId: number, threadId: number) =>
-    fetchApi<{ success: boolean; deleted: boolean }>(`/research/sessions/${sessionId}/chats/${threadId}`, {
-      method: 'DELETE',
-    }),
-
-  getChatHistory: (sessionId: number, threadId: number) =>
-    fetchApi<AgentChatHistory>(`/research/sessions/${sessionId}/chats/${threadId}/messages`),
-
-  sendChatMessage: (sessionId: number, threadId: number, message: string, options?: { parse_entities?: boolean; contextual_list?: boolean }) =>
-    fetchApi<AgentChatSendResponse>(`/research/sessions/${sessionId}/chats/${threadId}/messages`, {
-      method: 'POST',
-      body: JSON.stringify({ message, parse_entities: options?.parse_entities, contextual_list: options?.contextual_list }),
-    }, { timeoutMs: 300000 }),
-
-  deleteChatMessage: (sessionId: number, threadId: number, messageId: number) =>
-    fetchApi<{ success: boolean; deleted: boolean }>(`/research/sessions/${sessionId}/chats/${threadId}/messages/${messageId}`, {
-      method: 'DELETE',
-    }),
-
-  clearChatHistory: (sessionId: number, threadId: number) =>
-    fetchApi<{ success: boolean; deleted: number }>(`/research/sessions/${sessionId}/chats/${threadId}/messages`, {
       method: 'DELETE',
     }),
 };
@@ -2762,4 +2679,27 @@ export const viewsApi = {
       `/servers/${encodeURIComponent(serverId)}/banks/${encodeURIComponent(bankId)}/views`,
       { method: 'DELETE' }
     ),
+};
+
+// View Groups API
+export const viewGroupsApi = {
+  list: (serverId: number, bankId: string) =>
+    fetchApi<ViewGroup[]>(`/servers/${encodeURIComponent(serverId)}/banks/${encodeURIComponent(bankId)}/view-groups`),
+
+  create: (serverId: number, bankId: string, data: CreateViewGroupRequest) =>
+    fetchApi<{ id: string }>(`/servers/${encodeURIComponent(serverId)}/banks/${encodeURIComponent(bankId)}/view-groups`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  update: (serverId: number, bankId: string, groupId: string, data: UpdateViewGroupRequest) =>
+    fetchApi<ViewGroup>(`/servers/${encodeURIComponent(serverId)}/banks/${encodeURIComponent(bankId)}/view-groups/${encodeURIComponent(groupId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+
+  delete: (serverId: number, bankId: string, groupId: string) =>
+    fetchApi<void>(`/servers/${encodeURIComponent(serverId)}/banks/${encodeURIComponent(bankId)}/view-groups/${encodeURIComponent(groupId)}`, {
+      method: 'DELETE',
+    }),
 };

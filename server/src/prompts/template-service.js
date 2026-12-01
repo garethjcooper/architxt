@@ -1,6 +1,6 @@
 import { stmt } from '../cache.js';
 import { createLogger } from '../utils/logger.js';
-import { composeFragments } from './fragment-loader.js';
+import { composeFragments, loadFragment } from './fragment-loader.js';
 import { parseSectionDirectives } from './section-directives.js';
 import { buildEdgeVocabularyFragment } from './edge-vocabulary.js';
 
@@ -23,6 +23,39 @@ export const VALID_MODES = new Set([
  */
 export function getTemplateByName(db, name) {
   return stmt(db, 'SELECT * FROM prompt_templates WHERE pt_name = ?').get(name);
+}
+
+const MAX_DERIVED_AUTHORING_RULES = 1600;
+
+/**
+ * Extract the per-section authoring rules from the shared prompt fragments so
+ * the MCP caller-facing envelope text surfaces the SAME rules the LLM is
+ * prompted with — one source of truth, no hand-copied drift.
+ *
+ * Returns { tables: string, diagrams: string } — the bullet blocks that define
+ * each item's required fields, trimmed at a bullet boundary to a
+ * caller-friendly size.
+ */
+export function extractSectionAuthoringRules() {
+  const tableRules = loadFragment('output-format-table-contextual.md');
+  const diagramRules = loadFragment('output-format-diagram-contextual.md');
+  const pick = (text, startMarker) => {
+    const start = text.indexOf(startMarker);
+    if (start === -1) return text.slice(0, MAX_DERIVED_AUTHORING_RULES);
+    const end = text.indexOf('\nExample', start);
+    let block = (end === -1 ? text.slice(start) : text.slice(start, end)).trimEnd();
+    if (block.length > MAX_DERIVED_AUTHORING_RULES) {
+      // cut at the last bullet or section heading within the cap
+      const sliced = block.slice(0, MAX_DERIVED_AUTHORING_RULES);
+      const cut = Math.max(sliced.lastIndexOf('\n- '), sliced.lastIndexOf('\nRules:'), sliced.lastIndexOf('\n### '));
+      block = (cut > 0 ? sliced.slice(0, cut) : sliced).trimEnd();
+    }
+    return block;
+  };
+  return {
+    tables: pick(tableRules, 'For each `tables[]` item:'),
+    diagrams: pick(diagramRules, 'For each `diagrams[]` item:'),
+  };
 }
 
 /**
@@ -519,9 +552,9 @@ const PARENTHETICAL_ID_RE = /\s*\([^)]*\)/g;
  * into generated output formats that have their own bracket or parenthesis syntax
  * (e.g. Mermaid diagrams).
  *
- * Entity tags like `[[Singleview (Company:COM-001)]]` are replaced with their
- * matched text (`Singleview`). Any remaining parenthetical identifiers, such as
- * catalog names that include `(COM-001)`, are also removed.
+ * Entity tags like `[[RatingSys (Company:COM-AAA)]]` are replaced with their
+ * matched text (`RatingSys`). Any remaining parenthetical identifiers, such as
+ * catalog names that include `(COM-AAA)`, are also removed.
  */
 export function sanitizeOutputTokens(str) {
   if (typeof str !== 'string') return str;

@@ -212,7 +212,7 @@ export const createStep = (db, data) => dbExec(() => {
  * @param {Object} db
  * @param {number} sessionId
  */
-export const createSessionPage = (db, sessionId, title) => dbExec(() => {
+export const createSessionPage = (db, sessionId, title, description = null) => dbExec(() => {
   const rsId = requireInt('sessionId', sessionId);
   requireString('title', title);
 
@@ -220,8 +220,8 @@ export const createSessionPage = (db, sessionId, title) => dbExec(() => {
     rs_id, rstep_parent_step_id, rstep_intent_text, rstep_raw_query, rstep_selections,
     rstep_action_type, rstep_parameters, rstep_viewpoint_ids,
     rstep_envelope, rstep_status, rstep_error_message,
-    rstep_tool_calls_used, rstep_calls, rstep_title
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    rstep_tool_calls_used, rstep_calls, rstep_title, rstep_description
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
   const blankEnvelope = JSON.stringify({ narratives: [], graph: { nodes: [], edges: [] }, tables: [], diagrams: [] });
   const result = stmt(db, sql).run(
@@ -238,7 +238,8 @@ export const createSessionPage = (db, sessionId, title) => dbExec(() => {
     null,
     0,
     null,
-    title
+    title,
+    typeof description === 'string' && description.trim() ? description.trim() : null
   );
   return result.lastInsertRowid;
 }, 'research.createSessionPage');
@@ -249,7 +250,7 @@ export const createSessionPage = (db, sessionId, title) => dbExec(() => {
  */
 export const updateCuratedPage = (db, stepId, data) => dbExec(() => {
   const id = requireInt('stepId', stepId);
-  const allowedFields = new Set([...STEP_JSON_FIELDS, 'rstep_intent_text', 'rstep_status', 'rstep_error_message']);
+  const allowedFields = new Set([...STEP_JSON_FIELDS, 'rstep_intent_text', 'rstep_status', 'rstep_error_message', 'rstep_description', 'rstep_title']);
   const entries = Object.entries(data).filter(([key]) => allowedFields.has(key));
   if (entries.length === 0) {
     throw new Error('No allowed fields to update');

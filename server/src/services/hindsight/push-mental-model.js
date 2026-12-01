@@ -12,10 +12,13 @@ import {
   normaliseRefreshMode,
   normaliseTagsMatchMode,
   normaliseMaxTokens,
+  normaliseBudget,
+  normaliseFactTypes,
   toDbBool,
   DEFAULT_MAX_TOKENS,
   DEFAULT_REFRESH_MODE,
   DEFAULT_TAGS_MATCH_MODE,
+  DEFAULT_BUDGET,
 } from '../../db/crud/mental-models.js';
 import { UNIFIED_RESPONSE_SCHEMA } from '../../services/contextual-graph/unified-response-schema.js';
 
@@ -105,9 +108,26 @@ export function buildPayload(model) {
       exclude_mental_models: toDbBool(model.exclude_all_mental_models) === 'true',
       exclude_mental_model_ids: normalizeCsv(model.exclude_mental_model_list),
       tags_match: normaliseTagsMatchMode(model.tags_match_mode) ?? DEFAULT_TAGS_MATCH_MODE,
+      budget: normaliseBudget(model.budget) ?? DEFAULT_BUDGET,
+      fact_types: toFactTypesArray(model.fact_types),
       response_schema: UNIFIED_RESPONSE_SCHEMA,
     },
   };
+}
+
+/**
+ * Normalise a model's fact_types (array or JSON string) into a plain array,
+ * or null when unset. Throws on invalid values via normaliseFactTypes.
+ */
+function toFactTypesArray(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const arr = Array.isArray(value) ? value : JSON.parse(value || '[]');
+  // Hindsight's MentalModelTrigger rejects an empty fact_types list (422:
+  // "fact_types must not be empty. Use null to include all fact types"), so an
+  // empty selection must be sent as null, never [].
+  if (!Array.isArray(arr) || arr.length === 0) return null;
+  const normalised = normaliseFactTypes(arr);
+  return normalised === null ? null : JSON.parse(normalised);
 }
 
 async function getConfig(serverId, bankId, model, label) {

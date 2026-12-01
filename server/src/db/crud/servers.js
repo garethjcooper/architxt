@@ -80,16 +80,31 @@ export const updateServer = (db, id, data) => dbExec(() => {
     updates.push('svr_contextual_graph_banks = ?');
     values.push(JSON.stringify(validated.data));
   }
-  
+
+  if (data.svr_mcp_default !== undefined) {
+    updates.push('svr_mcp_default = ?');
+    values.push(data.svr_mcp_default ? 1 : 0);
+  }
+
+  if (data.svr_mcp_default_bank !== undefined) {
+    updates.push('svr_mcp_default_bank = ?');
+    values.push(data.svr_mcp_default_bank || null);
+  }
+
   if (updates.length === 0) {
     throw new Error('No fields to update');
   }
-  
+
   updates.push('svr_updated_at = CURRENT_TIMESTAMP');
   values.push(id);
-  
+
   const sql = `UPDATE ${TABLE} SET ${updates.join(', ')} WHERE ${PK} = ?`;
   const result = stmt(db, sql).run(...values);
+
+  // Only one server can be the MCP default
+  if (data.svr_mcp_default) {
+    stmt(db, `UPDATE ${TABLE} SET svr_mcp_default = 0 WHERE ${PK} != ?`).run(id);
+  }
   
   // Return null if no row was updated (not found), true otherwise
   return result.changes > 0 ? true : null;

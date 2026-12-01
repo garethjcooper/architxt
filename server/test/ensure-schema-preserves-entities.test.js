@@ -230,7 +230,7 @@ describe('ensureSchema backfills user template roles and validates contextual pl
       // Use a legacy returns value that the old CHECK constraint allows.
       db.prepare(`
         INSERT INTO mental_models (mm_ext_id, mm_name, mm_source_query, mm_is_template, mm_template_role, mm_returns, mm_dimension, mm_max_tokens)
-        VALUES ('discover-a-com:COM-001-{batch}', 'Old discover template', 'Old query', 'true', 'sys_discovery_context', 'narrative', 'sys_discovery_context', 4096)
+        VALUES ('discover-a-com:COM-AAA-{batch}', 'Old discover template', 'Old query', 'true', 'sys_discovery_context', 'narrative', 'sys_discovery_context', 4096)
       `).run();
 
       // Re-run migration: it should delete the stale row and upsert the canonical one.

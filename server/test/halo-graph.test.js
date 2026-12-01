@@ -69,7 +69,7 @@ describe('normalizeHindsightGraph', () => {
       data: { nodes: [], edges: [] },
     }));
 
-    await normalizeHindsightGraph(1, 'Mozart-API', db, { limit: 1000, min_count: 2 }, fetchGraph);
+    await normalizeHindsightGraph(1, 'Demo-API', db, { limit: 1000, min_count: 2 }, fetchGraph);
 
     assert.equal(lastCallOptions.options.limit, undefined);
     assert.equal(lastCallOptions.options.min_count, 2);
@@ -77,16 +77,16 @@ describe('normalizeHindsightGraph', () => {
 
   it('returns only architxt-mapped nodes that participate in edges', async () => {
     seedEntities(db, [
-      { type: 'app-com', entityId: 'COM-001', name: 'Alpha' },
-      { type: 'app-com', entityId: 'COM-002', name: 'Beta' },
+      { type: 'app-com', entityId: 'COM-AAA', name: 'Alpha' },
+      { type: 'app-com', entityId: 'COM-AAB', name: 'Beta' },
     ]);
 
     const fetchGraph = makeFetchGraph(() => ({
       success: true,
       data: {
         nodes: [
-          { data: { id: 'h1', label: 'app-com:COM-001' } },
-          { data: { id: 'h2', label: 'app-com:COM-002' } },
+          { data: { id: 'h1', label: 'app-com:COM-AAA' } },
+          { data: { id: 'h2', label: 'app-com:COM-AAB' } },
           // Hindsight-only node that does not resolve to an architxt entity.
           { data: { id: 'h3', label: 'unknown-type:GHOST-001' } },
         ],
@@ -96,39 +96,39 @@ describe('normalizeHindsightGraph', () => {
       },
     }));
 
-    const result = await normalizeHindsightGraph(1, 'Mozart-API', db, {}, fetchGraph);
+    const result = await normalizeHindsightGraph(1, 'Demo-API', db, {}, fetchGraph);
 
     assert.equal(result.success, true);
     assert.equal(result.nodes.length, 2);
     assert.equal(result.edges.length, 1);
-    assert.ok(result.nodes.some((n) => n.id === 'COM-001' && n.label === 'Alpha' && n.type === 'app-com'));
-    assert.ok(result.nodes.some((n) => n.id === 'COM-002' && n.label === 'Beta' && n.type === 'app-com'));
+    assert.ok(result.nodes.some((n) => n.id === 'COM-AAA' && n.label === 'Alpha' && n.type === 'app-com'));
+    assert.ok(result.nodes.some((n) => n.id === 'COM-AAB' && n.label === 'Beta' && n.type === 'app-com'));
     assert.ok(!result.nodes.some((n) => n.id.includes('GHOST')));
-    assert.equal(result.edges[0].from, 'COM-001');
-    assert.equal(result.edges[0].to, 'COM-002');
+    assert.equal(result.edges[0].from, 'COM-AAA');
+    assert.equal(result.edges[0].to, 'COM-AAB');
     assert.equal(result.edges[0].type, 'cooccurrence');
   });
 
   it('drops unmapped nodes even if they are the only nodes returned', async () => {
     seedEntities(db, [
-      { type: 'svc-com', entityId: 'SVC-001', name: 'Service Alpha' },
+      { type: 'svc-com', entityId: 'SVC-AAC', name: 'Service Alpha' },
     ]);
 
     const fetchGraph = makeFetchGraph(() => ({
       success: true,
       data: {
         nodes: [
-          { data: { id: 'h1', label: 'svc-com:SVC-001' } },
+          { data: { id: 'h1', label: 'svc-com:SVC-AAC' } },
           { data: { id: 'h2', label: 'unknown:GHOST-002' } },
         ],
         edges: [],
       },
     }));
 
-    const result = await normalizeHindsightGraph(1, 'Mozart-API', db, {}, fetchGraph);
+    const result = await normalizeHindsightGraph(1, 'Demo-API', db, {}, fetchGraph);
 
     assert.equal(result.success, true);
-    // SVC-001 has no edges, so it is dropped too.
+    // SVC-AAC has no edges, so it is dropped too.
     assert.equal(result.nodes.length, 0);
     assert.equal(result.edges.length, 0);
   });

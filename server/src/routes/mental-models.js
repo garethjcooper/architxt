@@ -40,10 +40,14 @@ import {
   normaliseRefreshMode,
   normaliseTagsMatchMode,
   normaliseMaxTokens,
+  normaliseBudget,
+  normaliseFactTypes,
+  parseFactTypes,
   toDbBool,
   DEFAULT_MAX_TOKENS,
   DEFAULT_REFRESH_MODE,
   DEFAULT_TAGS_MATCH_MODE,
+  DEFAULT_BUDGET,
   DEFAULT_BOOL,
   isSystemTemplateRole,
 } from '../db/crud/mental-models.js';
@@ -106,6 +110,8 @@ const toApiMentalModel = (dbRow) => ({
   exclude_all_mental_models: dbRow.mm_exclude_all_mental_models === 'true',
   exclude_mental_model_list: dbRow.mm_exclude_mental_model_list,
   max_tokens: dbRow.mm_max_tokens ?? DEFAULT_MAX_TOKENS,
+  budget: dbRow.mm_budget ?? DEFAULT_BUDGET,
+  fact_types: parseFactTypes(dbRow.mm_fact_types),
   tags_match_mode: dbRow.mm_tags_match_mode ?? DEFAULT_TAGS_MATCH_MODE,
   is_template: dbRow.mm_is_template === 'true',
   template_role: dbRow.mm_template_role ?? null,
@@ -348,6 +354,8 @@ router.get('/:id', async (req, res) => {
  *               exclude_all_mental_models: { type: boolean, default: false }
  *               exclude_mental_model_list: { type: string, nullable: true }
  *               max_tokens: { type: integer, minimum: 1, maximum: 8192, default: 2048 }
+ *               budget: { type: string, enum: ['low', 'mid', 'high'], default: 'mid' }
+ *               fact_types: { type: array, items: { type: string, enum: ['world', 'experience', 'observation'] }, nullable: true }
  *               tags_match_mode: { type: string, enum: ['all_strict', 'any_strict', 'all', 'any', 'exact'], default: 'all_strict' }
  *               dimension: { type: string, nullable: true }
  *               returns: { type: string, enum: ['json', 'narrative'], default: 'narrative' }
@@ -412,7 +420,10 @@ router.post('/', async (req, res) => {
     mm_tags_match_mode: normaliseTagsMatchMode(body.tags_match_mode) ?? DEFAULT_TAGS_MATCH_MODE,
     mm_is_template: isTemplate,
     mm_max_tokens: normaliseMaxTokens(body.max_tokens) ?? DEFAULT_MAX_TOKENS,
+    mm_budget: normaliseBudget(body.budget) ?? DEFAULT_BUDGET,
+    mm_fact_types: normaliseFactTypes(body.fact_types),
     mm_template_role: body.template_role ?? null,
+    mm_viewp_description: body.viewp_description ?? null,
   });
 
   handleCrudResult({
@@ -448,6 +459,8 @@ router.post('/', async (req, res) => {
  *               exclude_all_mental_models: { type: boolean }
  *               exclude_mental_model_list: { type: string, nullable: true }
  *               max_tokens: { type: integer, minimum: 1, maximum: 8192 }
+ *               budget: { type: string, enum: ['low', 'mid', 'high'] }
+ *               fact_types: { type: array, items: { type: string, enum: ['world', 'experience', 'observation'] }, nullable: true }
  *               tags_match_mode: { type: string, enum: ['all_strict', 'any_strict', 'all', 'any', 'exact'] }
  *               dimension: { type: string, nullable: true }
  *               returns: { type: string, enum: ['json', 'narrative'] }
@@ -525,8 +538,17 @@ router.put('/:id', async (req, res) => {
   if (body.max_tokens !== undefined) {
     data.mm_max_tokens = normaliseMaxTokens(body.max_tokens);
   }
+  if (body.budget !== undefined) {
+    data.mm_budget = normaliseBudget(body.budget);
+  }
+  if (body.fact_types !== undefined) {
+    data.mm_fact_types = normaliseFactTypes(body.fact_types);
+  }
   if (body.tags_match_mode !== undefined) {
     data.mm_tags_match_mode = normaliseTagsMatchMode(body.tags_match_mode);
+  }
+  if (body.viewp_description !== undefined) {
+    data.mm_viewp_description = body.viewp_description;
   }
 
   const result = await updateMentalModel(db, idCheck.id, data);
@@ -1351,6 +1373,12 @@ router.post('/batch/updateentities', async (req, res) => {
  *                 type: integer
  *                 minimum: 1
  *                 maximum: 8192
+ *               budget:
+ *                 type: string
+ *                 enum: ['low', 'mid', 'high']
+ *               fact_types:
+ *                 type: array
+ *                 items: { type: string, enum: ['world', 'experience', 'observation'] }
  *               tags_match_mode:
  *                 type: string
  *                 enum: ['all_strict', 'any_strict', 'all', 'any']
@@ -1389,6 +1417,12 @@ router.post('/batch/updateconfig', async (req, res) => {
   }
   if (body.max_tokens !== undefined && body.max_tokens !== null) {
     config.max_tokens = normaliseMaxTokens(body.max_tokens);
+  }
+  if (body.budget !== undefined && body.budget !== null) {
+    config.budget = normaliseBudget(body.budget);
+  }
+  if (body.fact_types !== undefined && body.fact_types !== null) {
+    config.fact_types = normaliseFactTypes(body.fact_types);
   }
   if (body.tags_match_mode !== undefined && body.tags_match_mode !== null) {
     config.tags_match_mode = normaliseTagsMatchMode(body.tags_match_mode);

@@ -156,8 +156,8 @@ export default function TemplateRolesPage() {
   return (
     <PageShell
       title="Template Roles"
-      subtitle="Manage system and custom mental-model template roles."
       loading={loading}
+      compactHeader
     >
       <div className="flex items-center gap-2 mb-2">
         <div className="relative flex-1 max-w-xs">

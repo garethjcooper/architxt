@@ -124,10 +124,8 @@ export default function TraceProfilesPage() {
   return (
     <PageShell
       title="Trace profiles"
-      subtitle="Configure engines that turn raw trace/log files into intermediate spans."
       loading={loading}
-      count={profiles.length}
-      countLabel="profile"
+      compactHeader
     >
       <div className="flex items-center gap-2 mb-2">
         {/* Search */}

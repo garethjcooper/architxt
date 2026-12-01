@@ -13,6 +13,8 @@ interface MentalModelDivergence {
   exclude_all_mental_models_differs: boolean;
   exclude_mental_model_list_differs: boolean;
   tags_match_mode_differs: boolean;
+  budget_differs: boolean;
+  fact_types_differs: boolean;
 }
 
 interface MentalModelValues {
@@ -56,6 +58,8 @@ function MentalModelDivergenceBadges({
     { label: 'exclude models', key: 'exclude_all_mental_models_differs', pullable: true },
     { label: 'exclude models list', key: 'exclude_mental_model_list_differs', pullable: !isDerived },
     { label: 'tag match', key: 'tags_match_mode_differs', pullable: !isDerived },
+    { label: 'budget', key: 'budget_differs', pullable: true },
+    { label: 'facts', key: 'fact_types_differs', pullable: true },
   ];
 
   return (

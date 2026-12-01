@@ -71,27 +71,27 @@ describe('importHindsightSkeleton', () => {
 
   it('imports canonical and uncanonical-grounded nodes', async () => {
     seedEntities(db, [
-      { type: 'svc', entityId: 'SVC-005', name: 'Billing Service' },
+      { type: 'svc', entityId: 'SVC-AAG', name: 'Billing Service' },
     ]);
 
     const fetchGraph = makeFetchGraph({
       nodes: [
-        { data: { id: 'h1', label: 'svc:SVC-005' } },
+        { data: { id: 'h1', label: 'svc:SVC-AAG' } },
         { data: { id: 'h2', label: 'Payment Gateway' } },
       ],
       edges: [] });
 
-    const result = await importHindsightSkeleton(db, serverId, 'Mozart-API', {}, fetchGraph);
+    const result = await importHindsightSkeleton(db, serverId, 'Demo-API', {}, fetchGraph);
 
     assert.equal(result.success, true);
     assert.equal(result.imported.nodes, 2);
 
-    const canonical = getNode(db, serverId, 'Mozart-API', 'svc:SVC-005').data;
-    assert.equal(canonical.cgn_id, 'svc:SVC-005');
+    const canonical = getNode(db, serverId, 'Demo-API', 'svc:SVC-AAG').data;
+    assert.equal(canonical.cgn_id, 'svc:SVC-AAG');
     assert.deepEqual(canonical.cgn_labels, ['canonical', 'active', 'svc']);
     assert.equal(canonical.cgn_properties.provenance.source, 'hindsight');
 
-    const grounded = getNode(db, serverId, 'Mozart-API', 'payment-gateway').data;
+    const grounded = getNode(db, serverId, 'Demo-API', 'payment-gateway').data;
     assert.equal(grounded.cgn_id, 'payment-gateway');
     assert.deepEqual(grounded.cgn_labels, ['grounded', 'active']);
     assert.equal(grounded.cgn_properties.display_name, 'Payment Gateway');
@@ -99,14 +99,14 @@ describe('importHindsightSkeleton', () => {
 
   it('imports undirected co-occurrence edges between resolved nodes', async () => {
     seedEntities(db, [
-      { type: 'svc', entityId: 'SVC-005', name: 'Billing Service' },
-      { type: 'svc', entityId: 'SVC-006', name: 'Invoice Service' },
+      { type: 'svc', entityId: 'SVC-AAG', name: 'Billing Service' },
+      { type: 'svc', entityId: 'SVC-AAH', name: 'Invoice Service' },
     ]);
 
     const fetchGraph = makeFetchGraph({
       nodes: [
-        { data: { id: 'h1', label: 'svc:SVC-005' } },
-        { data: { id: 'h2', label: 'svc:SVC-006' } },
+        { data: { id: 'h1', label: 'svc:SVC-AAG' } },
+        { data: { id: 'h2', label: 'svc:SVC-AAH' } },
         { data: { id: 'h3', label: 'unknown:GHOST-001' } },
       ],
       edges: [
@@ -115,22 +115,22 @@ describe('importHindsightSkeleton', () => {
         { data: { source: 'h1', target: 'h3', weight: 1 } },
       ] });
 
-    const result = await importHindsightSkeleton(db, serverId, 'Mozart-API', { min_weight: 1 }, fetchGraph);
+    const result = await importHindsightSkeleton(db, serverId, 'Demo-API', { min_weight: 1 }, fetchGraph);
 
     assert.equal(result.success, true);
     assert.equal(result.imported.nodes, 3);
     assert.equal(result.imported.edges, 2);
 
-    const edge = getEdge(db, serverId, 'Mozart-API', 'hindsight-svc:SVC-005-svc:SVC-006').data;
+    const edge = getEdge(db, serverId, 'Demo-API', 'hindsight-svc:SVC-AAG-svc:SVC-AAH').data;
     assert.equal(edge.cge_type, null);
     assert.equal(edge.cge_properties.directed, false);
     assert.equal(edge.cge_properties.weight, 3);
     assert.equal(edge.cge_properties.provenance.source, 'hindsight');
 
-    const edges = listEdges(db, serverId, 'Mozart-API', { undirected: true }).data;
+    const edges = listEdges(db, serverId, 'Demo-API', { undirected: true }).data;
     assert.equal(edges.length, 2);
 
-    const ghost = getNode(db, serverId, 'Mozart-API', 'unknown:ghost-001').data;
+    const ghost = getNode(db, serverId, 'Demo-API', 'unknown:ghost-001').data;
     assert.equal(ghost.cgn_labels.includes('grounded'), true);
     assert.equal(ghost.cgn_labels.includes('unknown'), true);
     assert.equal(ghost.cgn_properties.display_name, 'unknown:GHOST-001');
@@ -138,81 +138,81 @@ describe('importHindsightSkeleton', () => {
 
   it('does not import edges below min_weight', async () => {
     seedEntities(db, [
-      { type: 'svc', entityId: 'SVC-005', name: 'Billing Service' },
-      { type: 'svc', entityId: 'SVC-006', name: 'Invoice Service' },
+      { type: 'svc', entityId: 'SVC-AAG', name: 'Billing Service' },
+      { type: 'svc', entityId: 'SVC-AAH', name: 'Invoice Service' },
     ]);
 
     const fetchGraph = makeFetchGraph({
       nodes: [
-        { data: { id: 'h1', label: 'svc:SVC-005' } },
-        { data: { id: 'h2', label: 'svc:SVC-006' } },
+        { data: { id: 'h1', label: 'svc:SVC-AAG' } },
+        { data: { id: 'h2', label: 'svc:SVC-AAH' } },
       ],
       edges: [
         { data: { source: 'h1', target: 'h2', weight: 1 } },
       ] });
 
-    const result = await importHindsightSkeleton(db, serverId, 'Mozart-API', { min_weight: 2 }, fetchGraph);
+    const result = await importHindsightSkeleton(db, serverId, 'Demo-API', { min_weight: 2 }, fetchGraph);
     assert.equal(result.imported.edges, 0);
   });
 
   it('preserves existing model-derived properties on re-import', async () => {
     seedEntities(db, [
-      { type: 'svc', entityId: 'SVC-005', name: 'Billing Service' },
+      { type: 'svc', entityId: 'SVC-AAG', name: 'Billing Service' },
     ]);
 
     const { upsertNode } = await import('../src/db/crud/contextual-graph.js');
-    upsertNode(db, serverId, 'Mozart-API', 'svc:SVC-005', ['canonical', 'active'], {
+    upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAG', ['canonical', 'active'], {
       display_name: 'Billing Service',
       provenance: {
         source: 'entity-ctx',
         note: 'Original note',
-        model_refs: [{ role: 'entity-ctx', ext_id: 'entity-ctx-svc:SVC-005', attached_at: '2026-08-02T00:00:00.000Z' }] } });
+        model_refs: [{ role: 'entity-ctx', ext_id: 'entity-ctx-svc:SVC-AAG', attached_at: '2026-08-02T00:00:00.000Z' }] } });
 
     const fetchGraph = makeFetchGraph({
       nodes: [
-        { data: { id: 'h1', label: 'svc:SVC-005' } },
+        { data: { id: 'h1', label: 'svc:SVC-AAG' } },
       ],
       edges: [] });
 
-    const result = await importHindsightSkeleton(db, serverId, 'Mozart-API', {}, fetchGraph);
+    const result = await importHindsightSkeleton(db, serverId, 'Demo-API', {}, fetchGraph);
     assert.equal(result.imported.nodes, 1);
 
-    const node = getNode(db, serverId, 'Mozart-API', 'svc:SVC-005').data;
+    const node = getNode(db, serverId, 'Demo-API', 'svc:SVC-AAG').data;
     assert.equal(node.cgn_properties.provenance.source, 'hindsight');
     assert.equal(node.cgn_properties.provenance.note, 'Original note');
-    assert.equal(node.cgn_properties.provenance.model_refs[0].ext_id, 'entity-ctx-svc:SVC-005');
+    assert.equal(node.cgn_properties.provenance.model_refs[0].ext_id, 'entity-ctx-svc:SVC-AAG');
   });
 
   it('does not delete existing nodes absent from the import', async () => {
     seedEntities(db, [
-      { type: 'svc', entityId: 'SVC-005', name: 'Billing Service' },
+      { type: 'svc', entityId: 'SVC-AAG', name: 'Billing Service' },
     ]);
 
     const { upsertNode } = await import('../src/db/crud/contextual-graph.js');
-    upsertNode(db, serverId, 'Mozart-API', 'existing-node', ['discovered', 'active'], {
+    upsertNode(db, serverId, 'Demo-API', 'existing-node', ['discovered', 'active'], {
       display_name: 'Existing Node' });
 
     const fetchGraph = makeFetchGraph({
-      nodes: [{ data: { id: 'h1', label: 'svc:SVC-005' } }],
+      nodes: [{ data: { id: 'h1', label: 'svc:SVC-AAG' } }],
       edges: [] });
 
-    const result = await importHindsightSkeleton(db, serverId, 'Mozart-API', {}, fetchGraph);
+    const result = await importHindsightSkeleton(db, serverId, 'Demo-API', {}, fetchGraph);
     assert.equal(result.imported.nodes, 1);
 
-    const existing = getNode(db, serverId, 'Mozart-API', 'existing-node').data;
+    const existing = getNode(db, serverId, 'Demo-API', 'existing-node').data;
     assert.notEqual(existing, null);
   });
 
   it('guarantees include_patterns as seeds and caps only the remaining top_k_nodes', async () => {
-    // COM-019 is low-mention but explicitly included; top_k_nodes:4 should keep
+    // COM-AAF is low-mention but explicitly included; top_k_nodes:4 should keep
     // it plus the 3 highest-mention other nodes so its edges are imported.
     const fetchGraph = makeFetchGraph({
       nodes: [
-        { data: { id: 'h1', label: 'a-com:COM-001', mentionCount: 100 } },
-        { data: { id: 'h2', label: 'a-com:COM-002', mentionCount: 10 } },
-        { data: { id: 'h3', label: 'a-com:COM-003', mentionCount: 8 } },
-        { data: { id: 'h4', label: 'a-com:COM-004', mentionCount: 6 } },
-        { data: { id: 'h5', label: 'a-com:COM-019', mentionCount: 3 } },
+        { data: { id: 'h1', label: 'a-com:COM-AAA', mentionCount: 100 } },
+        { data: { id: 'h2', label: 'a-com:COM-AAB', mentionCount: 10 } },
+        { data: { id: 'h3', label: 'a-com:COM-AAI', mentionCount: 8 } },
+        { data: { id: 'h4', label: 'a-com:COM-AAJ', mentionCount: 6 } },
+        { data: { id: 'h5', label: 'a-com:COM-AAF', mentionCount: 3 } },
       ],
       edges: [
         { data: { source: 'h1', target: 'h2', weight: 10 } },
@@ -222,26 +222,26 @@ describe('importHindsightSkeleton', () => {
       ],
     });
 
-    const result = await importHindsightSkeleton(db, serverId, 'Mozart-API', {
+    const result = await importHindsightSkeleton(db, serverId, 'Demo-API', {
       top_k_nodes: 4,
-      include_patterns: ['COM-019'],
+      include_patterns: ['COM-AAF'],
     }, fetchGraph);
 
     assert.equal(result.success, true);
-    // Included node (COM-019) plus the top 3 others (COM-001 hub + COM-002 + COM-003).
+    // Included node (COM-AAF) plus the top 3 others (COM-AAA hub + COM-AAB + COM-AAI).
     assert.equal(result.imported.nodes, 4);
-    // COM-019 connects to COM-001, so that edge survives instead of isolating it.
+    // COM-AAF connects to COM-AAA, so that edge survives instead of isolating it.
     assert.equal(result.imported.edges, 3);
 
-    const com019 = getNode(db, serverId, 'Mozart-API', 'a-com:com-019').data;
+    const com019 = getNode(db, serverId, 'Demo-API', 'a-com:com-aaf').data;
     assert.ok(com019);
 
-    const edges = listEdges(db, serverId, 'Mozart-API', { undirected: true }).data;
+    const edges = listEdges(db, serverId, 'Demo-API', { undirected: true }).data;
     const edgeIds = edges.map((e) => e.cge_id).sort();
     assert.deepEqual(edgeIds, [
-      'hindsight-a-com:com-001-a-com:com-002',
-      'hindsight-a-com:com-001-a-com:com-003',
-      'hindsight-a-com:com-001-a-com:com-019',
+      'hindsight-a-com:com-aaa-a-com:com-aab',
+      'hindsight-a-com:com-aaa-a-com:com-aaf',
+      'hindsight-a-com:com-aaa-a-com:com-aai',
     ]);
   });
 });

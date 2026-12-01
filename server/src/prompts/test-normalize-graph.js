@@ -5,8 +5,8 @@ import { normalizeGraph, normalizeSlug, VALID_EDGE_TYPES } from './normalize-gra
 describe('normalizeGraph', () => {
   it('keeps valid nodes and edges', () => {
     const result = normalizeGraph({
-      nodes: [{ id: 'a-com:COM-001', name: 'Singleview' }, { id: 'a-svc:SVC-005', name: 'Rating' }],
-      edges: [{ from: 'a-com:COM-001', to: 'a-svc:SVC-005', type: 'sends', label: 'usage data', detail: 'events' }],
+      nodes: [{ id: 'a-com:COM-AAA', name: 'RatingSys' }, { id: 'a-svc:SVC-AAG', name: 'Rating' }],
+      edges: [{ from: 'a-com:COM-AAA', to: 'a-svc:SVC-AAG', type: 'sends', label: 'usage data', detail: 'events' }],
     }, { activity: 'reflect' });
     assert.strictEqual(result.nodes.length, 2);
     assert.strictEqual(result.edges.length, 1);
@@ -15,26 +15,26 @@ describe('normalizeGraph', () => {
 
   it('derives discovered provenance from discovered endpoint', () => {
     const result = normalizeGraph({
-      nodes: [{ id: 'a-com:COM-001', name: 'Singleview' }, { id: 'payment-gateway', name: 'Payment Gateway', provenance: 'discovered' }],
-      edges: [{ from: 'a-com:COM-001', to: 'payment-gateway', type: 'sends', label: 'charges' }],
+      nodes: [{ id: 'a-com:COM-AAA', name: 'RatingSys' }, { id: 'payment-gateway', name: 'Payment Gateway', provenance: 'discovered' }],
+      edges: [{ from: 'a-com:COM-AAA', to: 'payment-gateway', type: 'sends', label: 'charges' }],
     }, { activity: 'reflect' });
     assert.strictEqual(result.edges[0].provenance, 'discovered');
   });
 
   it('derives inferred provenance for synthesis', () => {
     const result = normalizeGraph({
-      nodes: [{ id: 'a-com:COM-001', name: 'Singleview' }, { id: 'a-svc:SVC-005', name: 'Rating' }],
-      edges: [{ from: 'a-com:COM-001', to: 'a-svc:SVC-005', type: 'reads', label: 'data' }],
+      nodes: [{ id: 'a-com:COM-AAA', name: 'RatingSys' }, { id: 'a-svc:SVC-AAG', name: 'Rating' }],
+      edges: [{ from: 'a-com:COM-AAA', to: 'a-svc:SVC-AAG', type: 'reads', label: 'data' }],
     }, { activity: 'synthesize' });
     assert.strictEqual(result.edges[0].provenance, 'inferred');
   });
 
   it('preserves parallel edges by default', () => {
     const result = normalizeGraph({
-      nodes: [{ id: 'a-com:COM-001', name: 'Singleview' }, { id: 'a-svc:SVC-005', name: 'Rating' }],
+      nodes: [{ id: 'a-com:COM-AAA', name: 'RatingSys' }, { id: 'a-svc:SVC-AAG', name: 'Rating' }],
       edges: [
-        { from: 'a-com:COM-001', to: 'a-svc:SVC-005', type: 'sends', label: 'usage data', detail: 'A' },
-        { from: 'a-com:COM-001', to: 'a-svc:SVC-005', type: 'sends', label: 'events', detail: 'B' },
+        { from: 'a-com:COM-AAA', to: 'a-svc:SVC-AAG', type: 'sends', label: 'usage data', detail: 'A' },
+        { from: 'a-com:COM-AAA', to: 'a-svc:SVC-AAG', type: 'sends', label: 'events', detail: 'B' },
       ],
     });
     assert.strictEqual(result.edges.length, 2);
@@ -46,10 +46,10 @@ describe('normalizeGraph', () => {
 
   it('can still collapse duplicate edges when preserveParallelEdges is false', () => {
     const result = normalizeGraph({
-      nodes: [{ id: 'a-com:COM-001', name: 'Singleview' }, { id: 'a-svc:SVC-005', name: 'Rating' }],
+      nodes: [{ id: 'a-com:COM-AAA', name: 'RatingSys' }, { id: 'a-svc:SVC-AAG', name: 'Rating' }],
       edges: [
-        { from: 'a-com:COM-001', to: 'a-svc:SVC-005', type: 'sends', label: 'usage data', detail: 'A' },
-        { from: 'a-com:COM-001', to: 'a-svc:SVC-005', type: 'sends', label: 'events', detail: 'B' },
+        { from: 'a-com:COM-AAA', to: 'a-svc:SVC-AAG', type: 'sends', label: 'usage data', detail: 'A' },
+        { from: 'a-com:COM-AAA', to: 'a-svc:SVC-AAG', type: 'sends', label: 'events', detail: 'B' },
       ],
     }, { preserveParallelEdges: false });
     assert.strictEqual(result.edges.length, 1);
@@ -75,7 +75,7 @@ describe('normalizeGraph', () => {
 
   it('warns but keeps unknown known-format id', () => {
     const result = normalizeGraph({
-      nodes: [{ id: 'a-com:COM-999', name: 'Unknown' }],
+      nodes: [{ id: 'a-com:COM-AAU', name: 'Unknown' }],
       edges: [],
     }, { knownCatalog: new Map() });
     assert.strictEqual(result.nodes.length, 1);
@@ -83,18 +83,18 @@ describe('normalizeGraph', () => {
 
   it('completes missing known endpoint node from catalog', () => {
     const knownCatalog = new Map([
-      ['a-com:COM-011', { id: 'a-com:COM-011', type: 'a-com', name: 'BAKB' }],
+      ['a-com:COM-AAX', { id: 'a-com:COM-AAX', type: 'a-com', name: 'BAKB' }],
     ]);
     const result = normalizeGraph({
       nodes: [
-        { id: 'billdb-fuse-rendered-invoice', name: 'Rendered Invoice Flow', provenance: 'discovered' },
+        { id: 'billingdb-fusesys-rendered-invoice', name: 'Rendered Invoice Flow', provenance: 'discovered' },
       ],
       edges: [
-        { from: 'a-com:COM-011', to: 'billdb-fuse-rendered-invoice', type: 'sends' },
+        { from: 'a-com:COM-AAX', to: 'billingdb-fusesys-rendered-invoice', type: 'sends' },
       ],
     }, { activity: 'reflect', knownCatalog });
     assert.strictEqual(result.nodes.length, 2);
-    const knownNode = result.nodes.find((n) => n.id === 'a-com:COM-011');
+    const knownNode = result.nodes.find((n) => n.id === 'a-com:COM-AAX');
     assert.ok(knownNode);
     assert.strictEqual(knownNode.name, 'BAKB');
     assert.strictEqual(knownNode.provenance, 'known');
@@ -134,70 +134,70 @@ describe('normalizeGraph', () => {
   it('keeps both edges when endpoints exist', () => {
     const result = normalizeGraph({
       nodes: [
-        { id: 'a-com:COM-001', name: 'Known' },
+        { id: 'a-com:COM-AAA', name: 'Known' },
         { id: 'delta', name: 'Delta', provenance: 'discovered' },
       ],
       edges: [
-        { from: 'a-com:COM-001', to: 'a-com:COM-001', type: 'depends-on' },
-        { from: 'a-com:COM-001', to: 'delta', type: 'sends' },
+        { from: 'a-com:COM-AAA', to: 'a-com:COM-AAA', type: 'depends-on' },
+        { from: 'a-com:COM-AAA', to: 'delta', type: 'sends' },
       ],
     }, { });
     assert.strictEqual(result.edges.length, 2);
-    assert.strictEqual(result.edges[0].to, 'a-com:COM-001');
+    assert.strictEqual(result.edges[0].to, 'a-com:COM-AAA');
     assert.strictEqual(result.edges[1].to, 'delta');
   });
 
 
   it('preserves mental-model edges when both endpoints are present in nodes', () => {
     const result = normalizeGraph({
-      name: 'Intermediate to Fuse flows',
+      name: 'Intermediate to fusesys flows',
       nodes: [
-        { id: 'a-com:COM-019', name: 'Intermediate' },
-        { id: 'a-com:COM-049', name: 'Fuse' },
+        { id: 'a-com:COM-AAF', name: 'Intermediate' },
+        { id: 'a-com:COM-AAE', name: 'fusesys' },
       ],
       edges: [
         {
-          from: 'a-com:COM-019',
-          to: 'a-com:COM-049',
+          from: 'a-com:COM-AAF',
+          to: 'a-com:COM-AAE',
           type: 'sends',
           label: 'usage events',
-          detail: 'Intermediate distributes usage event data to Fuse.',
+          detail: 'Intermediate distributes usage event data to fusesys.',
           properties: { dataObjects: ['usage events'] },
-          evidence: ['a84faf98', 'entity-summary-a-com:COM-019'],
+          evidence: ['a84faf98', 'entity-summary-a-com:COM-AAF'],
         },
       ],
     }, { activity: 'mental-model', knownCatalog: new Map() });
     assert.strictEqual(result.nodes.length, 2);
     assert.strictEqual(result.edges.length, 1);
-    assert.strictEqual(result.edges[0].from, 'a-com:COM-019');
-    assert.strictEqual(result.edges[0].to, 'a-com:COM-049');
+    assert.strictEqual(result.edges[0].from, 'a-com:COM-AAF');
+    assert.strictEqual(result.edges[0].to, 'a-com:COM-AAE');
     assert.strictEqual(result.edges[0].provenance, 'known');
-    assert.deepStrictEqual(result.edges[0].evidence, ['a84faf98', 'entity-summary-a-com:COM-019']);
+    assert.deepStrictEqual(result.edges[0].evidence, ['a84faf98', 'entity-summary-a-com:COM-AAF']);
   });
 
   it('preserves short evidence IDs without silently dropping them', () => {
     const result = normalizeGraph({
-      nodes: [{ id: 'a-com:COM-019', name: 'Intermediate' }, { id: 'a-com:COM-049', name: 'Fuse' }],
-      edges: [{ from: 'a-com:COM-019', to: 'a-com:COM-049', type: 'sends', evidence: ['a84faf98'] }],
+      nodes: [{ id: 'a-com:COM-AAF', name: 'Intermediate' }, { id: 'a-com:COM-AAE', name: 'fusesys' }],
+      edges: [{ from: 'a-com:COM-AAF', to: 'a-com:COM-AAE', type: 'sends', evidence: ['a84faf98'] }],
     }, { activity: 'mental-model', knownCatalog: new Map() });
     assert.deepStrictEqual(result.edges[0].evidence, ['a84faf98']);
   });
 
   it('completes missing mental-model endpoint from known catalog', () => {
     const knownCatalog = new Map([
-      ['a-com:COM-049', { id: 'a-com:COM-049', type: 'a-com', name: 'Fuse' }],
+      ['a-com:COM-AAE', { id: 'a-com:COM-AAE', type: 'a-com', name: 'fusesys' }],
     ]);
     const result = normalizeGraph({
-      name: 'Intermediate to Fuse flows',
-      nodes: [{ id: 'a-com:COM-019', name: 'Intermediate' }],
-      edges: [{ from: 'a-com:COM-019', to: 'a-com:COM-049', type: 'sends', label: 'usage events' }],
+      name: 'Intermediate to fusesys flows',
+      nodes: [{ id: 'a-com:COM-AAF', name: 'Intermediate' }],
+      edges: [{ from: 'a-com:COM-AAF', to: 'a-com:COM-AAE', type: 'sends', label: 'usage events' }],
     }, { activity: 'mental-model', knownCatalog });
     assert.strictEqual(result.nodes.length, 2);
     assert.strictEqual(result.edges.length, 1);
-    const fuse = result.nodes.find((n) => n.id === 'a-com:COM-049');
-    assert.ok(fuse);
-    assert.strictEqual(fuse.name, 'Fuse');
-    assert.strictEqual(fuse.provenance, 'known');
+    const fusesys = result.nodes.find((n) => n.id === 'a-com:COM-AAE');
+    assert.ok(fusesys);
+    assert.strictEqual(fusesys.name, 'fusesys');
+    assert.strictEqual(fusesys.provenance, 'known');
   });
 });
 

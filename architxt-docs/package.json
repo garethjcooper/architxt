@@ -1,6 +1,6 @@
 {
   "name": "architxt-docs",
-  "version": "0.5.2",
+  "version": "0.5.4",
   "private": true,
   "scripts": {
     "docusaurus": "docusaurus",

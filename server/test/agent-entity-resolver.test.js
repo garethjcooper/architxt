@@ -68,14 +68,14 @@ describe('resolveEntitiesFromText', () => {
   it('resolves explicit [[Name (type:entity_id)]] tags', async () => {
     const type = createEntityTypeRow(db, 'svc');
     const typeId = type.data;
-    createEntityRow(db, typeId, 'SVC-001', 'User Service');
+    createEntityRow(db, typeId, 'SVC-AAC', 'User Service');
 
-    const result = await resolveEntitiesFromText(db, 'We should update [[User Service (svc:SVC-001)]] first.');
+    const result = await resolveEntitiesFromText(db, 'We should update [[User Service (svc:SVC-AAC)]] first.');
     assert.equal(result.success, true);
     assert.equal(result.data.length, 1);
 
     const resolved = result.data[0];
-    assert.equal(resolved.entity_id, 'SVC-001');
+    assert.equal(resolved.entity_id, 'SVC-AAC');
     assert.equal(resolved.name, 'User Service');
     assert.equal(resolved.type_name, 'svc');
     assert.equal(resolved.fromTag, true);
@@ -83,7 +83,7 @@ describe('resolveEntitiesFromText', () => {
 
     const grouped = groupResolvedEntities(result.data);
     assert.equal(grouped.length, 1);
-    assert.equal(grouped[0].canonical_reference, '[[User Service (svc:SVC-001)]]');
+    assert.equal(grouped[0].canonical_reference, '[[User Service (svc:SVC-AAC)]]');
     assert.equal(grouped[0].from_tag, true);
   });
 
@@ -107,9 +107,9 @@ describe('resolveEntitiesFromText', () => {
   it('merges tag and scan matches for the same entity', async () => {
     const type = createEntityTypeRow(db, 'svc');
     const typeId = type.data;
-    createEntityRow(db, typeId, 'SVC-007', 'Order Service');
+    createEntityRow(db, typeId, 'SVC-AAL', 'Order Service');
 
-    const result = await resolveEntitiesFromText(db, 'The [[Order Service (svc:SVC-007)]] and order service both need work.');
+    const result = await resolveEntitiesFromText(db, 'The [[Order Service (svc:SVC-AAL)]] and order service both need work.');
     assert.equal(result.success, true);
 
     const grouped = groupResolvedEntities(result.data);
@@ -121,7 +121,7 @@ describe('resolveEntitiesFromText', () => {
   it('respects per-entity word boundary override', async () => {
     const type = createEntityTypeRow(db, 'svc');
     const typeId = type.data;
-    createEntityRow(db, typeId, 'SVC-009', 'Auth', [], 'insensitive', 'no-boundaries');
+    createEntityRow(db, typeId, 'SVC-AAM', 'Auth', [], 'insensitive', 'no-boundaries');
 
     const result = await resolveEntitiesFromText(db, 'authentication and authorization flow');
     assert.equal(result.success, true);
@@ -129,21 +129,21 @@ describe('resolveEntitiesFromText', () => {
 
     const grouped = groupResolvedEntities(result.data);
     assert.equal(grouped.length, 1);
-    assert.equal(grouped[0].entity_id, 'SVC-009');
+    assert.equal(grouped[0].entity_id, 'SVC-AAM');
   });
 
   it('ignores unknown tags and does not invent entities', async () => {
     const type = createEntityTypeRow(db, 'svc');
     const typeId = type.data;
-    createEntityRow(db, typeId, 'SVC-011', 'Known Service');
+    createEntityRow(db, typeId, 'SVC-AAN', 'Known Service');
 
-    const result = await resolveEntitiesFromText(db, '[[Unknown Service (svc:SVC-999)]] and Known Service are both listed.');
+    const result = await resolveEntitiesFromText(db, '[[Unknown Service (svc:SVC-AAO)]] and Known Service are both listed.');
     assert.equal(result.success, true);
     assert.equal(result.data.length, 1);
 
     const grouped = groupResolvedEntities(result.data);
     assert.equal(grouped.length, 1);
-    assert.equal(grouped[0].entity_id, 'SVC-011');
+    assert.equal(grouped[0].entity_id, 'SVC-AAN');
   });
 
   it('returns validation error for empty text', async () => {
@@ -155,17 +155,17 @@ describe('resolveEntitiesFromText', () => {
   it('resolves exact entity_id tokens in free text', async () => {
     const type = createEntityTypeRow(db, 'com');
     const typeId = type.data;
-    createEntityRow(db, typeId, 'COM-001', 'Billing Component');
+    createEntityRow(db, typeId, 'COM-AAA', 'Billing Component');
 
-    const result = await resolveEntitiesFromText(db, 'Tell me about COM-001 and also SVC-AUD-001.');
+    const result = await resolveEntitiesFromText(db, 'Tell me about COM-AAA and also SVC-AUD-001.');
     assert.equal(result.success, true);
     assert.equal(result.data.length, 1);
 
     const resolved = result.data[0];
-    assert.equal(resolved.entity_id, 'COM-001');
+    assert.equal(resolved.entity_id, 'COM-AAA');
     assert.equal(resolved.name, 'Billing Component');
     assert.equal(resolved.type_name, 'com');
-    assert.equal(resolved.matchedText, 'COM-001');
+    assert.equal(resolved.matchedText, 'COM-AAA');
     assert.equal(resolved.fromTag, false);
   });
 });

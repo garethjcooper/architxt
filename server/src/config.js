@@ -263,17 +263,6 @@ export const config = {
     concurrency: getInt('ARCHITXT_DIAGRAM_CONCURRENCY', 3),
     temperature: parseFloat(getEnv('ARCHITXT_DIAGRAM_TEMPERATURE', '0.0'))
   },
-  agent: {
-    provider: getEnv('ARCHITXT_AGENT_PROVIDER', 'ollama_cloud'),
-    api_key: getEnv('ARCHITXT_AGENT_API_KEY', ''),
-    base_url: getEnv('ARCHITXT_AGENT_BASE_URL', ''),
-    model: getEnv('ARCHITXT_AGENT_MODEL', providers.ollama_cloud.default_model),
-    temperature: parseFloat(getEnv('ARCHITXT_AGENT_TEMPERATURE', '0.2')),
-    timeout_ms: getInt('ARCHITXT_AGENT_TIMEOUT_MS', 300000),
-    classify_intent_max_tokens: getEnv('ARCHITXT_AGENT_CLASSIFY_INTENT_MAX_TOKENS', '') !== ''
-      ? getInt('ARCHITXT_AGENT_CLASSIFY_INTENT_MAX_TOKENS', 0)
-      : 2048,
-  },
   document_denoise_llm: {
     enabled: getEnv('ARCHITXT_DENOISE_LLM_ENABLED', 'true') === 'true',
     provider: getEnv('ARCHITXT_DENOISE_LLM_PROVIDER', 'ollama_cloud'),

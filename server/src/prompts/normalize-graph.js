@@ -66,7 +66,7 @@ export function normalizeGraph(graph, { activity = 'reflect', knownCatalog = new
 
     if (KNOWN_ID_RE.test(id) && !knownCatalog.has(id)) {
       // Only warn when the catalog explicitly does not contain the id; do not
-      // treat valid data-driven type prefixes (e.g. "System:Singleview") as
+      // treat valid data-driven type prefixes (e.g. "System:RatingSys") as
       // suspicious just because the regex is lowercase-only.
       logger.warn('Node id uses known format but is not in catalog', { id });
     }

@@ -21,9 +21,9 @@ describe('handleTemplates narrative fallback', () => {
       tables: [],
       diagrams: [
         {
-          name: 'COM-001 Data Flows',
+          name: 'COM-AAA Data Flows',
           type: 'erDiagram',
-          content: 'erDiagram\n  Singleview }o--|| ICMS : "sends usage/charges to"',
+          content: 'erDiagram\n  RatingSys }o--|| AcmeCore : "sends usage/charges to"',
         },
       ],
     };
@@ -44,7 +44,7 @@ describe('handleTemplates narrative fallback', () => {
     assert.ok(!result.narratives.some((n) => n.narrative.includes('[object Object]')), 'should not stringify the content object');
     assert.ok(!result.narratives.some((n) => n.narrative.includes('"graph"')), 'should not dump raw JSON envelope into narrative');
     assert.equal(result.diagrams.length, 1);
-    assert.equal(result.diagrams[0].name, 'COM-001 Data Flows');
+    assert.equal(result.diagrams[0].name, 'COM-AAA Data Flows');
   });
 
   it('uses narrative text when present', async () => {

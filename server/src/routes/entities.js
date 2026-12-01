@@ -736,7 +736,7 @@ router.get('/', async (req, res) => {
  *               entity_ids:
  *                 type: array
  *                 items: { type: string }
- *                 description: Contextual-graph node ids (e.g. "svc:SVC-005").
+ *                 description: Contextual-graph node ids (e.g. "svc:SVC-AAG").
  *               include_content:
  *                 type: boolean
  *                 default: false

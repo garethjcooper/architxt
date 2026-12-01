@@ -13,12 +13,12 @@ import {
 
 describe('parseAql', () => {
   it('parses a plain query with intent text', () => {
-    const q = parseAql('What is the impact of ICMS on Billing?');
-    assert.equal(q.intentText, 'What is the impact of ICMS on Billing?');
+    const q = parseAql('What is the impact of AcmeCore on Billing?');
+    assert.equal(q.intentText, 'What is the impact of AcmeCore on Billing?');
     assert.deepEqual(q.blocks, []);
     assert.equal(q.errors, undefined);
     const focus = toSectionFocus(q);
-    assert.equal(focus.sectionFocus.narrative, 'What is the impact of ICMS on Billing?');
+    assert.equal(focus.sectionFocus.narrative, 'What is the impact of AcmeCore on Billing?');
   });
 
   it('parses a graph block', () => {
@@ -165,29 +165,29 @@ ERP, Shipping
 
 describe('parseReferences', () => {
   it('finds entity references', () => {
-    const refs = parseEntityReferences('[[ICMS (Company:COM-002)]] and [[Billing]]');
+    const refs = parseEntityReferences('[[AcmeCore (Company:COM-AAB)]] and [[Billing]]');
     assert.equal(refs.length, 2);
     assert.equal(refs[0].kind, 'entity');
-    assert.equal(refs[0].label, 'ICMS');
+    assert.equal(refs[0].label, 'AcmeCore');
     assert.equal(refs[0].type, 'Company');
-    assert.equal(refs[0].id, 'COM-002');
+    assert.equal(refs[0].id, 'COM-AAB');
     assert.equal(refs[1].kind, 'entity');
     assert.equal(refs[1].id, 'Billing');
     assert.equal(refs[1].type, null);
   });
 
   it('finds edge references', () => {
-    const refs = parseEdgeReferences('[[ICMS — depends-on → Billing]]');
+    const refs = parseEdgeReferences('[[AcmeCore — depends-on → Billing]]');
     assert.equal(refs.length, 1);
     assert.equal(refs[0].kind, 'edge');
-    assert.equal(refs[0].from, 'ICMS');
+    assert.equal(refs[0].from, 'AcmeCore');
     assert.equal(refs[0].edgeLabel, 'depends-on');
     assert.equal(refs[0].to, 'Billing');
   });
 
   it('strips reference markup', () => {
-    assert.equal(stripReferences('[[ICMS (Company:COM-002)]]'), 'ICMS');
-    assert.equal(stripReferences('[[ICMS — depends-on → Billing]]'), 'ICMS — depends-on → Billing');
+    assert.equal(stripReferences('[[AcmeCore (Company:COM-AAB)]]'), 'AcmeCore');
+    assert.equal(stripReferences('[[AcmeCore — depends-on → Billing]]'), 'AcmeCore — depends-on → Billing');
   });
 });
 

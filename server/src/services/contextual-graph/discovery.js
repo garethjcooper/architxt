@@ -18,7 +18,7 @@ const logger = createLogger('contextual-graph-discovery');
  *
  * @param {number} serverId
  * @param {string} bankId
- * @param {string} extId - discover model external id, e.g. "discover-svc:SVC-005"
+ * @param {string} extId - discover model external id, e.g. "discover-svc:SVC-AAG"
  * @returns {Promise<{success: boolean, candidates?: Array, error?: string, code?: string}>}
  */
 export async function fetchCandidatesFromModel(serverId, bankId, extId) {
@@ -198,8 +198,8 @@ function buildLookupsFromGraph(nodes) {
     const id = n.cgn_id;
     // Register the node under every lookup key derived from its id, display
     // name, and aliases. This lets legacy model-emitted ids like
-    // `found:mozart-api` resolve to the existing bare `mozart-api` or typed
-    // `svc:mozart-api` node.
+    // `found:demo-api` resolve to the existing bare `demo-api` or typed
+    // `svc:demo-api` node.
     for (const key of modelNodeLookupKeys(id).concat([id])) {
       if (!byKey.has(key)) {
         byKey.set(key, id);

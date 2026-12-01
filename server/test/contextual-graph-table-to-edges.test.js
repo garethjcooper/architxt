@@ -16,8 +16,8 @@ describe('edgeContextTableToGraph', () => {
       name: 'edge-context',
       columns: ['from', 'to', 'type', 'label', 'detail', 'frequency', 'evidence'],
       rows: [
-        ['a-com:COM-001', 'a-com:COM-002', 'sends', 'Usage rating feed', 'Detail one.', '-', ['e1']],
-        ['a-com:COM-002', 'a-com:COM-001', 'sends', 'Postal address data', 'Detail two.', 'nightly', ['e2', 'e3']],
+        ['a-com:COM-AAA', 'a-com:COM-AAB', 'sends', 'Usage rating feed', 'Detail one.', '-', ['e1']],
+        ['a-com:COM-AAB', 'a-com:COM-AAA', 'sends', 'Postal address data', 'Detail two.', 'nightly', ['e2', 'e3']],
       ],
       evidence: [],
     };
@@ -28,8 +28,8 @@ describe('edgeContextTableToGraph', () => {
     assert.equal(edges.length, 2);
 
     assert.deepEqual(edges[0], {
-      from: 'a-com:COM-001',
-      to: 'a-com:COM-002',
+      from: 'a-com:COM-AAA',
+      to: 'a-com:COM-AAB',
       type: 'sends',
       label: 'Usage rating feed',
       detail: 'Detail one.',
@@ -38,8 +38,8 @@ describe('edgeContextTableToGraph', () => {
     });
 
     assert.deepEqual(edges[1], {
-      from: 'a-com:COM-002',
-      to: 'a-com:COM-001',
+      from: 'a-com:COM-AAB',
+      to: 'a-com:COM-AAA',
       type: 'sends',
       label: 'Postal address data',
       detail: 'Detail two.',
@@ -53,7 +53,7 @@ describe('edgeContextTableToGraph', () => {
       name: 'edge-context',
       columns: ['from', 'to', 'type', 'label', 'detail', 'frequency', 'evidence', 'protocol', 'auth', 'encryption', 'format'],
       rows: [
-        ['a-com:COM-001', 'a-com:COM-002', 'sends', 'Usage rating feed', 'Detail one.', '-', ['e1'], '-', '-', '-', 'BLINCL feed'],
+        ['a-com:COM-AAA', 'a-com:COM-AAB', 'sends', 'Usage rating feed', 'Detail one.', '-', ['e1'], '-', '-', '-', 'BLINCL feed'],
       ],
       evidence: [],
     };
@@ -71,7 +71,7 @@ describe('edgeContextTableToGraph', () => {
       name: 'edge-context',
       columns: ['from', 'to', 'type', 'label', 'detail', 'frequency', 'evidence', 'protocol', 'auth', 'encryption'],
       rows: [
-        ['a-com:COM-001', 'a-com:COM-002', 'sends', 'Usage rating feed', 'Detail one.', '-', ['e1'], 'HTTPS', 'OAuth2', 'TLS1.3'],
+        ['a-com:COM-AAA', 'a-com:COM-AAB', 'sends', 'Usage rating feed', 'Detail one.', '-', ['e1'], 'HTTPS', 'OAuth2', 'TLS1.3'],
       ],
       evidence: [],
     };
@@ -91,8 +91,8 @@ describe('edgeContextTableToGraph', () => {
       name: 'edge-context',
       columns: ['from', 'to', 'type', 'label', 'protocol', 'auth', 'encryption'],
       rows: [{
-        from: 'a-com:COM-001',
-        to: 'a-com:COM-002',
+        from: 'a-com:COM-AAA',
+        to: 'a-com:COM-AAB',
         type: 'sends',
         label: 'Usage rating feed',
         protocol: 'gRPC',
@@ -116,14 +116,14 @@ describe('edgeContextTableToGraph', () => {
     const table = {
       name: 'edge-context',
       columns: ['evidence', 'type', 'from', 'to', 'detail', 'label', 'frequency'],
-      rows: [['e1', 'sends', 'a-com:COM-001', 'a-com:COM-002', 'Detail.', 'Label', '-']],
+      rows: [['e1', 'sends', 'a-com:COM-AAA', 'a-com:COM-AAB', 'Detail.', 'Label', '-']],
       evidence: [],
     };
 
     const { edges } = edgeContextTableToGraph(table);
     assert.equal(edges.length, 1);
-    assert.equal(edges[0].from, 'a-com:COM-001');
-    assert.equal(edges[0].to, 'a-com:COM-002');
+    assert.equal(edges[0].from, 'a-com:COM-AAA');
+    assert.equal(edges[0].to, 'a-com:COM-AAB');
     assert.equal(edges[0].type, 'sends');
     assert.equal(edges[0].label, 'Label');
     assert.equal(edges[0].detail, 'Detail.');
@@ -135,7 +135,7 @@ describe('edgeContextTableToGraph', () => {
     const table = {
       name: 'edge-context',
       columns: ['from', 'label'],
-      rows: [['a-com:COM-001', 'foo']],
+      rows: [['a-com:COM-AAA', 'foo']],
       evidence: [],
     };
 
@@ -149,10 +149,10 @@ describe('edgeContextTableToGraph', () => {
       name: 'edge-context',
       columns: ['from', 'to', 'type', 'label', 'detail', 'frequency', 'evidence'],
       rows: [
-        ['a-com:COM-001', 'a-com:COM-002', 'sends', 'OK', 'ok', '-', []],
-        ['', 'a-com:COM-002', 'sends', 'Bad from', 'bad', '-', []],
-        ['a-com:COM-001', '', 'sends', 'Bad to', 'bad', '-', []],
-        ['a-com:COM-001', 'a-com:COM-002', '', 'Bad type', 'bad', '-', []],
+        ['a-com:COM-AAA', 'a-com:COM-AAB', 'sends', 'OK', 'ok', '-', []],
+        ['', 'a-com:COM-AAB', 'sends', 'Bad from', 'bad', '-', []],
+        ['a-com:COM-AAA', '', 'sends', 'Bad to', 'bad', '-', []],
+        ['a-com:COM-AAA', 'a-com:COM-AAB', '', 'Bad type', 'bad', '-', []],
       ],
       evidence: [],
     };
@@ -167,7 +167,7 @@ describe('edgeContextTableToGraph', () => {
     const table = {
       name: 'edge-context',
       columns: ['from', 'to', 'type', 'label', 'detail', 'frequency', 'evidence'],
-      rows: [['a-com:COM-001', 'a-com:COM-002', 'sends', 'L', 'D', '-', 'e1']],
+      rows: [['a-com:COM-AAA', 'a-com:COM-AAB', 'sends', 'L', 'D', '-', 'e1']],
       evidence: [],
     };
 
@@ -180,8 +180,8 @@ describe('edgeContextTableToGraph', () => {
       name: 'edge-context',
       columns: ['from', 'to', 'type', 'label', 'detail', 'frequency', 'evidence'],
       rows: [{
-        from: 'a-com:COM-001',
-        to: 'a-com:COM-002',
+        from: 'a-com:COM-AAA',
+        to: 'a-com:COM-AAB',
         type: 'sends',
         label: 'L',
         detail: 'D',
@@ -204,7 +204,7 @@ describe('edgeContextTableToGraph', () => {
       name: 'edge-context',
       columns: ['from', 'to', 'type', 'label', 'detail', 'frequency', 'evidence', 'reliability', 'intermediaries'],
       rows: [[
-        'a-com:COM-001', 'a-com:COM-002', 'sends', 'L', 'D', '-', ['e1'],
+        'a-com:COM-AAA', 'a-com:COM-AAB', 'sends', 'L', 'D', '-', ['e1'],
         'at-least-once', ['mq-bridge'],
       ]],
       evidence: [],
@@ -226,7 +226,7 @@ describe('deriveEdgeContextEdges', () => {
       tables: [{
         name: 'edge-context',
         columns: ['from', 'to', 'type', 'label', 'detail', 'frequency', 'evidence'],
-        rows: [['a-com:COM-001', 'a-com:COM-002', 'sends', 'L', 'D', '-', ['e1']]],
+        rows: [['a-com:COM-AAA', 'a-com:COM-AAB', 'sends', 'L', 'D', '-', ['e1']]],
         evidence: [],
       }],
       graph: { nodes: [], edges: [{ from: 'x', to: 'y', type: 'calls', label: 'ignored' }] },
@@ -235,7 +235,7 @@ describe('deriveEdgeContextEdges', () => {
     const result = deriveEdgeContextEdges(output);
     assert.equal(result.source, 'table');
     assert.equal(result.edges.length, 1);
-    assert.equal(result.edges[0].from, 'a-com:COM-001');
+    assert.equal(result.edges[0].from, 'a-com:COM-AAA');
   });
 
   it('falls back to graph edges when no tables exist', () => {
@@ -243,7 +243,7 @@ describe('deriveEdgeContextEdges', () => {
       tables: [],
       graph: {
         nodes: [],
-        edges: [{ from: 'a-com:COM-001', to: 'a-com:COM-002', type: 'calls', label: 'L', detail: 'D', evidence: ['e1'], properties: {} }],
+        edges: [{ from: 'a-com:COM-AAA', to: 'a-com:COM-AAB', type: 'calls', label: 'L', detail: 'D', evidence: ['e1'], properties: {} }],
       },
     };
 

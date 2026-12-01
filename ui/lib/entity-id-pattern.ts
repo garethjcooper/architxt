@@ -27,7 +27,7 @@ export function buildEntityIdPattern(type: EntityType): RegExp | null {
 
 /**
  * Render a human-readable preview of the entity id pattern for a type.
- * e.g. { prefix: 'COM', separator: '-', digits: 3 } → 'COM-000'
+ * e.g. { prefix: 'COM', separator: '-', digits: 3 } → 'COM-ABD'
  */
 export function formatEntityIdPattern(type: EntityType): string {
   if (!type.uses_entity_id_pattern) return '';

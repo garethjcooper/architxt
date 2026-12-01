@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import { Loader2 } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { serversApi } from '@/lib/api/client';
@@ -17,6 +18,8 @@ interface Server {
   api_key: string | null;
   api_version: string | null;
   contextual_graph_banks: { bank_id: string; mode: 'manual' | 'auto'; refresh_interval?: string }[];
+  mcp_default: number;
+  mcp_default_bank: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -38,12 +41,16 @@ export function ViewServerDialog({
   const [name, setName] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [mcpDefault, setMcpDefault] = useState(false);
+  const [mcpDefaultBank, setMcpDefaultBank] = useState('');
 
   useEffect(() => {
     if (server) {
       setName(server.name || '');
       setBaseUrl(server.base_url || '');
       setApiKey(server.api_key || '');
+      setMcpDefault(!!server.mcp_default);
+      setMcpDefaultBank(server.mcp_default_bank || '');
     }
   }, [server, open]);
 
@@ -52,7 +59,9 @@ export function ViewServerDialog({
   const hasChanges =
     name !== (server.name || '') ||
     baseUrl !== (server.base_url || '') ||
-    apiKey !== (server.api_key || '');
+    apiKey !== (server.api_key || '') ||
+    mcpDefault !== !!server.mcp_default ||
+    mcpDefaultBank !== (server.mcp_default_bank || '');
 
   const handleSave = async () => {
     setIsSaving(true);
@@ -67,6 +76,12 @@ export function ViewServerDialog({
       }
       if (apiKey !== (server.api_key || '')) {
         updates.api_key = apiKey || null;
+      }
+      if (mcpDefault !== !!server.mcp_default) {
+        updates.mcp_default = mcpDefault;
+      }
+      if (mcpDefaultBank !== (server.mcp_default_bank || '')) {
+        updates.mcp_default_bank = mcpDefaultBank || null;
       }
 
       if (Object.keys(updates).length > 0) {
@@ -135,6 +150,38 @@ export function ViewServerDialog({
                 placeholder="Enter API key (hidden)"
                 className="!rounded-lg !border !border-border-strong !bg-transparent !text-foreground-default !placeholder:text-foreground-subtle focus:!border-focus-ring focus:!ring-2 focus:!ring-focus-ring-subtle"
               />
+            </div>
+
+            {/* MCP Default */}
+            <div className="space-y-2 pt-2 border-t border-border-default">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="mcp-default" className="text-xs uppercase text-foreground-subtle font-medium">
+                  MCP Default Server
+                </Label>
+                <Switch
+                  id="mcp-default"
+                  checked={mcpDefault}
+                  onCheckedChange={setMcpDefault}
+                  size="sm"
+                />
+              </div>
+              <p className="text-[11px] text-foreground-faint">
+                When enabled, MCP tools (recall, query, etc.) use this server when no server_id is given.
+              </p>
+              {mcpDefault && (
+                <div className="space-y-2 pt-1">
+                  <Label htmlFor="mcp-default-bank" className="text-xs uppercase text-foreground-subtle font-medium">
+                    MCP Default Bank
+                  </Label>
+                  <Input
+                    id="mcp-default-bank"
+                    value={mcpDefaultBank}
+                    onChange={(e) => setMcpDefaultBank(e.target.value)}
+                    placeholder="Bank name used when bank_id is omitted"
+                    className="!rounded-lg !border !border-border-strong !bg-transparent !text-foreground-default !placeholder:text-foreground-subtle focus:!border-focus-ring focus:!ring-2 focus:!ring-focus-ring-subtle"
+                  />
+                </div>
+              )}
             </div>
           </div>
 

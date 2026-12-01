@@ -3,8 +3,8 @@
  *
  * The old >>Verb<< intent marker concept has been removed. The query text itself
  * now conveys intent, and the only inline tokens are entity and edge references:
- *   [[Label (id)]]                e.g. [[ICMS (COM-002)]]
- *   [[src — label → target]]      e.g. [[ICMS — depends-on → Billing]]
+ *   [[Label (id)]]                e.g. [[AcmeCore (COM-AAB)]]
+ *   [[src — label → target]]      e.g. [[AcmeCore — depends-on → Billing]]
  */
 
 export const GOALS = [

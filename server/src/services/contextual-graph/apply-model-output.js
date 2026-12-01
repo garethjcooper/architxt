@@ -153,6 +153,16 @@ function applyEdgeContext(db, serverId, bankId, model, output, timestamp) {
 
   const modelRef = buildModelRef(model, output.raw, timestamp);
 
+  // Only skeleton-imported (Hindsight-provenance) nodes are in scope: an
+  // emitted edge whose endpoints are not both in the imported skeleton can
+  // never be anchored to a canonical hindsight-* edge, so it is skipped and
+  // reported rather than persisted.
+  const skeletonNodeIds = new Set(
+    allNodes
+      .filter((n) => n.cgn_properties?.provenance?.source === 'hindsight')
+      .map((n) => n.cgn_id),
+  );
+
   // Compute the set of node ids that are actually used as edge endpoints in the
   // model output. The contract requires every emitted node to be an endpoint.
   const endpointModelIds = new Set();
@@ -218,7 +228,7 @@ function applyEdgeContext(db, serverId, bankId, model, output, timestamp) {
   // Ensure endpoint nodes emitted by the model exist in the working graph.
   // If a node is missing, create it from the model output so asserted edges have endpoints.
   // We always normalize model-emitted ids through buildNodeId so a bare
-  // "mozart-api" resolves to an existing "svc:mozart-api" or "uncanonical:mozart-api"
+  // "demo-api" resolves to an existing "svc:demo-api" or "uncanonical:demo-api"
   // node instead of creating a new duplicate.
   let createdNodes = 0;
   const idRemap = new Map();
@@ -230,6 +240,12 @@ function applyEdgeContext(db, serverId, bankId, model, output, timestamp) {
     const resolvedId = resolveModelNodeId(node.id, existingNodeIds, nodeIdByModelId);
     idRemap.set(node.id, resolvedId);
     if (existingNodeIds.has(resolvedId)) continue;
+    // Do not materialize nodes that are outside the skeleton-imported set:
+    // they could never anchor to a canonical hindsight-* edge via any edge.
+    if (!skeletonNodeIds.has(resolvedId)) {
+      warnings.push(`Ignoring out-of-scope node emitted by edge-ctx model: ${node.id}`);
+      continue;
+    }
     const properties = {
       display_name: node.name,
       type: node.type,
@@ -250,7 +266,7 @@ function applyEdgeContext(db, serverId, bankId, model, output, timestamp) {
 
   // Merge the edge-context model_ref into existing nodes that the model
   // resolved to, so the provenance chain is complete even when the model only
-  // emitted a bare name such as "mozart-api" that matched an existing node.
+  // emitted a bare name such as "demo-api" that matched an existing node.
   for (const [modelId, resolvedId] of idRemap.entries()) {
     if (modelId === resolvedId) continue;
     const existingResult = getNode(db, serverId, bankId, resolvedId);
@@ -269,6 +285,7 @@ function applyEdgeContext(db, serverId, bankId, model, output, timestamp) {
 
   const appliedEdges = [];
   const touchedEdgeIds = new Set();
+  let skippedOutOfScope = 0;
 
   for (const modelEdge of effective.edges) {
     if (!modelEdge.from || !modelEdge.to || !modelEdge.type) {
@@ -278,6 +295,14 @@ function applyEdgeContext(db, serverId, bankId, model, output, timestamp) {
 
     const fromId = idRemap.get(modelEdge.from) || resolveModelNodeId(modelEdge.from, existingNodeIds, nodeIdByModelId);
     const toId = idRemap.get(modelEdge.to) || resolveModelNodeId(modelEdge.to, existingNodeIds, nodeIdByModelId);
+
+    // Both endpoints must be skeleton-imported nodes; otherwise the edge
+    // cannot be anchored to a canonical hindsight-* edge — skip and report.
+    if (!skeletonNodeIds.has(fromId) || !skeletonNodeIds.has(toId)) {
+      skippedOutOfScope += 1;
+      warnings.push(`Skipping out-of-scope edge ${modelEdge.from}->${modelEdge.to}: endpoint not in skeleton-imported nodes`);
+      continue;
+    }
 
     // Compute the deterministic edge id first. Different labels/details produce
     // different ids, so parallel edges (e.g. "rated Jasper records" and
@@ -352,20 +377,21 @@ function applyEdgeContext(db, serverId, bankId, model, output, timestamp) {
   logger.debug('applyEdgeContext result', {
     extId: model.mm_ext_id,
     appliedEdges: appliedEdges.length,
+    skippedOutOfScope,
     createdNodes,
     deletedNodes,
     warnings,
   });
 
-  return { success: true, applied: { edgeIds: appliedEdges, createdNodes, deletedNodes }, warnings };
+  return { success: true, applied: { edgeIds: appliedEdges, createdNodes, deletedNodes, skippedOutOfScope }, warnings };
 }
 
 /**
  * Build a map from normalized model-emitted node ids to the actual existing
  * working-graph node id that best represents the same entity. This lets a bare
- * "mozart-api" emitted by a model resolve to an existing "svc:mozart-api" or
- * "uncanonical:mozart-api" node, and lets a discovery alias like
- * "found:mozart-api" resolve to the same existing node.
+ * "demo-api" emitted by a model resolve to an existing "svc:demo-api" or
+ * "uncanonical:demo-api" node, and lets a discovery alias like
+ * "found:demo-api" resolve to the same existing node.
  *
  * @param {Array} allNodes
  * @returns {Map<string, string>}

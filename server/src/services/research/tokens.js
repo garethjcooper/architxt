@@ -2,8 +2,8 @@
  * Query token extraction for the research discovery pipeline.
  *
  * Mirrors the frontend token language:
- *   [[Label (id)]]                e.g. [[ICMS (COM-002)]]
- *   [[src — label → target]]      e.g. [[ICMS — depends-on → Billing]]
+ *   [[Label (id)]]                e.g. [[AcmeCore (COM-AAB)]]
+ *   [[src — label → target]]      e.g. [[AcmeCore — depends-on → Billing]]
  */
 
 // [[Label (id)]]

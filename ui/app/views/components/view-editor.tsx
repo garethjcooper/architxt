@@ -23,7 +23,7 @@ import {
   MarkerType,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { StickyNote, Trash2, Sparkles, Clock } from 'lucide-react';
+import { Trash2, Sparkles, Clock } from 'lucide-react';
 import ELK from 'elkjs/lib/elk.bundled.js';
 import { EdgeRoutingController, type EdgeRoutingControllerRef } from './edge-routing-controller';
 import { resolveCollisions } from 'reactflow-edge-routing';
@@ -49,8 +49,6 @@ interface NodeDataBase {
   showHandles?: boolean;
 }
 
-interface NoteNodeData extends NodeDataBase {}
-
 
 function MultiHandle({ type, colorClass, enabled = true }: { type: 'source' | 'target'; colorClass: string; enabled?: boolean }) {
   return (
@@ -75,125 +73,6 @@ function MultiHandle({ type, colorClass, enabled = true }: { type: 'source' | 't
 function stripEntityPrefix(id: string): string {
   return id.startsWith('entity-') ? id.slice('entity-'.length) : id;
 }
-
-const NoteNode = memo(function NoteNode({
-  data,
-  selected,
-}: {
-  data: NoteNodeData;
-  selected?: boolean;
-}) {
-  const { node, onChange, showHandles } = data;
-  const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(node.text || '');
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    if (editing && textareaRef.current) {
-      textareaRef.current.focus();
-      textareaRef.current.select();
-    }
-  }, [editing]);
-
-  const commit = () => {
-    setEditing(false);
-    const trimmed = text.trim();
-    if (onChange && trimmed !== (node.text || '')) {
-      onChange(node.id, trimmed);
-    }
-  };
-
-  if (editing) {
-    return (
-      <textarea
-        ref={textareaRef}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            commit();
-          }
-          if (e.key === 'Escape') {
-            setText(node.text || '');
-            setEditing(false);
-          }
-        }}
-        className="rounded-md border border-accent-primary-bd bg-surface-panel px-2 py-1.5 text-sm min-w-[120px] max-w-[240px] min-h-[40px] resize-none outline-none"
-        style={{ color: 'var(--foreground-default)' }}
-        onClick={(e) => e.stopPropagation()}
-      />
-    );
-  }
-
-  return (
-    <div
-      className={`rounded-md border px-3 py-2 text-sm max-w-[240px] min-w-[80px] whitespace-pre-wrap cursor-text relative ${
-        selected
-          ? 'border-accent-primary-bd bg-surface-card'
-          : 'border-border-default bg-surface-panel'
-      } ${status === 'removed' ? 'opacity-60 border-dashed' : ''} ${status === 'added' ? 'animate-pulse' : ''}`}
-      style={{
-        color: 'var(--foreground-default)',
-        borderColor: selected ? 'var(--accent-primary-bd)' : 'var(--border-default)',
-      }}
-      onDoubleClick={() => {
-        setText(node.text || '');
-        setEditing(true);
-      }}
-    >
-      <MultiHandle type="target" colorClass="!bg-accent-primary" enabled={showHandles !== false} />
-      <MultiHandle type="source" colorClass="!bg-accent-primary" enabled={showHandles !== false} />
-      {node.text || 'Note'}
-    </div>
-  );
-});
-
-const GroupNode = memo(function GroupNode({ data, selected }: { data: { node: ViewNode; showHandles?: boolean }; selected?: boolean }) {
-  const { node, showHandles } = data;
-  return (
-    <div
-      className={`rounded-lg border-2 px-4 py-3 text-sm min-w-[160px] min-h-[100px] relative ${
-        selected ? 'border-accent-primary-bd' : ''
-      }`}
-      style={{
-        color: 'var(--foreground-default)',
-        backgroundColor: 'var(--surface-inset)',
-        borderStyle: 'dashed',
-        borderColor: selected ? 'var(--accent-primary-bd)' : 'var(--border-default)',
-      }}
-    >
-      <MultiHandle type="target" colorClass="!bg-foreground-subtle" enabled={showHandles !== false} />
-      <MultiHandle type="source" colorClass="!bg-foreground-subtle" enabled={showHandles !== false} />
-      <span className="text-xs font-medium text-foreground-subtle">{node.label || 'Group'}</span>
-    </div>
-  );
-});
-
-const ShapeNode = memo(function ShapeNode({ data, selected }: { data: { node: ViewNode; showHandles?: boolean }; selected?: boolean }) {
-  const shape = data.node.shape || 'rectangle';
-  const label = data.node.label || 'Shape';
-  const showHandles = data.showHandles;
-  return (
-    <div
-      className={`flex items-center justify-center text-xs font-medium text-foreground-default relative ${
-        shape === 'circle' ? 'rounded-full w-16 h-16' : 'rounded-md w-20 h-12'
-      }`}
-      style={{
-        backgroundColor: data.node.style?.backgroundColor || 'var(--surface-card)',
-        borderWidth: 2,
-        borderStyle: 'solid',
-        borderColor: selected ? 'var(--accent-primary-bd)' : data.node.style?.borderColor || 'var(--border-default)',
-      }}
-    >
-      <MultiHandle type="target" colorClass="!bg-foreground-subtle" enabled={showHandles !== false} />
-      &nbsp;
-      <MultiHandle type="source" colorClass="!bg-foreground-subtle" enabled={showHandles !== false} />
-      {label}
-    </div>
-  );
-});
 
 interface EntityNodeData {
   node: ViewNode;
@@ -328,15 +207,12 @@ function isEqualHistory(a: HistoryEntry, b: HistoryEntry): boolean {
 }
 
 export interface ViewEditorHandle {
-  addNote: () => void;
-  deleteSelectedNotes: () => void;
   getSelectedItem: () => { kind: 'node' | 'edge'; id: string } | null;
   runAutoLayout: () => void;
   undo: () => void;
   redo: () => void;
   toggleTimeline: () => void;
   clearTimeline: () => Promise<void>;
-  canDeleteNotes: boolean;
   autoLayouting: boolean;
   canUndo: boolean;
   canRedo: boolean;
@@ -579,9 +455,6 @@ const ViewEditorInner = forwardRef<ViewEditorHandle, ViewEditorProps>(function V
   const [autoLayouting, setAutoLayouting] = useState(false);
   const nodeTypes = useMemo(
     () => ({
-      note: NoteNode,
-      group: GroupNode,
-      shape: ShapeNode,
       entity: EntityNode,
     }),
     []
@@ -883,48 +756,6 @@ const ViewEditorInner = forwardRef<ViewEditorHandle, ViewEditorProps>(function V
     [onChange, view, layoutOptions, routingTunables, nodeTunables, showEdgeLabels, showNodeIds, showHandles, showNodeColorBar, backgroundVariant, topK]
   );
 
-  const addNode = useCallback(
-    (type: 'note' | 'group' | 'shape') => {
-      const id = `${type}-${uuidv4()}`;
-      const offset = nodes.length * 20;
-      const position = { x: 120 + offset, y: 100 + offset };
-
-      const viewNode: ViewNode =
-        type === 'note'
-          ? { id, type: 'note', text: 'New note' }
-          : type === 'group'
-          ? { id, type: 'group', label: 'Group' }
-          : { id, type: 'shape', label: 'Shape', shape: 'rectangle' };
-
-      const newNode: Node = {
-        id,
-        type,
-        position,
-        data: { node: viewNode },
-      };
-
-      const next = [...nodes, newNode];
-      setNodes(next);
-      pushHistory(buildHistoryEntry(next, edges));
-      emitGraph(next, edges);
-    },
-    [nodes, edges, setNodes, emitGraph, buildHistoryEntry, pushHistory]
-  );
-
-  const handleNoteTextChange = useCallback(
-    (id: string, text: string) => {
-      const next = nodes.map((n) => {
-        if (n.id !== id) return n;
-        const data = n.data as { node: ViewNode };
-        return { ...n, data: { ...data, node: { ...data.node, text } } };
-      });
-      setNodes(next);
-      pushHistory(buildHistoryEntry(next, edges));
-      emitGraph(next, edges);
-    },
-    [nodes, edges, setNodes, emitGraph, buildHistoryEntry, pushHistory]
-  );
-
   const onConnect = useCallback(
     (connection: Connection) => {
       const id = `edge-${uuidv4()}`;
@@ -1071,11 +902,6 @@ const ViewEditorInner = forwardRef<ViewEditorHandle, ViewEditorProps>(function V
     [handleNodeDragStop]
   );
 
-  const selectedElementsCount = useMemo(
-    () => nodes.filter((n) => n.selected).length + edges.filter((e) => e.selected).length,
-    [nodes, edges]
-  );
-
   const toggleTimeline = useCallback(() => {
     setShowTimeline((prev) => !prev);
     initialFitDone.current = false;
@@ -1105,8 +931,6 @@ const ViewEditorInner = forwardRef<ViewEditorHandle, ViewEditorProps>(function V
   useImperativeHandle(
     ref,
     (): ViewEditorHandle => ({
-      addNote: () => addNode('note'),
-      deleteSelectedNotes: deleteSelection,
       getSelectedItem: () => {
         const selectedNode = nodes.find((n) => n.selected);
         if (selectedNode) return { kind: 'node', id: selectedNode.id };
@@ -1121,9 +945,6 @@ const ViewEditorInner = forwardRef<ViewEditorHandle, ViewEditorProps>(function V
       redo,
       toggleTimeline,
       clearTimeline,
-      get canDeleteNotes() {
-        return selectedElementsCount > 0;
-      },
       get autoLayouting() {
         return autoLayouting;
       },
@@ -1137,12 +958,10 @@ const ViewEditorInner = forwardRef<ViewEditorHandle, ViewEditorProps>(function V
       getEdges: () => edges,
     }),
     [
-      addNode,
       deleteSelection,
       nodes,
       edges,
       runAutoLayout,
-      selectedElementsCount,
       autoLayouting,
       undo,
       redo,
@@ -1281,17 +1100,6 @@ const ViewEditorInner = forwardRef<ViewEditorHandle, ViewEditorProps>(function V
     return () => window.removeEventListener('keydown', handler);
   }, [deleteSelection, undo, redo]);
 
-  const nodesWithHandlers = useMemo(() => {
-    return nodes.map((n) => {
-      if (n.type === 'note') {
-        return {
-          ...n,
-          data: { ...n.data, onChange: handleNoteTextChange },
-        };
-      }
-      return n;
-    });
-  }, [nodes, handleNoteTextChange]);
 
   return (
     <div className="flex flex-col flex-1 min-h-0 h-full">
@@ -1304,7 +1112,7 @@ const ViewEditorInner = forwardRef<ViewEditorHandle, ViewEditorProps>(function V
           )}
           <EdgeRoutingController nodes={nodes} edges={edges} options={routingOptions} ref={edgeRoutingRef} />
           <ReactFlow
-            nodes={nodesWithHandlers}
+            nodes={nodes}
             edges={edges}
             defaultEdgeOptions={defaultEdgeOptions}
             onNodesChange={(changes) => {

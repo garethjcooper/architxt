@@ -76,7 +76,7 @@ function edgeTypeLabel(edge: MermaidEdgeInput, nodeById: Map<string, ViewNode>):
   const base = edge.label || edge.edge_type;
   // For canonical-only hindsight edges that have no human-readable label,
   // fall back to the resolved source/target node labels so the diagram reads
-  // like "ICMS -> FUSE" instead of the raw edge id.
+  // like "AcmeCore -> FUSESYS" instead of the raw edge id.
   const needsFallback =
     count === 1 &&
     (!base || edge.canonicalOnly || edge.edge_type === 'hindsight' || (edge.id && edge.id.startsWith('hindsight-')));

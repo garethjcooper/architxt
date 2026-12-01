@@ -116,6 +116,7 @@ export function mentalModelContentToStepSummary(name: string, raw: HindsightCont
     parent_step_id: null,
     intent_text: name,
     title: null,
+    description: null,
     raw_query: null,
     action_type: 'curated_page',
     parameters: null,

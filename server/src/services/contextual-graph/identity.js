@@ -155,7 +155,7 @@ export async function resolveHindsightNode(db, serverId, bankId, lookups, { labe
 }
 
 /**
- * Extract a type prefix from a Hindsight label such as "svc:SVC-005".
+ * Extract a type prefix from a Hindsight label such as "svc:SVC-AAG".
  * Returns null if there is no prefix.
  *
  * @param {string} label
@@ -183,13 +183,13 @@ export function stripDiscoveryPrefix(label) {
  * Normalize a model-emitted node id to a working-graph node id, preserving an
  * explicit type prefix when present. This is intentionally looser than the full
  * `buildNodeId` resolution used during Hindsight skeleton import because models
- * may emit bare names (e.g. "mozart-api") that should resolve to an existing
- * "svc:mozart-api" or bare "mozart-api" node.
+ * may emit bare names (e.g. "demo-api") that should resolve to an existing
+ * "svc:demo-api" or bare "demo-api" node.
  *
  * `found:` and `candidate:` prefixes are stripped for matching; they are
  * transient discovery markers, not distinct identity namespaces. A
- * `found:mozart-api` emitted by a legacy model should resolve to an existing
- * bare "mozart-api" node rather than creating a duplicate.
+ * `found:demo-api` emitted by a legacy model should resolve to an existing
+ * bare "demo-api" node rather than creating a duplicate.
  *
  * @param {string} label
  * @returns {string}
@@ -223,8 +223,8 @@ export function modelNodeLookupKeys(label) {
   const typeLabel = extractTypeLabel(bare);
   if (!typeLabel) {
     // For backward compatibility with legacy model outputs, also register the
-    // bare slug so a `found:mozart-api` input can match an existing bare
-    // "mozart-api" node.
+    // bare slug so a `found:demo-api` input can match an existing bare
+    // "demo-api" node.
     keys.add(normalizeNodeId(bare));
   }
 

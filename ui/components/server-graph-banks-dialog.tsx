@@ -133,7 +133,10 @@ export function ServerGraphBanksDialog({
           mode: 'manual' as const,
           restriction: {
             deploy: {
-              allowed_model_types: Object.values(LEGACY_MODEL_TYPE_TO_ROLE),
+              // Discovery is opt-in: seed all roles except sys_discovery_context.
+              allowed_model_types: Object.values(LEGACY_MODEL_TYPE_TO_ROLE).filter(
+                (r) => r !== 'sys_discovery_context',
+              ),
             },
           },
         },

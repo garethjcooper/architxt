@@ -125,9 +125,15 @@ export async function handleRecall(serverId, bankId, query, options = {}) {
 
   const results = result.data?.results || [];
   const table = resultsToMarkdownTable(results);
-  const facts = sourceFactsToMarkdown(extractSourceFacts(result.data));
+  const includeSourceFacts = options.include_source_facts !== false;
+  const facts = includeSourceFacts ? sourceFactsToMarkdown(extractSourceFacts(result.data)) : '';
 
-  let narrative = `# Results - ${query}\n\n${table}`;
+  // Per the unified-envelope contract, the section title lives in
+  // `narrative_name` and the body stays content-only — the UI synthesizes the
+  // `## Narrative: <name>` icon heading from the name. Embedding the title as
+  // a markdown heading in the body would instead be inferred as the name and
+  // render without the narrative icon.
+  let narrative = table;
   if (facts) {
     narrative += `\n\n# Source Facts - ${query}\n${facts}`;
   }
@@ -135,12 +141,24 @@ export async function handleRecall(serverId, bankId, query, options = {}) {
   const requestPayloadChars = JSON.stringify(body).length;
   const durationMs = Math.round(performance.now() - start);
 
+  // Per-result memory ids, aligned with the rows of the results markdown table,
+  // so callers can attribute only the memories they actually used (e.g. the
+  // first row) instead of the whole recall result set.
+  const memories = results.map((r) => {
+    const memory = r.memory || r;
+    return {
+      id: memory.id ?? null,
+      when: formatMentionedAt(memory.mentioned_at),
+    };
+  });
+
   return {
     success: true,
-    narratives: [{ narrative_name: '', narrative, evidence: [] }],
+    narratives: [{ narrative_name: `Results - ${query}`, narrative, evidence: [] }],
     graph: { nodes: [], edges: [] },
     tables: [],
     diagrams: [],
+    memories,
     calls_used: ['recall'],
     calls: [{
       tool: 'recall',

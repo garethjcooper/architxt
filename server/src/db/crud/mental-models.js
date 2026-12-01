@@ -149,6 +149,9 @@ const PLACEHOLDER_PATTERN = new RegExp(
 
 const VALID_REFRESH_MODES = new Set(['full', 'delta']);
 const VALID_TAGS_MATCH_MODES = new Set(['all_strict', 'any_strict', 'all', 'any', 'exact']);
+const VALID_BUDGETS = new Set(['low', 'mid', 'high']);
+export const VALID_FACT_TYPES = new Set(['world', 'experience', 'observation']);
+export const DEFAULT_BUDGET = 'mid';
 export const VALID_RETURNS = new Set(['generic']);
 export const VALID_CONCATENATIONS = new Set(['merge', 'compile']);
 export const STANDARD_DIMENSIONS = ['none', 'interface', 'summary', 'interface-found', 'capability', 'contextual-graph'];
@@ -220,6 +223,48 @@ export function normaliseMaxTokens(value) {
     throw new Error(`max_tokens must be an integer`);
   }
   return truncated;
+}
+
+/**
+ * Validate and normalise a budget value ('low' | 'mid' | 'high').
+ * Returns the budget or null; throws for invalid non-null values.
+ */
+export function normaliseBudget(value) {
+  if (value === null || value === undefined || value === '') return null;
+  if (!VALID_BUDGETS.has(value)) {
+    throw new Error(`Invalid budget: ${JSON.stringify(value)} (expected low|mid|high)`);
+  }
+  return value;
+}
+
+/**
+ * Validate and normalise a fact_types array. Only world/experience/observation
+ * are accepted; returns the deduped array as a JSON string, an empty-string
+ * JSON ('[]') for an empty array, or null for null/undefined.
+ */
+export function normaliseFactTypes(value) {
+  if (value === null || value === undefined) return null;
+  if (!Array.isArray(value)) throw new Error(`Invalid fact_types: ${JSON.stringify(value)} (expected array)`);
+  const seen = new Set();
+  const out = [];
+  for (const t of value) {
+    if (!VALID_FACT_TYPES.has(t)) {
+      throw new Error(`Invalid fact_type: ${JSON.stringify(t)} (expected world|experience|observation)`);
+    }
+    if (!seen.has(t)) { seen.add(t); out.push(t); }
+  }
+  return JSON.stringify(out);
+}
+
+/** Parse a stored mm_fact_types JSON column back to an array (or null). */
+export function parseFactTypes(value) {
+  if (value === null || value === undefined || value === '') return null;
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 export function normaliseReturns(value) {
@@ -408,6 +453,8 @@ export function deriveMentalModels(template, context = {}, { includeSystemTempla
     exclude_all_mental_models: template.exclude_all_mental_models,
     exclude_mental_model_list: template.exclude_mental_model_list,
     max_tokens: normaliseMaxTokens(template.max_tokens),
+    budget: normaliseBudget(template.budget) ?? DEFAULT_BUDGET,
+    fact_types: template.fact_types ?? ['observation'],
     tags_match_mode: normaliseTagsMatchMode(template.tags_match_mode),
     is_template: template.is_template,
     template_role: template.template_role || null,
@@ -429,6 +476,8 @@ export function deriveMentalModels(template, context = {}, { includeSystemTempla
       refresh_after_consolidation: overrides.refresh_after_consolidation ?? template.refresh_after_consolidation,
       exclude_all_mental_models: overrides.exclude_all_mental_models ?? template.exclude_all_mental_models,
       max_tokens: overrides.max_tokens ?? normaliseMaxTokens(template.max_tokens),
+      budget: normaliseBudget(template.budget) ?? DEFAULT_BUDGET,
+      fact_types: template.fact_types ?? ['observation'],
       tags_match_mode: normaliseTagsMatchMode(template.tags_match_mode),
       derived_entity: entity,
       is_derived: true,
@@ -727,7 +776,7 @@ export const createMentalModel = (db, data) => dbExec(() => {
     throw err;
   }
 
-  const cols = ['mm_ext_id', 'mm_name', 'mm_source_query', 'mm_refresh_after_consolidation', 'mm_refresh_mode', 'mm_exclude_all_mental_models', 'mm_exclude_mental_model_list', 'mm_tags_match_mode', 'mm_is_template', 'mm_max_tokens', 'mm_template_role'];
+  const cols = ['mm_ext_id', 'mm_name', 'mm_source_query', 'mm_refresh_after_consolidation', 'mm_refresh_mode', 'mm_exclude_all_mental_models', 'mm_exclude_mental_model_list', 'mm_tags_match_mode', 'mm_is_template', 'mm_max_tokens', 'mm_budget', 'mm_fact_types', 'mm_template_role', 'mm_viewp_description'];
   const presentCols = cols.filter(c => data[c] !== undefined && data[c] !== null);
   const placeholders = presentCols.map(() => '?').join(',');
   const values = presentCols.map(c => data[c]);
@@ -741,7 +790,7 @@ export const createMentalModel = (db, data) => dbExec(() => {
  * Update mental model. Only present fields are updated.
  */
 export const updateMentalModel = (db, id, data) => dbExec(() => {
-  const cols = ['mm_ext_id', 'mm_name', 'mm_source_query', 'mm_refresh_after_consolidation', 'mm_refresh_mode', 'mm_exclude_all_mental_models', 'mm_exclude_mental_model_list', 'mm_tags_match_mode', 'mm_is_template', 'mm_max_tokens', 'mm_template_role'];
+  const cols = ['mm_ext_id', 'mm_name', 'mm_source_query', 'mm_refresh_after_consolidation', 'mm_refresh_mode', 'mm_exclude_all_mental_models', 'mm_exclude_mental_model_list', 'mm_tags_match_mode', 'mm_is_template', 'mm_max_tokens', 'mm_budget', 'mm_fact_types', 'mm_template_role', 'mm_viewp_description'];
   const updates = [];
   const values = [];
 
@@ -790,7 +839,9 @@ export const updateMentalModel = (db, id, data) => dbExec(() => {
   }
 
   for (const c of cols) {
-    if (data[c] !== undefined && data[c] !== null) {
+    // mm_viewp_description may be explicitly cleared to NULL; all other
+    // columns treat null as "not provided".
+    if (data[c] !== undefined && (data[c] !== null || c === 'mm_viewp_description')) {
       updates.push(`${c} = ?`);
       values.push(data[c]);
     }
@@ -1346,6 +1397,14 @@ export const batchUpdateMentalModelConfig = (db, mmIds, config) => dbExec(() => 
   if (config.max_tokens !== undefined && config.max_tokens !== null) {
     updates.push('mm_max_tokens = ?');
     values.push(normaliseMaxTokens(config.max_tokens));
+  }
+  if (config.budget !== undefined && config.budget !== null) {
+    updates.push('mm_budget = ?');
+    values.push(normaliseBudget(config.budget));
+  }
+  if (config.fact_types !== undefined && config.fact_types !== null) {
+    updates.push('mm_fact_types = ?');
+    values.push(normaliseFactTypes(config.fact_types));
   }
 
   if (updates.length === 0 || ids.length === 0) {

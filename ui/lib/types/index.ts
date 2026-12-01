@@ -143,6 +143,8 @@ export interface Server {
   api_key: string | null;
   api_version: string | null;
   contextual_graph_banks: ContextualGraphBankConfig[];
+  mcp_default: number;
+  mcp_default_bank: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -277,6 +279,8 @@ export interface MentalModel {
   exclude_all_mental_models: boolean;
   exclude_mental_model_list: string | null;
   max_tokens: number;
+  budget: 'low' | 'mid' | 'high';
+  fact_types: string[] | null;
   tags_match_mode: 'all_strict' | 'any_strict' | 'all' | 'any' | 'exact';
   is_template: boolean;
   template_role?: string | null;
@@ -310,7 +314,7 @@ export interface MentalModelEntityOverrides {
 
 export interface ViewNode {
   id: string;
-  type: 'entity' | 'edge' | 'note' | 'group' | 'shape';
+  type: 'entity' | 'edge';
   label?: string;
   name?: string;
   text?: string;
@@ -402,7 +406,9 @@ export interface View {
   server_id: number;
   bank_id: string;
   name: string;
+  description: string | null;
   diagram_type: 'flowchart' | 'sequenceDiagram' | 'erDiagram' | 'classDiagram' | 'stateDiagram' | 'timeline';
+  group_id: string | null;
   graph: ViewGraph;
   layout: ViewLayout;
   style_defaults: Record<string, any> | null;
@@ -411,9 +417,31 @@ export interface View {
   updated_at: string;
 }
 
+export interface ViewGroup {
+  id: string;
+  server_id: number;
+  bank_id: string;
+  name: string;
+  description: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateViewGroupRequest {
+  name: string;
+  description?: string | null;
+}
+
+export interface UpdateViewGroupRequest {
+  name?: string;
+  description?: string | null;
+}
+
 export interface CreateViewRequest {
   name: string;
+  description?: string | null;
   diagram_type?: View['diagram_type'];
+  group_id?: string | null;
   graph?: ViewGraph;
   layout?: ViewLayout;
   style_defaults?: Record<string, any> | null;
@@ -422,7 +450,9 @@ export interface CreateViewRequest {
 
 export interface UpdateViewRequest {
   name?: string;
+  description?: string | null;
   diagram_type?: View['diagram_type'];
+  group_id?: string | null;
   graph?: ViewGraph;
   layout?: ViewLayout;
   style_defaults?: Record<string, any> | null;

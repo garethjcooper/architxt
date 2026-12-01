@@ -1,0 +1,58 @@
+---
+sidebar_position: 1
+---
+
+# MCP Server Overview
+
+architxt exposes **two MCP (Model Context Protocol) endpoints** so external agents — other LLMs, orchestrators, CLI tools — can query architxt's knowledge directly. Both are mounted at the server root:
+
+```
+POST http://<architxt-host>:3000/mcp          ← query surface (context graph, stored context, evidence, ask)
+POST http://<architxt-host>:3000/mcp/manage   ← manage surface (instance health, ingested documents)
+```
+
+It speaks the **stateless Streamable HTTP** revision (`mcp-protocol-version: 2026-07-28`): every request is independent, authenticated by a per-request `_meta` envelope, and routed via `mcp-method` / `mcp-name` headers. There is no session handshake to maintain.
+
+Both endpoints report the same `serverInfo.name` (`architxt`), so hosts disambiguate them through their own client config key (e.g. `architxt` and `architxt-manage`), never through differing product names. The split is **hard**: each endpoint's `tools/list` contains only its own surface — a query-only client never sees `health`/`list_documents`, and the manage endpoint never sees the query tools.
+
+## What it is for
+
+The MCP surface is designed for **agent-to-agent "deep dives"**: a caller model that has been asked an architecture question can resolve entities, walk the integration graph, read prebuilt mental models, ground every claim in source memories, and run a fresh `ask` — all through typed tools with self-documenting descriptions.
+
+It is **not** a replacement for the architxt UI or REST API; it is a read-only, agent-optimized projection of the same data.
+
+## Design principles
+
+| Principle | What it means in practice |
+|---|---|
+| **Stateless per request** | A fresh MCP server instance handles each POST. No sessions, no shared mutable state; scope travels as explicit `server_id`/`bank_id` arguments. |
+| **Local-first** | Graph, entity, and catalog reads hit architxt's local SQLite (`contextual_graph_nodes/edges`, `edge_types`, `entity_types`) and return in under 100ms. Hindsight is only touched for memory content and LLM operations. |
+| **Token-bounded outputs** | Long-running LLM calls return a handle, not a wall of text; payloads are trimmed by default (`detail=summary`, `format=content`) with `full` opt-in. |
+| **Grounded by default** | Every graph edge and ask result carries evidence memory ids, and dedicated tools (`get_memory`, `resolve_memory_evidence`, `get_chunk`) trace any claim back to raw ingested text. |
+| **Self-documenting schemas** | Tool descriptions carry when-to-use guidance, the exploration ladder, and tuning-knob trade-offs; enums are declared in the JSON schema where the valid set is closed. |
+| **Uniform envelope** | Every list-like result is `{count, ...items}`; failures are structured `isError` results, never crashes. |
+
+## Registering the server in a caller
+
+Any MCP client that supports Streamable HTTP can register architxt. For Hermes-style clients this is a `config.yaml` entry:
+
+```yaml
+mcp_servers:
+  architxt:
+    url: "http://192.168.1.205:3000/mcp"
+    timeout: 180
+  architxt-manage:
+    url: "http://192.168.1.205:3000/mcp/manage"
+```
+
+Tools then appear natively as `mcp_architxt_\<tool\>`. The per-request `_meta` envelope is handled by the client SDK; hand-rolled callers must send `mcp-protocol-version: 2026-07-28`, `mcp-method: tools/list|tools/call`, `mcp-name: \<tool\>`, and `params._meta` with `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities`.
+
+## Default scope
+
+Each architxt server row can declare an **MCP default server and bank** (managed in the Servers UI / REST). Every tool accepts optional `server_id` / `bank_id`; when omitted they fall back to these defaults, and if no default is configured the tool returns a structured error telling the caller which arguments to pass.
+
+## Pages in this section
+
+- [Tools and exploration ladder](./mcp-server-tools) — every tool, what it returns, and the required answer workflow
+- [Async operations](./mcp-server-async) — the handle/poll pattern for the long-running `ask` call
+- [Protocols, envelopes, and conventions](./mcp-server-protocol) — request shape, result envelope, error model, payload-trimming knobs

@@ -1,6 +1,6 @@
 'use client';
 
-import { Plus, X, Trash2, Pencil, Clock, Undo2, Redo2, Search, LayoutTemplate } from 'lucide-react';
+import { Plus, X, Trash2, Pencil, Clock, Undo2, Redo2, Search, LayoutTemplate, Save, Loader2 } from 'lucide-react';
 import { ViewExportMenu } from './view-export-menu';
 import type { Node, Edge } from '@xyflow/react';
 import { useCallback, useState } from 'react';
@@ -8,6 +8,7 @@ import { Switch } from '@/components/ui/switch';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Dialog,
   DialogContent,
@@ -44,6 +45,7 @@ interface ViewTabsProps {
   tabs: ViewTab[];
   activeTabId: string | null;
   views: View[];
+  activeGroupId?: string;
   deletingTabIds: string[];
   layoutOptions: LayoutOptions;
   routingTunables: RoutingTunables;
@@ -71,14 +73,12 @@ interface ViewTabsProps {
   onSelectView: (viewId: string) => void;
   onCloseTab: (tabId: string) => void;
   onCreate: () => void;
-  onRename: (tab: ViewTab, nextLabel: string) => void;
+  onRename: (tab: ViewTab, nextLabel: string, nextDescription?: string | null) => void;
   onDelete: (tab: ViewTab) => void;
   onToggleTimeline?: () => void;
-  onDeleteNotes: () => void;
   onFind: () => void;
   onUndo?: () => void;
   onRedo?: () => void;
-  canDeleteNotes?: boolean;
   canUndo?: boolean;
   canRedo?: boolean;
   canFind?: boolean;
@@ -87,12 +87,18 @@ interface ViewTabsProps {
   exportContainer?: HTMLElement | null;
   onSendToWorkspace?: () => void;
   hasWorkspaceSession?: boolean;
+  mcpAssist?: boolean;
+  onMcpAssistChange?: (on: boolean) => void;
+  onManualSave?: () => void;
+  manualSaving?: boolean;
+  hasUnsavedChanges?: boolean;
 }
 
 export function ViewTabs({
   tabs,
   activeTabId,
   views,
+  activeGroupId,
   deletingTabIds,
   layoutOptions,
   routingTunables,
@@ -123,11 +129,9 @@ export function ViewTabs({
   onRename,
   onDelete,
   onToggleTimeline,
-  onDeleteNotes,
   onFind,
   onUndo,
   onRedo,
-  canDeleteNotes,
   canUndo,
   canRedo,
   canFind,
@@ -136,28 +140,39 @@ export function ViewTabs({
   exportContainer,
   onSendToWorkspace,
   hasWorkspaceSession,
+  mcpAssist,
+  onMcpAssistChange,
+  onManualSave,
+  manualSaving,
+  hasUnsavedChanges,
 }: ViewTabsProps) {
   const [renaming, setRenaming] = useState<ViewTab | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<ViewTab | null>(null);
   const [controlsOpen, setControlsOpen] = useState(false);
+  const [renameDesc, setRenameDesc] = useState('');
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
 
   const handleStartRename = useCallback(() => {
     if (!activeTab) return;
+    const view = views.find((v) => v.id === activeTab.viewId);
     setRenaming(activeTab);
     setRenameValue(activeTab.label);
-  }, [activeTab]);
+    setRenameDesc(view?.description ?? '');
+  }, [activeTab, views]);
 
   const handleConfirmRename = useCallback(() => {
     if (!renaming) return;
     const next = renameValue.trim();
-    if (next && next !== renaming.label) {
-      onRename(renaming, next);
+    const view = views.find((v) => v.id === renaming.viewId);
+    const nextDesc = renameDesc.trim();
+    const descChanged = (nextDesc || null) !== (view?.description ?? null);
+    if (next && (next !== renaming.label || descChanged)) {
+      onRename(renaming, next, descChanged ? (nextDesc || null) : undefined);
     }
     setRenaming(null);
-  }, [renaming, renameValue, onRename]);
+  }, [renaming, renameValue, renameDesc, views, onRename]);
 
   const handleStartDelete = useCallback(() => {
     if (!activeTab) return;
@@ -167,12 +182,11 @@ export function ViewTabs({
   const openViewIds = new Set(tabs.filter((t) => t.viewId).map((t) => t.viewId!));
   const availableViews = views.filter((v) => v.id && !openViewIds.has(v.id));
 
-  const handleConfirmDelete = useCallback(() => {
+    const handleConfirmDelete = useCallback(() => {
     if (!confirmDelete) return;
     onDelete(confirmDelete);
     setConfirmDelete(null);
   }, [confirmDelete, onDelete]);
-
   const exportContainerResolved = exportContainer ?? null;
 
   return (
@@ -180,14 +194,26 @@ export function ViewTabs({
       <PanelHeader
         title="Views"
         actions={
-          <label className="flex items-center gap-1.5 text-[10px] text-accent-primary-fg cursor-pointer select-none">
-            <Switch
-              checked={controlsOpen}
-              onCheckedChange={(checked) => setControlsOpen(Boolean(checked))}
-              size="sm"
-            />
-            Controls
-          </label>
+          <div className="flex items-center gap-3">
+            {onMcpAssistChange && (
+              <label className="flex items-center gap-1.5 text-[10px] text-foreground-muted cursor-pointer select-none">
+                <Switch
+                  checked={Boolean(mcpAssist)}
+                  onCheckedChange={(checked) => onMcpAssistChange(Boolean(checked))}
+                  size="sm"
+                />
+                MCP assist
+              </label>
+            )}
+            <label className="flex items-center gap-1.5 text-[10px] text-accent-primary-fg cursor-pointer select-none">
+              <Switch
+                checked={controlsOpen}
+                onCheckedChange={(checked) => setControlsOpen(Boolean(checked))}
+                size="sm"
+              />
+              Controls
+            </label>
+          </div>
         }
       />
       {controlsOpen && (
@@ -252,6 +278,7 @@ export function ViewTabs({
 
         <div className="flex items-center gap-1 shrink-0 pl-2 border-l border-border-default">
           <select
+            key={activeGroupId ?? 'all'}
             value={activeTabId ?? ''}
             onChange={(e) => {
               const value = e.target.value;
@@ -273,13 +300,14 @@ export function ViewTabs({
                 {tab.label}
               </option>
             ))}
-            {views
-              .filter((v) => availableViews.some((av) => av.id === v.id))
-              .map((v) => (
-                <option key={`view-${v.id}`} value={`view-${v.id}`}>
-                  {v.name || `View ${v.id}`}
-                </option>
-              ))}
+            {(activeGroupId
+              ? availableViews.filter((v) => v.group_id === activeGroupId)
+              : availableViews
+            ).map((v) => (
+              <option key={`view-${v.id}`} value={`view-${v.id}`}>
+                {v.name || `View ${v.id}`}
+              </option>
+            ))}
           </select>
 
           <button
@@ -291,6 +319,23 @@ export function ViewTabs({
           >
             <Pencil className="h-3.5 w-3.5" />
           </button>
+
+          {mcpAssist && onManualSave && (
+            <button
+              type="button"
+              onClick={onManualSave}
+              disabled={!activeTab || manualSaving}
+              className={cn(
+                'h-6 w-6 inline-flex items-center justify-center rounded border transition-colors disabled:opacity-30',
+                hasUnsavedChanges
+                  ? 'bg-accent-primary-bg/30 border-accent-primary-bd text-accent-primary-fg hover:bg-accent-primary-bg/50'
+                  : 'bg-surface-panel border-border-default text-foreground-faint hover:bg-surface-panel hover:text-foreground-default'
+              )}
+              title={hasUnsavedChanges ? 'Save view now (MCP assist: auto-save off)' : 'No unsaved changes'}
+            >
+              {manualSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+            </button>
+          )}
 
           <button
             type="button"
@@ -323,16 +368,6 @@ export function ViewTabs({
               <Clock className="h-3.5 w-3.5" /> Timeline
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={onDeleteNotes}
-            disabled={!canDeleteNotes}
-            className="h-6 px-2 inline-flex items-center justify-center gap-1 rounded bg-surface-panel border border-border-default text-foreground-faint hover:bg-surface-panel hover:text-foreground-default disabled:opacity-30 transition-colors text-[11px]"
-            title={canDeleteNotes ? 'Delete selected (Del)' : 'Select an item to delete'}
-          >
-            <Trash2 className="h-3.5 w-3.5" /> Delete
-          </button>
 
           <button
             type="button"
@@ -414,26 +449,49 @@ export function ViewTabs({
         <Dialog open={!!renaming} onOpenChange={(open) => !open && setRenaming(null)}>
           <DialogContent showCloseButton={false} className="max-w-md">
             <DialogHeader>
-              <DialogTitle>Rename view</DialogTitle>
+              <DialogTitle>Edit view</DialogTitle>
             </DialogHeader>
-            <Input
-              value={renameValue}
-              onChange={(e) => setRenameValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleConfirmRename();
-                } else if (e.key === 'Escape') {
-                  setRenaming(null);
-                }
-              }}
-              autoFocus
-            />
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="rename-view-name">Name</Label>
+                <Input
+                  id="rename-view-name"
+                  value={renameValue}
+                  onChange={(e) => setRenameValue(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleConfirmRename();
+                    } else if (e.key === 'Escape') {
+                      setRenaming(null);
+                    }
+                  }}
+                  autoFocus
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="rename-view-desc">Description (optional)</Label>
+                <Input
+                  id="rename-view-desc"
+                  value={renameDesc}
+                  onChange={(e) => setRenameDesc(e.target.value)}
+                  placeholder="What is this view for?"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleConfirmRename();
+                    } else if (e.key === 'Escape') {
+                      setRenaming(null);
+                    }
+                  }}
+                />
+              </div>
+            </div>
             <DialogFooter showCloseButton={false}>
               <Button variant="outline" onClick={() => setRenaming(null)}>
                 Cancel
               </Button>
-              <Button onClick={handleConfirmRename}>Save</Button>
+              <Button onClick={handleConfirmRename} disabled={!renameValue.trim()}>Save</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

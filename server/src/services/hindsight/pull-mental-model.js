@@ -30,6 +30,7 @@ import {
   DEFAULT_MAX_TOKENS,
   DEFAULT_REFRESH_MODE,
   DEFAULT_TAGS_MATCH_MODE,
+  normaliseFactTypes,
 } from '../../db/crud/mental-models.js';
 import { listAllMentalModels } from './mental-models.js';
 
@@ -48,6 +49,12 @@ function mapHindsightToDbModel(h) {
     mm_name: toDbStringOrNull(h.name),
     mm_source_query: toDbStringOrNull(h.source_query),
     mm_max_tokens: normaliseMaxTokens(h.max_tokens) ?? DEFAULT_MAX_TOKENS,
+    mm_budget: h.budget ?? h.trigger?.budget ?? null,
+    mm_fact_types: (Array.isArray(h.fact_types) && h.fact_types.length > 0)
+      ? normaliseFactTypes(h.fact_types)
+      : (Array.isArray(h.trigger?.fact_types) && h.trigger.fact_types.length > 0
+          ? normaliseFactTypes(h.trigger.fact_types)
+          : null),
     mm_refresh_mode: normaliseRefreshMode(h.trigger?.mode) ?? DEFAULT_REFRESH_MODE,
     mm_refresh_after_consolidation: toDbBool(h.trigger?.refresh_after_consolidation === true),
     mm_exclude_all_mental_models: toDbBool(h.trigger?.exclude_mental_models === true),

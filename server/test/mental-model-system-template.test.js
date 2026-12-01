@@ -188,6 +188,29 @@ describe('system template hygiene', () => {
     assert.strictEqual(after.mm_max_tokens, 1024);
   });
 
+  it('batch update persists budget and fact_types with validation', () => {
+    const { mm_id } = getSystemTemplate(db, 'sys_entity_summary');
+    const ok = batchUpdateMentalModelConfig(db, [mm_id], { budget: 'high', fact_types: ['world', 'observation'] });
+    assert.strictEqual(ok.success, true, ok.error?.message || 'batch update should succeed');
+    const row = db.prepare('SELECT mm_budget, mm_fact_types FROM mental_models WHERE mm_id = ?').get(mm_id);
+    assert.strictEqual(row.mm_budget, 'high');
+    assert.deepStrictEqual(JSON.parse(row.mm_fact_types), ['world', 'observation']);
+
+    const bad = batchUpdateMentalModelConfig(db, [mm_id], { budget: 'extreme' });
+    assert.strictEqual(bad.success, false);
+    const badTypes = batchUpdateMentalModelConfig(db, [mm_id], { fact_types: ['nonsense'] });
+    assert.strictEqual(badTypes.success, false);
+  });
+
+  it('seeded system templates default to budget mid and fact_types [observation]', () => {
+    for (const role of ['sys_entity_summary', 'sys_entity_capabilities', 'sys_edge_context', 'sys_discovery_context']) {
+      const { mm_id } = getSystemTemplate(db, role);
+      const row = db.prepare('SELECT mm_budget, mm_fact_types FROM mental_models WHERE mm_id = ?').get(mm_id);
+      assert.strictEqual(row.mm_budget, 'mid', `${role} budget`);
+      assert.deepStrictEqual(JSON.parse(row.mm_fact_types), ['observation'], `${role} fact_types`);
+    }
+  });
+
   it('does not derive per-entity models from a system template', () => {
     const derived = deriveMentalModels({
       id: 1,

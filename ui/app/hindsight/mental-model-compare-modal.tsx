@@ -13,6 +13,8 @@ interface MentalModelDivergence {
   exclude_all_mental_models_differs: boolean;
   exclude_mental_model_list_differs: boolean;
   tags_match_mode_differs: boolean;
+  budget_differs: boolean;
+  fact_types_differs: boolean;
 }
 
 interface MentalModelValues {
@@ -27,6 +29,8 @@ interface MentalModelValues {
   exclude_all_mental_models?: boolean;
   exclude_mental_model_list?: string;
   tags_match_mode?: string;
+  budget?: string;
+  fact_types?: string[];
   is_derived?: boolean;
   compose_error?: string | null;
 }
@@ -50,6 +54,8 @@ const FIELD_DEFS = [
   { key: 'exclude_all_mental_models_differs', label: 'Exclude All Mental Models', archKey: 'exclude_all_mental_models', hindKey: 'exclude_all_mental_models' },
   { key: 'exclude_mental_model_list_differs', label: 'Exclude List', archKey: 'exclude_mental_model_list', hindKey: 'exclude_mental_model_list' },
   { key: 'tags_match_mode_differs', label: 'Tags Match Mode', archKey: 'tags_match_mode', hindKey: 'tags_match_mode' },
+  { key: 'budget_differs', label: 'Budget', archKey: 'budget', hindKey: 'budget' },
+  { key: 'fact_types_differs', label: 'Fact Types', archKey: 'fact_types', hindKey: 'fact_types' },
 ] as const;
 
 function formatValue(val: any): string {

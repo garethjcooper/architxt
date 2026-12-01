@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { toast } from 'sonner';
-import { Plus, Trash2, Loader2, Pencil, LayoutPanelLeft, MessageSquare, GitBranch } from 'lucide-react';
+import { Plus, Trash2, Loader2, Pencil, LayoutPanelLeft, GitBranch } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -42,7 +42,6 @@ import { type ResearchSession, type ResearchStepSummary, type UnifiedNarrativeBl
 import { QueryInspectDialog } from '@/app/research-shared/query-inspect-dialog';
 import { SessionSelector } from './_components/session-selector';
 import { WorkspaceResultPanel } from './_components/workspace-result-panel';
-import { AgentChatPanel } from './_components/agent-chat-panel';
 
 import { useWorkspaceSession } from './_components/use-workspace-session';
 import { buildQueryOptionsFromParameters, type ResearchQueryOptions } from '@/app/research-shared/use-research-session';
@@ -189,12 +188,14 @@ export default function WorkspacePage() {
   const [confirmSessionDelete, setConfirmSessionDelete] = useState(false);
   const [createSessionOpen, setCreateSessionOpen] = useState(false);
   const [newSessionTitle, setNewSessionTitle] = useState('');
+  const [newSessionDesc, setNewSessionDesc] = useState('');
   const [editingSession, setEditingSession] = useState(false);
   const savingCuratedPageRef = useRef<number | null>(null);
 
   const handleCreateSession = useCallback(async () => {
     if (!serverId || !bankId) return;
     setNewSessionTitle('');
+    setNewSessionDesc('');
     setEditingSession(false);
     setCreateSessionOpen(true);
   }, [serverId, bankId]);
@@ -202,6 +203,7 @@ export default function WorkspacePage() {
   const handleEditSession = useCallback(async () => {
     if (!serverId || !bankId || !activeSession) return;
     setNewSessionTitle(activeSession.title || '');
+    setNewSessionDesc(activeSession.description ?? '');
     setEditingSession(true);
     setCreateSessionOpen(true);
   }, [serverId, bankId, activeSession]);
@@ -213,6 +215,7 @@ export default function WorkspacePage() {
       if (editingSession && activeSession) {
         await researchApi.updateSession(activeSession.id, {
           title: newSessionTitle.trim() || 'Workspace session',
+          description: newSessionDesc.trim(),
         });
         await workspaceSession.refresh();
         toast.success('Session updated');
@@ -222,12 +225,14 @@ export default function WorkspacePage() {
           bank_id: bankId,
           viewpoint_ids: [],
           title: newSessionTitle.trim() || 'Workspace session',
+          ...(newSessionDesc.trim() ? { description: newSessionDesc.trim() } : {}),
         });
         await workspaceSession.refresh();
         await workspaceSession.selectSessionById(newSessionId);
         toast.success('Session created');
       }
       setNewSessionTitle('');
+      setNewSessionDesc('');
       setCreateSessionOpen(false);
       setEditingSession(false);
     } catch (err: unknown) {
@@ -236,7 +241,7 @@ export default function WorkspacePage() {
     } finally {
       setSessionActionLoading(false);
     }
-  }, [serverId, bankId, newSessionTitle, editingSession, activeSession, workspaceSession]);
+  }, [serverId, bankId, newSessionTitle, newSessionDesc, editingSession, activeSession, workspaceSession]);
 
   const handleDeleteSession = useCallback(async () => {
     const id = activeSession?.id;
@@ -273,7 +278,7 @@ export default function WorkspacePage() {
 
   useEffect(() => {
     setActiveSession(workspaceSession.activeSession);
-  }, [workspaceSession.activeSession?.id, workspaceSession.activeSession?.title]);
+  }, [workspaceSession.activeSession?.id, workspaceSession.activeSession?.title, workspaceSession.activeSession?.description]);
 
   // Mark curated tabs as dirty whenever they have pending edits or deletions.
   useEffect(() => {
@@ -372,38 +377,34 @@ export default function WorkspacePage() {
 
   // Layout sizing: two vertical columns.
   const mainRowRef = useRef<HTMLDivElement>(null);
-  const [columnWidths, setColumnWidths] = useState({ left: 0.28, right: 0.44, chat: 0.28 });
+  const [columnWidths, setColumnWidths] = useState({ left: 0.28, right: 0.72 });
 
-  // Column visibility toggles for the left data column and the right chat column.
+  // Column visibility toggle for the left data column.
   const [showLeftColumn, setShowLeftColumn] = useState(true);
-  const [showChatColumn, setShowChatColumn] = useState(true);
 
   // Normalize flex values so visible columns fill the entire row. Stored widths are kept
   // as raw proportions so toggling a column back on restores its prior share.
   const visibleColumnFlex = useMemo(() => {
     let left = columnWidths.left;
     let right = columnWidths.right;
-    let chat = columnWidths.chat;
     if (!showLeftColumn) left = 0;
-    if (!showChatColumn) chat = 0;
-    const total = left + right + chat;
+    const total = left + right;
     return {
       left: total > 0 ? left / total : 0,
       right: total > 0 ? right / total : 0,
-      chat: total > 0 ? chat / total : 0,
     };
-  }, [columnWidths, showLeftColumn, showChatColumn]);
+  }, [columnWidths, showLeftColumn]);
 
-  const [resizing, setResizing] = useState<null | 'col1' | 'col2'>(null);
+  const [resizing, setResizing] = useState<null | 'col1'>(null);
   const resizeStartRef = useRef({
     x: 0,
     width: 0,
-    widths: { left: 0.28, right: 0.44, chat: 0.28 },
+    widths: { left: 0.28, right: 0.72 },
   });
   // Throttle drag state updates to one per animation frame so resizing a panel
   // does not re-render the entire workspace (including long contextual-item lists)
   // on every mouse-move pixel.
-  const pendingColumnWidths = useRef<{ left: number; right: number; chat: number } | null>(null);
+  const pendingColumnWidths = useRef<{ left: number; right: number } | null>(null);
   const flushColumnWidthsRef = useRef<number | null>(null);
 
   const flushColumnWidths = useCallback(() => {
@@ -427,7 +428,7 @@ export default function WorkspacePage() {
   }, [flushColumnWidths]);
 
   const handleResizeStart = useCallback(
-    (pane: 'col1' | 'col2') => (e: React.MouseEvent) => {
+    (pane: 'col1') => (e: React.MouseEvent) => {
       setResizing(pane);
       document.body.style.cursor = 'col-resize';
       document.body.style.userSelect = 'none';
@@ -450,14 +451,8 @@ export default function WorkspacePage() {
 
       if (resizing === 'col1') {
         const nextLeft = Math.max(MIN, Math.min(widths.left + delta, 1 - MIN));
-        const nextRight = Math.max(MIN, widths.right - (nextLeft - widths.left));
-        const nextChat = Math.max(MIN, 1 - nextLeft - nextRight);
-        pendingColumnWidths.current = { left: nextLeft, right: nextRight, chat: nextChat };
-      } else if (resizing === 'col2') {
-        const nextRight = Math.max(MIN, Math.min(widths.right + delta, 1 - MIN));
-        const nextChat = Math.max(MIN, widths.chat - (nextRight - widths.right));
-        const nextLeft = Math.max(MIN, 1 - nextRight - nextChat);
-        pendingColumnWidths.current = { left: nextLeft, right: nextRight, chat: nextChat };
+        const nextRight = Math.max(MIN, 1 - nextLeft);
+        pendingColumnWidths.current = { left: nextLeft, right: nextRight };
       }
       scheduleFlushColumnWidths();
     },
@@ -476,13 +471,12 @@ export default function WorkspacePage() {
   }, [flushColumnWidths]);
 
   const handleResizeReset = useCallback(() => {
-    setColumnWidths({ left: 0.28, right: 0.47, chat: 0.25 });
+    setColumnWidths({ left: 0.28, right: 0.72 });
   }, []);
 
   const handleResizeResetAll = useCallback(() => {
-    setColumnWidths({ left: 0.28, right: 0.47, chat: 0.25 });
+    setColumnWidths({ left: 0.28, right: 0.72 });
     setShowLeftColumn(true);
-    setShowChatColumn(true);
   }, []);
 
   const handleInnerResizeReset = useCallback(() => {
@@ -1076,18 +1070,21 @@ export default function WorkspacePage() {
   }, []);
 
   const handleRenameCuratedPage = useCallback(
-    async (stepId: number, title: string) => {
+    async (stepId: number, title: string, description?: string | null) => {
       // Optimistically update any open curated tab labels.
       setTabs((prev) =>
         prev.map((t) => (t.kind === 'curated' && t.stepId === stepId ? { ...t, label: title } : t))
       );
       try {
-        await researchApi.updateCuratedPage(stepId, { intent_text: title });
+        await researchApi.updateCuratedPage(stepId, {
+          intent_text: title,
+          ...(description !== undefined ? { description } : {}),
+        });
         await workspaceSession.refresh();
-        toast.success('Page renamed');
+        toast.success('Page updated');
       } catch (err: unknown) {
-        logger.error('Failed to rename curated page', err);
-        toast.error(`Failed to rename page: ${String(err instanceof Error ? err.message : String(err))}`);
+        logger.error('Failed to update curated page', err);
+        toast.error(`Failed to update page: ${String(err instanceof Error ? err.message : String(err))}`);
       }
     },
     [workspaceSession.refresh]
@@ -1293,6 +1290,7 @@ export default function WorkspacePage() {
     <PageShell
       title="Workspace"
       loading={loadingServers || loadingBanks}
+      compactHeader
     >
       <div className="flex flex-col flex-1 min-h-0 gap-3">
         {/* Controls */}
@@ -1346,19 +1344,6 @@ export default function WorkspacePage() {
               title={showLeftColumn ? 'Hide left column' : 'Show left column'}
             >
               <LayoutPanelLeft className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowChatColumn((v) => !v)}
-              className={cn(
-                'h-7 w-7 inline-flex items-center justify-center rounded border transition-colors',
-                showChatColumn
-                  ? 'bg-accent-primary-bg/30 border-accent-primary-bd text-accent-primary-fg'
-                  : 'bg-surface-panel border-border-default text-foreground-faint hover:text-foreground-default hover:bg-surface-card'
-              )}
-              title={showChatColumn ? 'Hide chat column' : 'Show chat column'}
-            >
-              <MessageSquare className="h-4 w-4" />
             </button>
             <button
               type="button"
@@ -1608,26 +1593,6 @@ export default function WorkspacePage() {
               }
             />
           </div>
-          {showChatColumn && <ResizeHandle direction="vertical" onMouseDown={handleResizeStart('col2')} onDoubleClick={handleResizeResetAll} title="Drag to resize preview / chat; double-click to reset" />}
-
-          {/* Column 3: agent chat */}
-          {showChatColumn && (
-            <div
-              className="flex flex-col min-h-0 rounded-md border border-border-default bg-surface-card overflow-hidden"
-              style={{ flex: visibleColumnFlex.chat, minWidth: 220 }}
-            >
-              <AgentChatPanel
-                key={activeSession?.id ?? 'none'}
-                sessionId={activeSession?.id ?? null}
-                availableEntities={aqlEntities}
-                availableEdges={aqlEdges}
-                onCopyToCuratedPage={handleCopyToCuratedPage}
-                onSelectModel={selectEntityModel}
-                reflectQuery={reflectQuery}
-                onCopyAqlToReflect={setReflectQuery}
-              />
-            </div>
-          )}
         </div>
 
         <QueryInspectDialog
@@ -1666,6 +1631,28 @@ export default function WorkspacePage() {
                   value={newSessionTitle}
                   onChange={(e) => setNewSessionTitle(e.target.value)}
                   placeholder="Workspace session"
+                  className="!rounded-lg !border !border-border-strong !bg-transparent !text-foreground-default !placeholder:text-foreground-subtle focus:!border-focus-ring focus:!ring-2 focus:!ring-focus-ring-subtle"
+                  style={{
+                    '--tw-ring-color': 'var(--focus-ring)',
+                    '--tw-ring-opacity': '0.4',
+                  } as React.CSSProperties}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleCreateSessionConfirm();
+                    }
+                  }}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="session-desc" className="text-xs uppercase text-foreground-subtle font-medium">
+                  Description (optional)
+                </Label>
+                <Input
+                  id="session-desc"
+                  value={newSessionDesc}
+                  onChange={(e) => setNewSessionDesc(e.target.value)}
+                  placeholder="What is this workspace session for?"
                   className="!rounded-lg !border !border-border-strong !bg-transparent !text-foreground-default !placeholder:text-foreground-subtle focus:!border-focus-ring focus:!ring-2 focus:!ring-focus-ring-subtle"
                   style={{
                     '--tw-ring-color': 'var(--focus-ring)',

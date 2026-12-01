@@ -46,12 +46,12 @@ describe('refreshContextualGraphPatches rerunExtIds', () => {
   }
 
   it('queues Hindsight refresh and skips pending reruns in the same pass', async () => {
-    upsertNode(db, serverId, bankId, 'svc-001', ['active'], {
+    upsertNode(db, serverId, bankId, 'svc-AAC', ['active'], {
       display_name: 'Billing Service',
       summary: 'Existing summary',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-001', role: 'sys_entity_summary', scope: { node_id: 'svc-001' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -60,19 +60,19 @@ describe('refreshContextualGraphPatches rerunExtIds', () => {
       diagrams: [] });
 
     const result = await refreshContextualGraphPatches(db, serverId, bankId, {
-      rerunExtIds: ['entity-summary-svc-001'],
+      rerunExtIds: ['entity-summary-svc-AAC'],
       refreshMentalModel: async (_serverId, _bankId, extId) => {
         refreshed.push(extId);
         return { success: true, operationId: 'op-1', status: 'pending' };
       },
       listAllMentalModels: async () => ({
         success: true,
-        mentalModels: [mentalModelWithContent('entity-summary-svc-001', content)],
+        mentalModels: [mentalModelWithContent('entity-summary-svc-AAC', content)],
       }),
     });
 
     assert.equal(result.success, true);
-    assert.deepEqual(refreshed, ['entity-summary-svc-001']);
+    assert.deepEqual(refreshed, ['entity-summary-svc-AAC']);
     assert.equal(result.stats.rerunRequested, 1);
     assert.equal(result.stats.rerunPending, 1);
     assert.equal(result.stats.rerunFailed, 0);
@@ -82,27 +82,27 @@ describe('refreshContextualGraphPatches rerunExtIds', () => {
     // In production refreshMentalModel creates a pending_operations row for the
     // poll daemon. When using an injected mock we do not expect that side effect.
 
-    const nodeResult = await import('../src/db/crud/contextual-graph.js').then((m) => m.getNode(db, serverId, bankId, 'svc-001'));
+    const nodeResult = await import('../src/db/crud/contextual-graph.js').then((m) => m.getNode(db, serverId, bankId, 'svc-AAC'));
     // Legacy summary field is no longer persisted by entity-summary models.
     assert.equal(nodeResult.data.properties.summary, 'Existing summary');
     assert.equal(nodeResult.data.properties.provenance.model_refs[0].last_refresh_status, 'pending_refresh');
   });
 
   it('records completed status when Hindsight returns terminal status', async () => {
-    upsertNode(db, serverId, bankId, 'svc-001', ['active'], {
+    upsertNode(db, serverId, bankId, 'svc-AAC', ['active'], {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-001', role: 'sys_entity_summary', scope: { node_id: 'svc-001' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
     const result = await refreshContextualGraphPatches(db, serverId, bankId, {
-      rerunExtIds: ['entity-summary-svc-001'],
+      rerunExtIds: ['entity-summary-svc-AAC'],
       refreshMentalModel: async () => ({ success: true, operationId: 'op-2', status: 'completed' }),
       listAllMentalModels: async () => ({
         success: true,
-        mentalModels: [mentalModelWithContent('entity-summary-svc-001', JSON.stringify({ narrative: 'Updated.', graph: { nodes: [], edges: [] }, tables: [],
+        mentalModels: [mentalModelWithContent('entity-summary-svc-AAC', JSON.stringify({ narrative: 'Updated.', graph: { nodes: [], edges: [] }, tables: [],
       diagrams: [] }))],
       }),
     });
@@ -113,11 +113,11 @@ describe('refreshContextualGraphPatches rerunExtIds', () => {
   });
 
   it('reports rerun failures', async () => {
-    upsertNode(db, serverId, bankId, 'svc-001', ['active'], {
+    upsertNode(db, serverId, bankId, 'svc-AAC', ['active'], {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-001', role: 'sys_entity_summary', scope: { node_id: 'svc-001' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -125,11 +125,11 @@ describe('refreshContextualGraphPatches rerunExtIds', () => {
       diagrams: [] });
 
     const result = await refreshContextualGraphPatches(db, serverId, bankId, {
-      rerunExtIds: ['entity-summary-svc-001'],
+      rerunExtIds: ['entity-summary-svc-AAC'],
       refreshMentalModel: async () => ({ success: false, error: 'Hindsight busy' }),
       listAllMentalModels: async () => ({
         success: true,
-        mentalModels: [mentalModelWithContent('entity-summary-svc-001', content)],
+        mentalModels: [mentalModelWithContent('entity-summary-svc-AAC', content)],
       }),
     });
 
@@ -142,39 +142,39 @@ describe('refreshContextualGraphPatches rerunExtIds', () => {
   });
 
   it('ignores rerunExtIds that are not locally referenced', async () => {
-    upsertNode(db, serverId, bankId, 'svc-001', ['active'], {
+    upsertNode(db, serverId, bankId, 'svc-AAC', ['active'], {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-001', role: 'sys_entity_summary', scope: { node_id: 'svc-001' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
     const refreshed = [];
 
     await refreshContextualGraphPatches(db, serverId, bankId, {
-      rerunExtIds: ['entity-summary-svc-001', 'entity-summary-svc-999'],
+      rerunExtIds: ['entity-summary-svc-AAC', 'entity-summary-svc-AAO'],
       refreshMentalModel: async (_serverId, _bankId, extId) => {
         refreshed.push(extId);
         return { success: true, operationId: 'op-3', status: 'pending' };
       },
       listAllMentalModels: async () => ({
         success: true,
-        mentalModels: [mentalModelWithContent('entity-summary-svc-001', JSON.stringify({ narrative: 'Updated.', graph: { nodes: [], edges: [] }, tables: [],
+        mentalModels: [mentalModelWithContent('entity-summary-svc-AAC', JSON.stringify({ narrative: 'Updated.', graph: { nodes: [], edges: [] }, tables: [],
       diagrams: [] }))],
       }),
     });
 
-    assert.deepEqual(refreshed, ['entity-summary-svc-001']);
+    assert.deepEqual(refreshed, ['entity-summary-svc-AAC']);
   });
 
   it('does not trigger a Hindsight refresh when content differs on refresh', async () => {
-    upsertNode(db, serverId, bankId, 'svc-001', ['active'], {
+    upsertNode(db, serverId, bankId, 'svc-AAC', ['active'], {
       display_name: 'Billing Service',
       summary: 'Old summary',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-001', role: 'sys_entity_summary', scope: { node_id: 'svc-001' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -187,7 +187,7 @@ describe('refreshContextualGraphPatches rerunExtIds', () => {
       },
       listAllMentalModels: async () => ({
         success: true,
-        mentalModels: [mentalModelWithContent('entity-summary-svc-001', JSON.stringify({ narrative: 'New summary.', graph: { nodes: [], edges: [] }, tables: [],
+        mentalModels: [mentalModelWithContent('entity-summary-svc-AAC', JSON.stringify({ narrative: 'New summary.', graph: { nodes: [], edges: [] }, tables: [],
       diagrams: [] }))],
       }),
     });

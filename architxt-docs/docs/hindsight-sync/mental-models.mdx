@@ -17,6 +17,8 @@ For each row that exists on both sides, architxt checks:
 | **Name** | The model name differs. |
 | **Source query** | The composed query in architxt differs from Hindsight's stored `source_query`. This catches changes to the prompt, AQL directives, placeholders, and runtime variables. |
 | **Max tokens** | The token budgets are not equal. |
+| **Budget** | The budget values differ (`low` / `mid` / `high`). |
+| **Fact types** | The fact-type sets differ. architxt compares the value as stored (default `["observation"]`); a Hindsight `null` counts as all three types, so `null` vs `["observation"]` is divergent. |
 | **Refresh mode** | The refresh mode strings differ (for example `full` vs `delta`). |
 | **Refresh after consolidation** | One side refreshes after consolidation and the other does not. |
 | **Exclude all mental models** | The global exclusion flag differs. |
@@ -95,6 +97,8 @@ The values compared and transferred map to Hindsight mental-model fields as foll
 | `mm_name` | `name` | Display name. |
 | `composed_query` | `source_query` | Final composed prompt, including AQL blocks and substituted placeholders. |
 | `mm_max_tokens` | `max_tokens` | Token budget. |
+| `mm_budget` | `budget` | `low`, `mid` (default), or `high`. |
+| `mm_fact_types` | `fact_types` | JSON array subset of `world` / `experience` / `observation` (default `["observation"]`). |
 | `mm_refresh_mode` | `trigger.mode` | `full` or `delta`. |
 | `mm_refresh_after_consolidation` | `trigger.refresh_after_consolidation` | Boolean. |
 | `mm_exclude_all_mental_models` | `trigger.exclude_mental_models` | Boolean. |
@@ -117,4 +121,4 @@ The values compared and transferred map to Hindsight mental-model fields as foll
 
 ## Summary
 
-Mental model sync compares plain models, derived instances, and contextual models against the Hindsight bank. Divergence is checked on name, composed query, tokens, refresh settings, exclusions, tag matching, tags, and response schema. Plain models can be pushed and pulled freely. Derived models can be pushed and can have their override fields pulled. Contextual models are read-only in the sync UI because they are managed by the contextual graph.
+Mental model sync compares plain models, derived instances, and contextual models against the Hindsight bank. Divergence is checked on name, composed query, tokens, budget, fact types, refresh settings, exclusions, tag matching, tags, and response schema. Plain models can be pushed and pulled freely. Derived models can be pushed and can have their override fields pulled. Contextual models are read-only in the sync UI because they are managed by the contextual graph.

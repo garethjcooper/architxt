@@ -63,36 +63,36 @@ describe('contextual graph identity', () => {
   it('normalizes labels to stable node ids', () => {
     assert.equal(normalizeNodeId('Payment Gateway'), 'payment-gateway');
     assert.equal(normalizeNodeId('Invoice-Delivery!!!Service'), 'invoice-delivery-service');
-    assert.equal(normalizeNodeId('a-com:COM-001'), 'a-com-com-001');
+    assert.equal(normalizeNodeId('a-com:COM-AAA'), 'a-com-com-aaa');
   });
 
   it('builds canonical node id when canonical entity is resolved', () => {
-    assert.equal(buildNodeId({ label: 'a-com:COM-001', canonicalId: 'COM-001', typeLabel: 'a-com' }), 'a-com:COM-001');
-    assert.equal(buildNodeId({ label: 'app-com:COM-001', canonicalId: 'COM-001', typeLabel: 'app-com' }), 'app-com:COM-001');
+    assert.equal(buildNodeId({ label: 'a-com:COM-AAA', canonicalId: 'COM-AAA', typeLabel: 'a-com' }), 'a-com:COM-AAA');
+    assert.equal(buildNodeId({ label: 'app-com:COM-AAA', canonicalId: 'COM-AAA', typeLabel: 'app-com' }), 'app-com:COM-AAA');
     assert.equal(buildNodeId({ label: 'Payment Gateway' }), 'payment-gateway');
   });
 
   it('resolves canonical entity by id or alias', async () => {
     seedEntities(db, [
-      { type: 'app-com', entityId: 'COM-001', name: 'Alpha', aliases: ['alpha-component'] },
+      { type: 'app-com', entityId: 'COM-AAA', name: 'Alpha', aliases: ['alpha-component'] },
     ]);
     const lookups = await buildArchitxtLookups(db);
 
-    const byId = await resolveHindsightNode(db, serverId, 'Mozart-API', lookups, { label: 'app-com:COM-001' });
+    const byId = await resolveHindsightNode(db, serverId, 'Demo-API', lookups, { label: 'app-com:COM-AAA' });
     assert.equal(byId.taxonomy, 'canonical');
-    assert.equal(byId.id, 'app-com:COM-001');
+    assert.equal(byId.id, 'app-com:COM-AAA');
 
-    const byAlias = await resolveHindsightNode(db, serverId, 'Mozart-API', lookups, { label: 'alpha-component' });
+    const byAlias = await resolveHindsightNode(db, serverId, 'Demo-API', lookups, { label: 'alpha-component' });
     assert.equal(byAlias.taxonomy, 'canonical');
-    assert.equal(byAlias.id, 'app-com:COM-001');
+    assert.equal(byAlias.id, 'app-com:COM-AAA');
   });
 
   it('resolves existing uncanonical-grounded node', async () => {
     seedEntities(db, []);
-    upsertNode(db, serverId, 'Mozart-API', 'payment:payment-gateway', ['grounded', 'active'], {});
+    upsertNode(db, serverId, 'Demo-API', 'payment:payment-gateway', ['grounded', 'active'], {});
     const lookups = await buildArchitxtLookups(db);
 
-    const result = await resolveHindsightNode(db, serverId, 'Mozart-API', lookups, { label: 'payment:Payment Gateway' });
+    const result = await resolveHindsightNode(db, serverId, 'Demo-API', lookups, { label: 'payment:Payment Gateway' });
     assert.equal(result.taxonomy, 'uncanonical-grounded');
     assert.equal(result.id, 'payment:payment-gateway');
     assert.equal(result.existingNode.labels.includes('grounded'), true);
@@ -100,9 +100,9 @@ describe('contextual graph identity', () => {
 
   it('deduplicates candidates against canonical, existing, and batch duplicates', async () => {
     seedEntities(db, [
-      { type: 'svc', entityId: 'SVC-001', name: 'Billing Service', aliases: [] },
+      { type: 'svc', entityId: 'SVC-AAC', name: 'Billing Service', aliases: [] },
     ]);
-    upsertNode(db, serverId, 'Mozart-API', 'rate-limiter', ['discovered', 'active'], {});
+    upsertNode(db, serverId, 'Demo-API', 'rate-limiter', ['discovered', 'active'], {});
     const lookups = await buildArchitxtLookups(db);
 
     const candidates = [
@@ -112,7 +112,7 @@ describe('contextual graph identity', () => {
       { id: 'invoice-gateway', name: 'Invoice Gateway', aliases: [] },
     ];
 
-    const { unique, mergedIntoExisting } = await dedupeCandidates(db, serverId, 'Mozart-API', lookups, candidates);
+    const { unique, mergedIntoExisting } = await dedupeCandidates(db, serverId, 'Demo-API', lookups, candidates);
 
     assert.equal(unique.length, 1);
     assert.equal(unique[0].id, 'invoice-gateway');

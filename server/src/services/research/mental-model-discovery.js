@@ -74,7 +74,7 @@ function stripTypePrefix(value) {
  *
  * For system templates (sys_* roles):
  *   - Single-entity roles (entity-summary, entity-capabilities, discovery) substitute
- *     the full type-prefixed entity id (e.g. "a-com:COM-001") into placeholders.
+ *     the full type-prefixed entity id (e.g. "a-com:COM-AAA") into placeholders.
  *   - Edge-context derives candidates from actual undirected graph edges between
  *     selected entities; it cannot be inferred from a single entity id.
  *
