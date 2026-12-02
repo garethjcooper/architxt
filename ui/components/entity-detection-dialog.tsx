@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Switch } from '@/components/ui/switch';
 import { Loader2, ScanSearch, ChevronDown, ChevronUp, ChevronRight, Wrench, Search } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { entitiesApi, type Entity, documentsApi } from '@/lib/api/client';
@@ -74,6 +75,8 @@ export function EntityDetectionDialog({
   // Track text selected inside the document content pane so the helper pane can
   // show what the user is currently looking at.
   const [selectedText, setSelectedText] = useState('');
+  // When on, the document selection mirrors into the helper search box.
+  const [mirrorSelectionToSearch, setMirrorSelectionToSearch] = useState(true);
   const contentPaneRef = useRef<HTMLDivElement | null>(null);
   const captureDocumentSelection = useCallback(() => {
     const sel = window.getSelection();
@@ -93,6 +96,13 @@ export function EntityDetectionDialog({
     document.addEventListener('selectionchange', captureDocumentSelection);
     return () => document.removeEventListener('selectionchange', captureDocumentSelection);
   }, [isOpen, captureDocumentSelection]);
+
+  // Mirror the document selection into the helper search when the toggle is on.
+  useEffect(() => {
+    if (mirrorSelectionToSearch && selectedText) {
+      setHelperSearch(selectedText);
+    }
+  }, [selectedText, mirrorSelectionToSearch]);
 
   // Reset scan state only when dialog transitions from closed to open
   const wasOpenRef = useRef(false);
@@ -118,6 +128,7 @@ export function EntityDetectionDialog({
       setHelperSearch('');
       setHelperExpandedIds(new Set());
       setSelectedText('');
+      setMirrorSelectionToSearch(true);
     }
   }, [isOpen]);
 
@@ -792,19 +803,27 @@ export function EntityDetectionDialog({
               </div>
             </div>
             {/* Selected text from the document pane */}
-            <div className="px-3 py-1.5 border-b border-border-default bg-surface-card flex-shrink-0 min-h-[2rem] flex items-center">
+            <div className="px-3 py-1.5 border-b border-border-default bg-surface-card flex-shrink-0 min-h-[2rem] flex items-center gap-2">
               {selectedText ? (
-                <div className="flex items-center gap-2 min-w-0 w-full">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
                   <span className="text-[10px] text-foreground-faint shrink-0 uppercase tracking-wide">Selected</span>
                   <span className="text-xs text-foreground-default truncate font-mono" title={selectedText}>
                     {selectedText}
                   </span>
                 </div>
               ) : (
-                <span className="text-[10px] text-foreground-placeholder italic">
+                <span className="text-[10px] text-foreground-placeholder italic flex-1">
                   Select text in the document to see it here
                 </span>
               )}
+              <label className="flex items-center gap-1.5 shrink-0 cursor-pointer select-none" title="Mirror the selected text into the search box">
+                <span className="text-[10px] text-foreground-subtle">Search</span>
+                <Switch
+                  checked={mirrorSelectionToSearch}
+                  onCheckedChange={setMirrorSelectionToSearch}
+                  size="sm"
+                />
+              </label>
             </div>
             <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-2 space-y-1">
               {entitiesLoading && entities.length === 0 ? (
