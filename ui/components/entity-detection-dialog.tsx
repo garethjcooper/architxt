@@ -23,6 +23,7 @@ import {
 } from './entity-tagged-content';
 import { loadFormatRegistry } from '@/lib/entity-tag-format';
 import { colorForType } from '@/lib/graph/render-utils';
+import { EntityListRow, type DisplayNode } from '@/lib/contextual-graph/display';
 import { usePagedScroll } from '@/hooks/usePagedScroll';
 
 interface EntityDetectionDialogProps {
@@ -91,6 +92,8 @@ export function EntityDetectionDialog({
       setIncludedMatchIds(new Set());
       setShowPlainText(false);
       setSearchQuery('');
+      setHelperSearch('');
+      setHelperExpandedIds(new Set());
     }
   }, [isOpen]);
 
@@ -394,6 +397,50 @@ export function EntityDetectionDialog({
 
   const [activeSidebarTab, setActiveSidebarTab] = useState<'existing' | 'found'>('existing');
   const contentScroll = usePagedScroll([isOpen, workingContent, showPlainText, activeSidebarTab]);
+
+  // Helper pane: entities as workspace-style rows with expandable alias sub-lists.
+  // Search haystack covers entity name, entity_id, type name, and aliases.
+  const [helperSearch, setHelperSearch] = useState('');
+  const [helperExpandedIds, setHelperExpandedIds] = useState<Set<number>>(new Set());
+
+  const helperNodes = useMemo<DisplayNode[]>(
+    () =>
+      [...entities]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((e) => ({
+          id: e.entity_id,
+          type: e.type_name,
+          label: e.name,
+          labels: [e.type_name],
+          properties: { aliases: e.aliases },
+          modelRefs: [],
+        })),
+    [entities]
+  );
+
+  const filteredHelperNodes = useMemo(() => {
+    const q = helperSearch.trim().toLowerCase();
+    if (!q) return helperNodes;
+    return helperNodes.filter((n) => {
+      const e = entities.find((x) => x.entity_id === n.id);
+      if (!e) return false;
+      if (e.name.toLowerCase().includes(q)) return true;
+      if (e.entity_id.toLowerCase().includes(q)) return true;
+      if (e.type_name.toLowerCase().includes(q)) return true;
+      return e.aliases.some((a) => a.toLowerCase().includes(q));
+    });
+  }, [helperNodes, helperSearch, entities]);
+
+  const toggleHelperExpand = (entityId: string) => {
+    const numericId = entities.find((e) => e.entity_id === entityId)?.id;
+    if (numericId == null) return;
+    setHelperExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(numericId)) next.delete(numericId);
+      else next.add(numericId);
+      return next;
+    });
+  };
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -710,17 +757,87 @@ export function EntityDetectionDialog({
             </div>
           </div>
 
-          {/* Helper pane — create entities / aliases while reviewing the document */}
+          {/* Helper pane — entity/alias reference while reviewing the document */}
           <div className="w-72 flex-shrink-0 flex flex-col min-h-0 rounded-lg border border-border-default bg-surface-raised overflow-hidden">
             <div className="px-3 py-2 border-b border-border-default bg-surface-card flex-shrink-0">
-              <span className="text-xs font-medium text-foreground-default uppercase tracking-wide text-[10px]">
-                New Entity / Alias
-              </span>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[10px] text-foreground-faint shrink-0 uppercase tracking-wide">
+                  {filteredHelperNodes.length} of {entities.length} entities
+                </span>
+                <div className="relative flex-1 max-w-[12rem]">
+                  <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-foreground-placeholder" />
+                  <input
+                    type="text"
+                    value={helperSearch}
+                    onChange={(e) => setHelperSearch(e.target.value)}
+                    placeholder="Search name, id, type, alias..."
+                    className="w-full h-7 pl-7 pr-2 rounded-md bg-surface-card border border-border-default text-xs text-foreground-muted placeholder:text-foreground-placeholder focus:outline-none focus:border-border-strong"
+                  />
+                </div>
+              </div>
             </div>
-            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-2 flex flex-col items-center justify-center text-center">
-              <p className="text-xs text-foreground-placeholder italic px-3">
-                Helper panel — coming next
-              </p>
+            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-2 space-y-1">
+              {entitiesLoading && entities.length === 0 ? (
+                <div className="flex items-center justify-center h-full text-foreground-placeholder">
+                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                  <span className="text-xs">Loading entities...</span>
+                </div>
+              ) : filteredHelperNodes.length === 0 ? (
+                <p className="text-xs text-foreground-placeholder italic p-2 text-center">
+                  {entities.length === 0 ? 'No entities loaded' : 'No entities match the search'}
+                </p>
+              ) : (
+                filteredHelperNodes.map((node) => {
+                  const entity = entities.find((e) => e.entity_id === node.id);
+                  const numericId = entity?.id;
+                  const expanded = numericId != null && helperExpandedIds.has(numericId);
+                  const aliases = entity?.aliases ?? [];
+                  return (
+                    <div key={node.id} className="flex flex-col">
+                      <EntityListRow
+                        node={node}
+                        active={false}
+                        onClick={() => toggleHelperExpand(node.id)}
+                      />
+                      {expanded && (
+                        <div className="ml-4 mt-1 space-y-1">
+                          {aliases.length === 0 ? (
+                            <div className="rounded border border-border-subtle bg-surface-inset px-2 py-1 text-[10px] text-foreground-placeholder italic">
+                              No aliases
+                            </div>
+                          ) : (
+                            aliases.map((alias) => (
+                              <div
+                                key={alias}
+                                className="rounded border border-border-subtle bg-surface-inset px-2 py-1 text-[10px] text-foreground-faint truncate"
+                                title={alias}
+                              >
+                                {alias}
+                              </div>
+                            ))
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => toggleHelperExpand(node.id)}
+                            className="flex items-center gap-0.5 text-[10px] text-foreground-placeholder hover:text-foreground-faint px-1"
+                          >
+                            <ChevronUp className="h-3 w-3" /> Collapse aliases
+                          </button>
+                        </div>
+                      )}
+                      {!expanded && aliases.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => toggleHelperExpand(node.id)}
+                          className="ml-4 flex items-center gap-0.5 text-[10px] text-foreground-placeholder hover:text-foreground-faint px-1"
+                        >
+                          <ChevronDown className="h-3 w-3" /> {aliases.length} alias{aliases.length !== 1 ? 'es' : ''}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>
