@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Loader2, ScanSearch, ChevronDown, ChevronUp, Wrench, Search } from 'lucide-react';
+import { Loader2, ScanSearch, ChevronDown, ChevronUp, ChevronRight, Wrench, Search } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { entitiesApi, type Entity, documentsApi } from '@/lib/api/client';
 import { toast } from 'sonner';
@@ -23,7 +23,7 @@ import {
 } from './entity-tagged-content';
 import { loadFormatRegistry } from '@/lib/entity-tag-format';
 import { colorForType } from '@/lib/graph/render-utils';
-import { EntityListRow, type DisplayNode } from '@/lib/contextual-graph/display';
+import { cn } from '@/lib/utils';
 import { usePagedScroll } from '@/hooks/usePagedScroll';
 
 interface EntityDetectionDialogProps {
@@ -398,46 +398,32 @@ export function EntityDetectionDialog({
   const [activeSidebarTab, setActiveSidebarTab] = useState<'existing' | 'found'>('existing');
   const contentScroll = usePagedScroll([isOpen, workingContent, showPlainText, activeSidebarTab]);
 
-  // Helper pane: entities as workspace-style rows with expandable alias sub-lists.
+  // Helper pane: entities as Views-style rows with expandable alias sub-lists.
   // Search haystack covers entity name, entity_id, type name, and aliases.
   const [helperSearch, setHelperSearch] = useState('');
-  const [helperExpandedIds, setHelperExpandedIds] = useState<Set<number>>(new Set());
+  const [helperExpandedIds, setHelperExpandedIds] = useState<Set<string>>(new Set());
 
-  const helperNodes = useMemo<DisplayNode[]>(
-    () =>
-      [...entities]
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map((e) => ({
-          id: e.entity_id,
-          type: e.type_name,
-          label: e.name,
-          labels: [e.type_name],
-          properties: { aliases: e.aliases },
-          modelRefs: [],
-        })),
+  const sortedEntities = useMemo(
+    () => [...entities].sort((a, b) => a.name.localeCompare(b.name)),
     [entities]
   );
 
-  const filteredHelperNodes = useMemo(() => {
+  const filteredHelperEntities = useMemo(() => {
     const q = helperSearch.trim().toLowerCase();
-    if (!q) return helperNodes;
-    return helperNodes.filter((n) => {
-      const e = entities.find((x) => x.entity_id === n.id);
-      if (!e) return false;
+    if (!q) return sortedEntities;
+    return sortedEntities.filter((e) => {
       if (e.name.toLowerCase().includes(q)) return true;
       if (e.entity_id.toLowerCase().includes(q)) return true;
       if (e.type_name.toLowerCase().includes(q)) return true;
       return e.aliases.some((a) => a.toLowerCase().includes(q));
     });
-  }, [helperNodes, helperSearch, entities]);
+  }, [sortedEntities, helperSearch]);
 
   const toggleHelperExpand = (entityId: string) => {
-    const numericId = entities.find((e) => e.entity_id === entityId)?.id;
-    if (numericId == null) return;
     setHelperExpandedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(numericId)) next.delete(numericId);
-      else next.add(numericId);
+      if (next.has(entityId)) next.delete(entityId);
+      else next.add(entityId);
       return next;
     });
   };
@@ -762,7 +748,7 @@ export function EntityDetectionDialog({
             <div className="px-3 py-2 border-b border-border-default bg-surface-card flex-shrink-0">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[10px] text-foreground-faint shrink-0 uppercase tracking-wide">
-                  {filteredHelperNodes.length} of {entities.length} entities
+                  {filteredHelperEntities.length} of {entities.length} entities
                 </span>
                 <div className="relative flex-1 max-w-[12rem]">
                   <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-foreground-placeholder" />
@@ -782,57 +768,65 @@ export function EntityDetectionDialog({
                   <Loader2 className="h-4 w-4 animate-spin mr-2" />
                   <span className="text-xs">Loading entities...</span>
                 </div>
-              ) : filteredHelperNodes.length === 0 ? (
+              ) : filteredHelperEntities.length === 0 ? (
                 <p className="text-xs text-foreground-placeholder italic p-2 text-center">
                   {entities.length === 0 ? 'No entities loaded' : 'No entities match the search'}
                 </p>
               ) : (
-                filteredHelperNodes.map((node) => {
-                  const entity = entities.find((e) => e.entity_id === node.id);
-                  const numericId = entity?.id;
-                  const expanded = numericId != null && helperExpandedIds.has(numericId);
-                  const aliases = entity?.aliases ?? [];
+                filteredHelperEntities.map((entity) => {
+                  const expanded = helperExpandedIds.has(entity.entity_id);
+                  const aliases = entity.aliases ?? [];
+                  const typeLine = `${entity.type_name}:${entity.entity_id}`;
                   return (
-                    <div key={node.id} className="flex flex-col">
-                      <EntityListRow
-                        node={node}
-                        active={false}
-                        onClick={() => toggleHelperExpand(node.id)}
-                      />
+                    <div
+                      key={entity.entity_id}
+                      className="rounded border border-border-subtle bg-surface-inset overflow-hidden"
+                    >
+                      <div
+                        className="w-full px-2 py-1.5 flex items-center gap-2 text-left hover:bg-surface-card transition-colors cursor-pointer"
+                        style={{ borderLeftColor: colorForType(entity.type_name), borderLeftWidth: 3 }}
+                        onClick={() => toggleHelperExpand(entity.entity_id)}
+                      >
+                        <button
+                          type="button"
+                          className="shrink-0 text-foreground-subtle hover:text-foreground-default"
+                          title={expanded ? 'Collapse' : 'Expand'}
+                        >
+                          {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs text-foreground-default truncate">{entity.name}</div>
+                          <div className="text-[10px] text-foreground-subtle font-mono truncate">{typeLine}</div>
+                        </div>
+                        <span className="text-[10px] text-foreground-subtle px-1.5 py-0.5 rounded border border-border-default bg-surface-card shrink-0">
+                          {aliases.length}
+                        </span>
+                      </div>
+
                       {expanded && (
-                        <div className="ml-4 mt-1 space-y-1">
+                        <div className="border-t border-border-default px-1 py-1 space-y-0.5">
                           {aliases.length === 0 ? (
-                            <div className="rounded border border-border-subtle bg-surface-inset px-2 py-1 text-[10px] text-foreground-placeholder italic">
+                            <div className="px-2 py-1 text-[10px] text-foreground-placeholder italic">
                               No aliases
                             </div>
                           ) : (
                             aliases.map((alias) => (
                               <div
                                 key={alias}
-                                className="rounded border border-border-subtle bg-surface-inset px-2 py-1 text-[10px] text-foreground-faint truncate"
-                                title={alias}
+                                className={cn(
+                                  'flex items-center gap-2 px-2 py-1 rounded hover:bg-surface-card transition-colors'
+                                )}
+                                style={{ borderLeftColor: colorForType(entity.type_name), borderLeftWidth: 2 }}
                               >
-                                {alias}
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-[11px] text-foreground-default truncate" title={alias}>
+                                    {alias}
+                                  </div>
+                                </div>
                               </div>
                             ))
                           )}
-                          <button
-                            type="button"
-                            onClick={() => toggleHelperExpand(node.id)}
-                            className="flex items-center gap-0.5 text-[10px] text-foreground-placeholder hover:text-foreground-faint px-1"
-                          >
-                            <ChevronUp className="h-3 w-3" /> Collapse aliases
-                          </button>
                         </div>
-                      )}
-                      {!expanded && aliases.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => toggleHelperExpand(node.id)}
-                          className="ml-4 flex items-center gap-0.5 text-[10px] text-foreground-placeholder hover:text-foreground-faint px-1"
-                        >
-                          <ChevronDown className="h-3 w-3" /> {aliases.length} alias{aliases.length !== 1 ? 'es' : ''}
-                        </button>
                       )}
                     </div>
                   );
