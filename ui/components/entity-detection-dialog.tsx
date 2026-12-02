@@ -71,6 +71,29 @@ export function EntityDetectionDialog({
     }
   }, [isOpen, content, workingContent, originalContent]);
 
+  // Track text selected inside the document content pane so the helper pane can
+  // show what the user is currently looking at.
+  const [selectedText, setSelectedText] = useState('');
+  const contentPaneRef = useRef<HTMLDivElement | null>(null);
+  const captureDocumentSelection = useCallback(() => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+      setSelectedText('');
+      return;
+    }
+    const pane = contentPaneRef.current;
+    if (!pane) return;
+    const range = sel.getRangeAt(0);
+    if (!pane.contains(range.commonAncestorContainer)) return; // selection outside the document pane
+    setSelectedText(sel.toString().replace(/\s+/g, ' ').trim());
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    document.addEventListener('selectionchange', captureDocumentSelection);
+    return () => document.removeEventListener('selectionchange', captureDocumentSelection);
+  }, [isOpen, captureDocumentSelection]);
+
   // Reset scan state only when dialog transitions from closed to open
   const wasOpenRef = useRef(false);
   useEffect(() => {
@@ -94,6 +117,7 @@ export function EntityDetectionDialog({
       setSearchQuery('');
       setHelperSearch('');
       setHelperExpandedIds(new Set());
+      setSelectedText('');
     }
   }, [isOpen]);
 
@@ -732,7 +756,12 @@ export function EntityDetectionDialog({
               </div>
             </div>
             <div
-              {...contentScroll}
+              ref={(el) => {
+                contentPaneRef.current = el;
+                (contentScroll.ref as React.MutableRefObject<HTMLDivElement | null>).current = el;
+              }}
+              tabIndex={contentScroll.tabIndex}
+              onKeyDown={contentScroll.onKeyDown}
               className="flex-1 p-3 overflow-y-auto custom-scrollbar font-mono text-[13px] leading-relaxed focus:outline-none focus:ring-1 focus:ring-focus-ring"
             >
               {showPlainText ? (
@@ -761,6 +790,21 @@ export function EntityDetectionDialog({
                   />
                 </div>
               </div>
+            </div>
+            {/* Selected text from the document pane */}
+            <div className="px-3 py-1.5 border-b border-border-default bg-surface-card flex-shrink-0 min-h-[2rem] flex items-center">
+              {selectedText ? (
+                <div className="flex items-center gap-2 min-w-0 w-full">
+                  <span className="text-[10px] text-foreground-faint shrink-0 uppercase tracking-wide">Selected</span>
+                  <span className="text-xs text-foreground-default truncate font-mono" title={selectedText}>
+                    {selectedText}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-[10px] text-foreground-placeholder italic">
+                  Select text in the document to see it here
+                </span>
+              )}
             </div>
             <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-2 space-y-1">
               {entitiesLoading && entities.length === 0 ? (
