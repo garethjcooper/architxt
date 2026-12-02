@@ -684,7 +684,7 @@ export function EntityDetectionDialog({
           </div>
 
           {/* Content pane */}
-          <div className="flex-1 min-h-0 rounded-lg border border-border-default bg-surface-raised overflow-hidden flex flex-col">
+          <div className="flex-1 min-w-0 rounded-lg border border-border-default bg-surface-raised overflow-hidden flex flex-col">
             <div className="flex items-center justify-between px-3 py-1.5 border-b border-border-default flex-shrink-0">
               <span className="text-[10px] text-foreground-subtle font-sans">
                 {showPlainText ? 'Plain text view' : 'Highlighted entities'}
@@ -707,6 +707,20 @@ export function EntityDetectionDialog({
               ) : (
                 <EntityTaggedContent content={workingContent} highlightRange={highlightRange} />
               )}
+            </div>
+          </div>
+
+          {/* Helper pane — create entities / aliases while reviewing the document */}
+          <div className="w-72 flex-shrink-0 flex flex-col min-h-0 rounded-lg border border-border-default bg-surface-raised overflow-hidden">
+            <div className="px-3 py-2 border-b border-border-default bg-surface-card flex-shrink-0">
+              <span className="text-xs font-medium text-foreground-default uppercase tracking-wide text-[10px]">
+                New Entity / Alias
+              </span>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-2 flex flex-col items-center justify-center text-center">
+              <p className="text-xs text-foreground-placeholder italic px-3">
+                Helper panel — coming next
+              </p>
             </div>
           </div>
         </div>
