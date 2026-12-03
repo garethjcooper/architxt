@@ -196,15 +196,12 @@ export default function MonitoringPage() {
   const services = data?.services ?? [];
   const up = services.filter((s) => s.ok).length;
   const daemons = data?.daemons ?? [];
-  // Consolidation job counts folded into the Pending operations strip card.
+  // Consolidation job counts shown in the 5th strip card.
   const consolidation = data?.hindsight_consolidation ?? null;
   const consolidationRows = (consolidation?.servers ?? []).flatMap((s) =>
     (s.banks ?? []).filter((b) => b.total > 0).map((b) => ({ ...b, server: s }))
   );
   const consolidationJobs = consolidationRows.reduce((n, r) => n + r.total, 0);
-  const pendingOpsSub = consolidationJobs > 0
-    ? `${consolidationJobs} consolidating${consolidationRows.length > 0 ? ` across ${consolidationRows.length} bank${consolidationRows.length !== 1 ? 's' : ''}` : ''} · MCP errors (window): ${data?.mcp_trace.stats.errors ?? 0}`
-    : `MCP errors (window): ${data?.mcp_trace.stats.errors ?? 0}`;
   // Newest first (time desc) — belt and braces over the API's ORDER BY mtc_id DESC.
   const traceCalls = [...(data?.mcp_trace.calls ?? [])].sort(
     (a, b) => new Date(b.mtc_ts).getTime() - new Date(a.mtc_ts).getTime()
@@ -265,12 +262,13 @@ export default function MonitoringPage() {
 
       {/* Server + queues strip */}
       {data && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-4">
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mb-4">
           {[
             { label: 'Server', value: `${data.server.status} · ${data.server.env}`, sub: data.server.version ? `v${data.server.version.version} · ${data.server.version.commit}` : null },
             { label: 'Uptime', value: `${Math.floor(data.server.uptime_s / 3600)}h ${Math.floor((data.server.uptime_s % 3600) / 60)}m`, sub: null },
             { label: 'Documents processing', value: String(data.queues.documents_processing), sub: null },
-            { label: 'Pending operations', value: String(data.queues.pending_operations), sub: pendingOpsSub },
+            { label: 'Pending operations', value: String(data.queues.pending_operations), sub: `MCP errors (window): ${data.mcp_trace.stats.errors}` },
+            { label: 'Consolidating', value: String(consolidationJobs), sub: consolidationRows.length > 0 ? `${consolidationRows.length} bank${consolidationRows.length !== 1 ? 's' : ''} · ${consolidationRows.slice(0, 3).map((r) => `${r.server.name || `srv ${r.server.server_id}`}/${r.bank_id}`).join(', ')}${consolidationRows.length > 3 ? '…' : ''}` : 'idle' },
           ].map((c) => (
             <div key={c.label} className="rounded-md bg-surface-card border border-on-dark/[0.08] px-3 py-2">
               <div className="text-[10px] uppercase tracking-wider text-foreground-faint">{c.label}</div>
@@ -332,60 +330,6 @@ export default function MonitoringPage() {
               {daemons.map((d) => <DaemonRow key={d.name} d={d} />)}
             </tbody>
           </table>
-        </div>
-
-        {/* Pending operations — local queue plus Hindsight-side consolidation jobs */}
-        <div className="rounded-md bg-surface-card border border-on-dark/[0.08] p-3">
-          <div className="flex items-center justify-between mb-2">
-            <h2 className="text-lg font-semibold text-foreground-default">Pending operations</h2>
-            <span className={`text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded border ${consolidationJobs > 0 || (data?.queues.pending_operations ?? 0) > 0 ? 'bg-badge-info-bg text-badge-info-fg border-badge-info-bd' : 'bg-badge-success-bg text-badge-success-fg border-badge-success-bd'}`}>
-              {(data?.queues.pending_operations ?? 0) + consolidationJobs} active
-            </span>
-          </div>
-          {!(data?.queues.pending_operations ?? 0) && consolidationRows.length === 0 ? (
-            <p className="text-xs text-foreground-subtle">No pending operations or consolidation jobs.</p>
-          ) : (
-            <table className="w-full">
-              <thead>
-                <tr className="border-b border-border-default">
-                  <th className="text-left text-foreground-faint uppercase text-[10px] py-1.5 pr-3">Source</th>
-                  <th className="text-left text-foreground-faint uppercase text-[10px] py-1.5 pr-3">Server</th>
-                  <th className="text-left text-foreground-faint uppercase text-[10px] py-1.5 pr-3">Bank</th>
-                  <th className="text-left text-foreground-faint uppercase text-[10px] py-1.5">Detail</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(data?.queues.pending_operations ?? 0) > 0 && (
-                  <tr className="border-b border-border-default hover:bg-surface-hover">
-                    <td className="py-1.5 pr-3 text-xs text-foreground-default font-medium">architxt queue</td>
-                    <td className="py-1.5 pr-3 text-xs text-foreground-faint">—</td>
-                    <td className="py-1.5 pr-3 text-xs text-foreground-faint">—</td>
-                    <td className="py-1.5 text-xs text-foreground-subtle tabular-nums">{data?.queues.pending_operations} pending op{data?.queues.pending_operations !== 1 ? 's' : ''}</td>
-                  </tr>
-                )}
-                {consolidationRows.map((r) => (
-                  <tr key={`${r.server.server_id}-${r.bank_id}`} className="border-b border-border-default hover:bg-surface-hover">
-                    <td className="py-1.5 pr-3 text-xs text-foreground-default font-medium">consolidation</td>
-                    <td className="py-1.5 pr-3">
-                      <div className="text-xs text-foreground-default">{r.server.name || `server ${r.server.server_id}`}</div>
-                      <div className="text-[10px] text-foreground-faint font-mono">{r.server.base_url}</div>
-                    </td>
-                    <td className="py-1.5 pr-3 text-xs text-foreground-faint font-mono">{r.bank_id}</td>
-                    <td className="py-1.5 text-xs text-foreground-subtle tabular-nums">
-                      {r.processing > 0 && `${r.processing} running`}
-                      {r.processing > 0 && r.pending > 0 && ' · '}
-                      {r.pending > 0 && `${r.pending} queued`}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          {consolidation && (
-            <p className="text-[10px] text-foreground-placeholder mt-2">
-              consolidation probed {formatDistanceToNow(new Date(consolidation.checked_at), { addSuffix: true })} · type=consolidation, status=pending|processing
-            </p>
-          )}
         </div>
       </div>
 
