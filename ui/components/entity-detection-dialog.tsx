@@ -1084,7 +1084,6 @@ export function EntityDetectionDialog({
                 className="h-7 px-2.5 text-xs bg-accent-primary-solid hover:bg-accent-primary-solid-hover text-foreground-default disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1"
                 title={selectedText ? `Create entity named "${selectedText}"` : 'Select text in the document first'}
               >
-                <Plus className="h-3 w-3" />
                 Add Entity
               </Button>
             </div>
