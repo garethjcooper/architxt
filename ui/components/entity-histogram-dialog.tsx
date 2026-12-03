@@ -10,9 +10,10 @@ import { CreateEntityDialog } from './create-entity-dialog';
 import { ConfirmDialog } from './confirm-dialog';
 import { ResizeHandle } from '@/app/workspace/_components/panel-layout';
 import { colorForType } from '@/lib/graph/render-utils';
+import { getCachedFormat, loadFormatRegistry } from '@/lib/entity-tag-format';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
-import { ChevronDown, ChevronRight, Loader2, Plus, RefreshCw, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, Loader2, Plus, RefreshCw, Search, X } from 'lucide-react';
 
 interface EntityHistogramDialogProps {
   isOpen: boolean;
@@ -31,6 +32,31 @@ const HISTOGRAM_KNOB_DEFAULTS = {
   minTokenLength: 2,
 };
 
+// Bold the histogram value inside its context cell (trace-profile parity).
+function HighlightedContext({ context, value }: { context: string; value: string }) {
+  if (!value || !context.includes(value)) return <>{context}</>;
+  const parts = context.split(value);
+  return (
+    <>
+      {parts.map((p, i) => (
+        <React.Fragment key={i}>
+          {p}
+          {i < parts.length - 1 && <strong className="font-semibold text-foreground-default">{value}</strong>}
+        </React.Fragment>
+      ))}
+    </>
+  );
+}
+
+// Safe accessor so the memo below never throws if the registry isn't loaded yet
+function getCachedFormatSafe() {
+  try {
+    return getCachedFormat();
+  } catch {
+    return { active: { regexSource: '\\[\\[(.*?)\\s*(?:\\(([^)]*)\\))?\\]\\]', regexFlags: 'g' } };
+  }
+}
+
 export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHistogramDialogProps) {
   const [histogram, setHistogram] = useState<EntityHistogramResult | null>(null);
   const [histogramLoading, setHistogramLoading] = useState(false);
@@ -44,6 +70,8 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
   const [createEntityOpen, setCreateEntityOpen] = useState(false);
   const [aliasConfirmEntity, setAliasConfirmEntity] = useState<Entity | null>(null);
   const [aliasAdding, setAliasAdding] = useState(false);
+  const [valueSearch, setValueSearch] = useState('');
+  const [excludeTagPattern, setExcludeTagPattern] = useState(false);
 
   // Histogram knobs (string inputs, trace-profile parity)
   const [knobs, setKnobs] = useState<Record<keyof typeof HISTOGRAM_KNOB_DEFAULTS, string>>({
@@ -95,13 +123,15 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
       .finally(() => setEntitiesLoading(false));
   }, []);
 
-  // Histogram on open + entity list + entity types
+  // Histogram on open + entity list + entity types + tag format registry
   useEffect(() => {
     if (!isOpen) return;
     setHistogram(null);
     setSelectedValue(null);
     setHelperSearch('');
+    setValueSearch('');
     setMirrorSelectionToSearch(true);
+    loadFormatRegistry().catch(() => { /* falls back to default format */ });
     loadHistogram(knobOptions());
     reloadEntities();
     if (entityTypes.length === 0) {
@@ -231,6 +261,21 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
 
   const docName = (id: number) => histogram?.documents.find((d) => d.id === id)?.name ?? `#${id}`;
 
+  // Value-column search + optional entity-tag-pattern exclusion
+  const visibleEntries = useMemo(() => {
+    if (!histogram) return [];
+    const q = valueSearch.trim().toLowerCase();
+    let entries = histogram.entries;
+    if (excludeTagPattern) {
+      // Clone without the global flag so .test() is stateless
+      const { active } = getCachedFormatSafe();
+      const tagRe = new RegExp(active.regexSource, active.regexFlags.replace('g', ''));
+      entries = entries.filter((e) => !tagRe.test(e.value));
+    }
+    if (!q) return entries;
+    return entries.filter((e) => e.value.toLowerCase().includes(q));
+  }, [histogram, valueSearch, excludeTagPattern]);
+
   return (
     <>
       <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -283,6 +328,35 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
                   </div>
                 ))}
                 <div className="flex-1" />
+                <label className="flex items-center gap-1.5 shrink-0 cursor-pointer select-none pb-0.5" title="Exclude histogram values that match the active entity tag pattern (e.g. [[TYPE:id]])">
+                  <span className="text-[10px] text-foreground-subtle">No tags</span>
+                  <Switch
+                    checked={excludeTagPattern}
+                    onCheckedChange={setExcludeTagPattern}
+                    size="sm"
+                  />
+                </label>
+              </div>
+              {/* Value-column search — same placement as the trace-profile histogram */}
+              <div className="px-2 py-1.5 border-b border-border-default bg-surface-card shrink-0">
+                <div className="relative">
+                  <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-foreground-subtle" />
+                  <Input
+                    value={valueSearch}
+                    onChange={(e) => setValueSearch(e.target.value)}
+                    placeholder="Search values…"
+                    className="h-7 pl-7 pr-7 text-xs rounded-md bg-surface-card border border-border-default text-foreground-default placeholder:text-foreground-placeholder focus-visible:border-focus-ring focus-visible:ring-2 focus-visible:ring-focus-ring-subtle"
+                  />
+                  {valueSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setValueSearch('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-foreground-subtle hover:text-foreground-faint"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
                 {histogramLoading && !histogram ? (
@@ -290,8 +364,10 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
                     <Loader2 className="h-4 w-4 animate-spin mr-2" />
                     <span className="text-xs">Building histogram...</span>
                   </div>
-                ) : !histogram || histogram.entries.length === 0 ? (
-                  <p className="text-xs text-foreground-placeholder italic p-3 text-center">No repeating values found</p>
+                ) : !histogram || visibleEntries.length === 0 ? (
+                  <p className="text-xs text-foreground-placeholder italic p-3 text-center">
+                    {histogram && histogram.entries.length > 0 ? 'No values match the search/filter' : 'No repeating values found'}
+                  </p>
                 ) : (
                   <table className="w-full text-xs">
                     <thead className="sticky top-0 bg-surface-card">
@@ -304,7 +380,7 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
                       </tr>
                     </thead>
                     <tbody>
-                      {histogram.entries.map((entry) => (
+                      {visibleEntries.map((entry) => (
                         <tr
                           key={entry.value}
                           onClick={() => setSelectedValue(entry.value)}
@@ -319,7 +395,7 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
                             {entry.documents.length} doc{entry.documents.length !== 1 ? 's' : ''}
                           </td>
                           <td className="px-2 py-1 font-mono text-[10px] text-foreground-subtle truncate max-w-0" title={entry.contexts[0]}>
-                            {entry.contexts[0] ?? ''}
+                            <HighlightedContext context={entry.contexts[0] ?? ''} value={entry.value} />
                           </td>
                           <td className="px-2 py-1 text-[10px]">
                             {entry.matched ? (
