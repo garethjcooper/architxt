@@ -65,6 +65,17 @@ While text is selected in the document, the helper pane enables two creation sho
 
 After either action succeeds, the entity list reloads so the pane shows the up-to-date aliases.
 
+### Entity Histogram dialog
+
+With one or more documents selected in the documents table, the toolbar's **Entity Histogram** button opens a two-pane modal that shows which repeating values appear across the selected documents' content, and which of those already exist as entities:
+
+- **Histogram** (left) — a table of repeating values (one row per non-empty line across all selected documents), with columns **Value**, **Count**, **Docs** (how many selected documents contain the value; hover for names), **Context** (the first matching line, with the value shown in bold), and **Matched** (the entity name and whether it matched by `name` or `alias`, or `—` if the value isn't a known entity). Clicking a row selects that value in the helper pane.
+- **Helper** (right) — the same entity/alias reference pane as the Entity Detection dialog, including the **Selected** row (the clicked histogram value, with the **Search** switch to mirror it into the search box live), the per-row **+** alias shortcut, and the **Add Entity** footer button.
+
+Above the table sits a **Search values…** box that filters the Value column live. Below it, a knob bar lets you tune the histogram and **Re-generate** it with the current settings: `minSupport`, `minSupportPct`, `constantRatio`, `maxEntries`, `contextChars`, and `minTokenLength` (same defaults as the trace-profile discovery histogram). The **No tags** switch re-builds the histogram with every entity-tag span masked out first, so values that only ever appear inside a tag — for example the `(a-com:COM-273)` part of `[[Granite (a-com:COM-270)]]` — are not reported as candidates.
+
+The two columns are resizable with the drag handle between them (double-click to reset). Changing entities or aliases afterwards only recomputes the **Matched** flags in place; the histogram itself is not rebuilt unless you press **Re-generate** or toggle **No tags**.
+
 ## How documents fit into architxt
 
 ```text
