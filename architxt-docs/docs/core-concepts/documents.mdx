@@ -48,6 +48,23 @@ After the extraction pipeline runs, architxt stores:
 
 You view this on the **Document Content** tab inside **Document Details**, where you can also switch between highlighted entity tags and plain text.
 
+### Entity Detection dialog
+
+The **View Document** dialog has an **Entity Detection** action that opens a three-pane review modal:
+
+- **Match Review** (left) — the existing **Existing** / **Found** tabs. **Scan** proposes entity tags found in the document; **Insert Tags** applies the selected matches; **Remove Tags** strips all entity markup; **Repair** fixes malformed tags.
+- **Document content** (middle) — the document with highlighted entity tags, or plain text via the **Show Plain** toggle. Clicking a match in either sidebar scrolls the document to it.
+- **Helper** (right) — a reference list of all entities, each row showing the entity name, its `TYPE:ENTITY_ID`, and an alias count. Rows expand to show the alias sub-list. A search box filters by entity name, entity id, type name, or alias.
+
+The three columns are resizable with the drag handles between them (double-click a handle to reset). The helper pane also shows the text currently selected in the document. With the **Search** switch on (right of the selection), the selection mirrors into the helper search box, filtering the list live; switching it off clears the search. When the selection is cleared, a mirrored search is cleared too.
+
+While text is selected in the document, the helper pane enables two creation shortcuts:
+
+- The **+** button on an entity row asks for confirmation, then adds the selected text as an alias of that entity. Alias uniqueness is enforced: an alias that already exists on another entity — or on that entity itself — is rejected.
+- The **Add Entity** button at the bottom of the pane opens the **Create Entity** dialog with the selected text prefilled as the entity name; the standard type, id, and name validation applies.
+
+After either action succeeds, the entity list reloads so the pane shows the up-to-date aliases.
+
 ## How documents fit into architxt
 
 ```text
