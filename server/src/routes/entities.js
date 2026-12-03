@@ -1214,7 +1214,7 @@ router.post('/histogram', async (req, res) => {
 
   const idCheck = validateIdArray({ req, res, field: 'documentIds', logger, path, start });
   if (!idCheck.valid) return;
-  const ids = idCheck.value;
+  const ids = idCheck.ids;
   if (!ids.length) {
     sendResponse({ res, status: 400, error: 'documentIds must be a non-empty array', code: 'VALIDATION_ERROR', logger, method: 'POST', path, duration: Date.now() - start });
     return;
@@ -1223,7 +1223,8 @@ router.post('/histogram', async (req, res) => {
   const db = getDb(req);
   const documents = [];
   for (const id of ids) {
-    const doc = await getDocument(db, id);
+    const docResult = await getDocument(db, id);
+    const doc = docResult?.data ?? docResult;
     if (!doc) {
       sendResponse({ res, status: 404, error: `Document ${id} not found`, code: 'NOT_FOUND', logger, method: 'POST', path, duration: Date.now() - start });
       return;
@@ -1231,7 +1232,8 @@ router.post('/histogram', async (req, res) => {
     documents.push({ docId: doc.doc_id, docName: doc.doc_filename || doc.doc_ext_id, content: doc.doc_content || '' });
   }
 
-  const entities = await listEntitiesForDetection(db);
+  const entitiesResult = await listEntitiesForDetection(db);
+  const entities = entitiesResult?.data ?? entitiesResult;
   const histogram = buildEntityHistogram(documents, entities, options);
 
   sendResponse({
