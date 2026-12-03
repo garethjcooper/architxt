@@ -28,6 +28,7 @@ import {
 import { loadFormatRegistry } from '@/lib/entity-tag-format';
 import { colorForType } from '@/lib/graph/render-utils';
 import { cn } from '@/lib/utils';
+import { ResizeHandle } from '@/app/workspace/_components/panel-layout';
 import { usePagedScroll } from '@/hooks/usePagedScroll';
 
 interface EntityDetectionDialogProps {
@@ -113,6 +114,93 @@ export function EntityDetectionDialog({
     setMirrorSelectionToSearch(on);
     if (!on) setHelperSearch('');
   };
+
+  // 3-column resizer state (ratios of the body row width), Views-page pattern.
+  const mainRowRef = useRef<HTMLDivElement>(null);
+  const [columnWidths, setColumnWidths] = useState({ left: 0.34, middle: 0.42, right: 0.24 });
+  const [resizing, setResizing] = useState<null | 'col1' | 'col2'>(null);
+  const resizeStartRef = useRef({ x: 0, width: 0, widths: { left: 0.34, middle: 0.42, right: 0.24 } });
+  const pendingColumnWidths = useRef<{ left: number; middle: number; right: number } | null>(null);
+  const flushColumnWidthsRef = useRef<number | null>(null);
+
+  const flushColumnWidths = useCallback(() => {
+    flushColumnWidthsRef.current = null;
+    const next = pendingColumnWidths.current;
+    if (next) {
+      pendingColumnWidths.current = null;
+      setColumnWidths(next);
+    }
+  }, []);
+
+  const scheduleFlushColumnWidths = useCallback(() => {
+    if (flushColumnWidthsRef.current != null) return;
+    flushColumnWidthsRef.current = requestAnimationFrame(() => {
+      flushColumnWidths();
+      if (pendingColumnWidths.current != null) scheduleFlushColumnWidths();
+    });
+  }, [flushColumnWidths]);
+
+  const handleResizeStart = useCallback(
+    (pane: 'col1' | 'col2') => (e: React.MouseEvent) => {
+      setResizing(pane);
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+      resizeStartRef.current = {
+        x: e.clientX,
+        width: mainRowRef.current?.getBoundingClientRect().width ?? 0,
+        widths: { ...columnWidths },
+      };
+    },
+    [columnWidths]
+  );
+
+  const handleResizeMove = useCallback(
+    (e: MouseEvent) => {
+      if (!resizing) return;
+      const { x, width, widths } = resizeStartRef.current;
+      if (width <= 0) return;
+      const delta = (e.clientX - x) / width;
+      const MIN = 0.15;
+      if (resizing === 'col1') {
+        const nextLeft = Math.max(MIN, Math.min(widths.left + delta, 1 - 2 * MIN));
+        const nextMiddle = Math.max(MIN, widths.middle - (nextLeft - widths.left));
+        const nextRight = Math.max(MIN, 1 - nextLeft - nextMiddle);
+        pendingColumnWidths.current = { left: nextLeft, middle: nextMiddle, right: nextRight };
+      } else if (resizing === 'col2') {
+        const nextRight = Math.max(MIN, Math.min(widths.right - delta, 1 - 2 * MIN));
+        const nextMiddle = Math.max(MIN, widths.middle + (widths.right - nextRight));
+        const nextLeft = Math.max(MIN, 1 - nextMiddle - nextRight);
+        pendingColumnWidths.current = { left: nextLeft, middle: nextMiddle, right: nextRight };
+      }
+      scheduleFlushColumnWidths();
+    },
+    [resizing, scheduleFlushColumnWidths]
+  );
+
+  const handleResizeEnd = useCallback(() => {
+    setResizing(null);
+    if (flushColumnWidthsRef.current != null) {
+      cancelAnimationFrame(flushColumnWidthsRef.current);
+      flushColumnWidthsRef.current = null;
+    }
+    flushColumnWidths();
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  }, [flushColumnWidths]);
+
+  useEffect(() => {
+    if (!resizing) return;
+    window.addEventListener('mousemove', handleResizeMove);
+    window.addEventListener('mouseup', handleResizeEnd);
+    return () => {
+      window.removeEventListener('mousemove', handleResizeMove);
+      window.removeEventListener('mouseup', handleResizeEnd);
+    };
+  }, [resizing, handleResizeMove, handleResizeEnd]);
+
+  const handleResizeReset = useCallback(() => {
+    setColumnWidths({ left: 0.34, middle: 0.42, right: 0.24 });
+  }, []);
 
   // Reset scan state only when dialog transitions from closed to open
   const wasOpenRef = useRef(false);
@@ -527,9 +615,12 @@ export function EntityDetectionDialog({
           <DialogTitle className="text-xl font-semibold text-foreground-default">Entity Detection</DialogTitle>
         </DialogHeader>
 
-        <div className="flex flex-1 min-h-0 gap-3 overflow-hidden">
+        <div ref={mainRowRef} className="flex flex-1 min-h-0 gap-0 overflow-hidden">
           {/* Sidebar — Match Review */}
-          <div className="w-[29rem] flex-shrink-0 flex flex-col min-h-0 rounded-lg border border-border-default bg-surface-raised overflow-hidden">
+          <div
+            className="flex flex-col min-h-0 min-w-0 rounded-lg border border-border-default bg-surface-raised overflow-hidden"
+            style={{ flex: columnWidths.left }}
+          >
             {/* Header */}
             <div className="px-3 py-2 border-b border-border-default bg-surface-card flex-shrink-0">
               <div className="flex items-center justify-between gap-3">
@@ -808,8 +899,18 @@ export function EntityDetectionDialog({
             </div>
           </div>
 
+          <ResizeHandle
+            direction="vertical"
+            onMouseDown={handleResizeStart('col1')}
+            onDoubleClick={handleResizeReset}
+            title="Drag to resize match review / document columns; double-click to reset"
+          />
+
           {/* Content pane */}
-          <div className="flex-1 min-w-0 rounded-lg border border-border-default bg-surface-raised overflow-hidden flex flex-col">
+          <div
+            className="flex flex-col min-h-0 min-w-0 rounded-lg border border-border-default bg-surface-raised overflow-hidden"
+            style={{ flex: columnWidths.middle }}
+          >
             <div className="flex items-center justify-between px-3 py-1.5 border-b border-border-default flex-shrink-0">
               <span className="text-[10px] text-foreground-subtle font-sans">
                 {showPlainText ? 'Plain text view' : 'Highlighted entities'}
@@ -840,8 +941,18 @@ export function EntityDetectionDialog({
             </div>
           </div>
 
+          <ResizeHandle
+            direction="vertical"
+            onMouseDown={handleResizeStart('col2')}
+            onDoubleClick={handleResizeReset}
+            title="Drag to resize document / helper columns; double-click to reset"
+          />
+
           {/* Helper pane — entity/alias reference while reviewing the document */}
-          <div className="w-72 flex-shrink-0 flex flex-col min-h-0 rounded-lg border border-border-default bg-surface-raised overflow-hidden">
+          <div
+            className="flex flex-col min-h-0 min-w-0 rounded-lg border border-border-default bg-surface-raised overflow-hidden"
+            style={{ flex: columnWidths.right }}
+          >
             <div className="px-3 py-2 border-b border-border-default bg-surface-card flex-shrink-0">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[10px] text-foreground-faint shrink-0 uppercase tracking-wide">
