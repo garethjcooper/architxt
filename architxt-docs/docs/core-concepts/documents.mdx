@@ -48,6 +48,34 @@ After the extraction pipeline runs, architxt stores:
 
 You view this on the **Document Content** tab inside **Document Details**, where you can also switch between highlighted entity tags and plain text.
 
+### Entity Detection dialog
+
+The **View Document** dialog has an **Entity Detection** action that opens a three-pane review modal:
+
+- **Match Review** (left) — the existing **Existing** / **Found** tabs. **Scan** proposes entity tags found in the document; **Insert Tags** applies the selected matches; **Remove Tags** strips all entity markup; **Repair** fixes malformed tags.
+- **Document content** (middle) — the document with highlighted entity tags, or plain text via the **Show Plain** toggle. Clicking a match in either sidebar scrolls the document to it.
+- **Helper** (right) — a reference list of all entities, each row showing the entity name, its `TYPE:ENTITY_ID`, and an alias count. Rows expand to show the alias sub-list. A search box filters by entity name, entity id, type name, or alias.
+
+The three columns are resizable with the drag handles between them (double-click a handle to reset). The helper pane also shows the text currently selected in the document. With the **Search** switch on (right of the selection), the selection mirrors into the helper search box, filtering the list live; switching it off clears the search. When the selection is cleared, a mirrored search is cleared too.
+
+While text is selected in the document, the helper pane enables two creation shortcuts:
+
+- The **+** button on an entity row asks for confirmation, then adds the selected text as an alias of that entity. Alias uniqueness is enforced: an alias that already exists on another entity — or on that entity itself — is rejected.
+- The **Add Entity** button at the bottom of the pane opens the **Create Entity** dialog with the selected text prefilled as the entity name; the standard type, id, and name validation applies.
+
+After either action succeeds, the entity list reloads so the pane shows the up-to-date aliases.
+
+### Entity Histogram dialog
+
+With one or more documents selected in the documents table, the toolbar's **Entity Histogram** button opens a two-pane modal that shows which repeating values appear across the selected documents' content, and which of those already exist as entities:
+
+- **Histogram** (left) — a table of repeating values (one row per non-empty line across all selected documents), with columns **Value**, **Count**, **Docs** (how many selected documents contain the value; hover for names), **Context** (the first matching line, with the value shown in bold), and **Matched** (the entity name and whether it matched by `name` or `alias`, or `—` if the value isn't a known entity). Clicking a row selects that value in the helper pane.
+- **Helper** (right) — the same entity/alias reference pane as the Entity Detection dialog, including the **Selected** row (the clicked histogram value, with the **Search** switch to mirror it into the search box live), the per-row **+** alias shortcut, and the **Add Entity** footer button.
+
+Above the table sits a **Search values…** box that filters the Value column live. Below it, a knob bar lets you tune the histogram and **Re-generate** it with the current settings: `minSupport`, `minSupportPct`, `constantRatio`, `maxEntries`, `contextChars`, and `minTokenLength` (same defaults as the trace-profile discovery histogram). The **No tags** switch re-builds the histogram with every entity-tag span masked out first, so values that only ever appear inside a tag — for example the `(a-com:COM-273)` part of `[[Granite (a-com:COM-270)]]` — are not reported as candidates.
+
+The two columns are resizable with the drag handle between them (double-click to reset). Changing entities or aliases afterwards only recomputes the **Matched** flags in place; the histogram itself is not rebuilt unless you press **Re-generate** or toggle **No tags**.
+
 ## How documents fit into architxt
 
 ```text

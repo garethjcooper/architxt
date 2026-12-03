@@ -256,6 +256,24 @@ export interface Entity {
   updated_at: string;
 }
 
+export interface EntityHistogramEntry {
+  value: string;
+  count: number;
+  rowCount: number;
+  shape: string;
+  contexts: string[];
+  documents: number[];
+  matched: { entityId: string; entityName: string; via: 'name' | 'alias' } | null;
+}
+
+export interface EntityHistogramResult {
+  entries: EntityHistogramEntry[];
+  totalRows: number;
+  totalCandidates: number;
+  truncated: boolean;
+  documents: Array<{ id: number; name: string | null }>;
+}
+
 export type MentalModelReturns = 'generic';
 
 export const MENTAL_MODEL_RETURNS_OPTIONS: { value: MentalModelReturns; label: string }[] = [

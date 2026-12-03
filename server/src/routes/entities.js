@@ -42,7 +42,10 @@ import {
   batchUpdateEntityConfig,
   getNextEntityIdForType,
   findDocumentsForEntities,
+  listEntitiesForDetection,
 } from '../db/crud/entities.js';
+import { getDocument } from '../db/crud/documents.js';
+import { buildEntityHistogram } from '../services/entity-histogram.js';
 import {
   buildEntityInfoMap,
   validateEntityInfoPayload,
@@ -1198,6 +1201,43 @@ router.post('/resolve-from-text', async (req, res) => {
 
   sendResponse({
     res, status: 200, data: { entities },
+    logger, method: 'POST', path, duration: Date.now() - start,
+  });
+});
+
+// Value histogram across the lines of the given documents, with each value
+// flagged when it already exists as an entity name or alias.
+router.post('/histogram', async (req, res) => {
+  const start = Date.now();
+  const path = '/entities/histogram';
+  const { documentIds, options, maskTags } = req.body || {};
+
+  const idCheck = validateIdArray({ req, res, field: 'documentIds', logger, path, start });
+  if (!idCheck.valid) return;
+  const ids = idCheck.ids;
+  if (!ids.length) {
+    sendResponse({ res, status: 400, error: 'documentIds must be a non-empty array', code: 'VALIDATION_ERROR', logger, method: 'POST', path, duration: Date.now() - start });
+    return;
+  }
+
+  const db = getDb(req);
+  const documents = [];
+  for (const id of ids) {
+    const docResult = await getDocument(db, id);
+    const doc = docResult?.data ?? docResult;
+    if (!doc) {
+      sendResponse({ res, status: 404, error: `Document ${id} not found`, code: 'NOT_FOUND', logger, method: 'POST', path, duration: Date.now() - start });
+      return;
+    }
+    documents.push({ docId: doc.doc_id, docName: doc.doc_filename || doc.doc_ext_id, content: doc.doc_content || '' });
+  }
+
+  const entitiesResult = await listEntitiesForDetection(db);
+  const entities = entitiesResult?.data ?? entitiesResult;
+  const histogram = buildEntityHistogram(documents, entities, options, maskTags === true);
+
+  sendResponse({
+    res, status: 200, data: histogram,
     logger, method: 'POST', path, duration: Date.now() - start,
   });
 });

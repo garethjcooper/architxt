@@ -6,6 +6,7 @@ import { listDocuments } from '../db/crud/documents.js';
 import { listAllPending } from '../db/crud/pending-operations.js';
 import { listToolCalls } from '../db/crud/mcp-trace.js';
 import { healthCheck as hindsightHealthCheck } from '../services/hindsight/health.js';
+import { probeConsolidationStatus } from '../services/hindsight/consolidation.js';
 import { healthCheck as doclingHealthCheck } from '../services/docling/client.js';
 import { healthCheck as gotenbergHealthCheck } from '../services/gotenberg/client.js';
 import { isServiceAvailable as gitdiagramAvailable } from '../services/gitdiagram/client.js';
@@ -101,6 +102,11 @@ router.get('/overview', async (req, res) => {
   })();
   const pendingOps = listAllPending(db);
   const pendingCount = pendingOps.success ? (pendingOps.data?.length ?? 0) : 0;
+  // Hindsight-side consolidation jobs (pending+processing per server/bank),
+  // probed live (10s server-side TTL cache). Failures degrade to null.
+  const consolidationProbe = await withTimeout(probeConsolidationStatus(), HEALTH_TIMEOUT_MS * 2)
+    .then((r) => r ?? null)
+    .catch(() => null);
   // Fetch 200 rows — displayed "rows" count collapsed poll runs, so one row
   // can stand for many raw calls (e.g. get_operation ×18).
   const TRACE_WINDOW = 200;
@@ -119,6 +125,7 @@ router.get('/overview', async (req, res) => {
     mcp_endpoint: { query: '/mcp', manage: '/mcp/manage', protocol: '2026-07-28 POST-only' },
     daemons,
     queues: { documents_processing: processingCount || processingDocs, pending_operations: pendingCount },
+    hindsight_consolidation: consolidationProbe,
     mcp_trace: { stats: mcpStats, calls: calls.map((r) => ({ ...r, mtc_arg_keys: r.mtc_arg_keys ? JSON.parse(r.mtc_arg_keys) : null, mtc_params: r.mtc_params ? JSON.parse(r.mtc_params) : null })) },
     checked_at: new Date().toISOString(),
     duration_ms: Date.now() - startedAt,

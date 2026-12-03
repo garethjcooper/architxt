@@ -4,9 +4,13 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Loader2, ScanSearch, ChevronDown, ChevronUp, Wrench, Search } from 'lucide-react';
+import { Switch } from '@/components/ui/switch';
+import { Loader2, ScanSearch, ChevronDown, ChevronUp, ChevronRight, Wrench, Search, Plus } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { entitiesApi, type Entity, documentsApi } from '@/lib/api/client';
+import { entitiesApi, entityTypesApi, type Entity, documentsApi } from '@/lib/api/client';
+import type { EntityType } from '@/lib/types';
+import { CreateEntityDialog } from './create-entity-dialog';
+import { ConfirmDialog } from './confirm-dialog';
 import { toast } from 'sonner';
 import {
   scanForEntityMatches,
@@ -23,6 +27,8 @@ import {
 } from './entity-tagged-content';
 import { loadFormatRegistry } from '@/lib/entity-tag-format';
 import { colorForType } from '@/lib/graph/render-utils';
+import { cn } from '@/lib/utils';
+import { ResizeHandle } from '@/app/workspace/_components/panel-layout';
 import { usePagedScroll } from '@/hooks/usePagedScroll';
 
 interface EntityDetectionDialogProps {
@@ -70,6 +76,132 @@ export function EntityDetectionDialog({
     }
   }, [isOpen, content, workingContent, originalContent]);
 
+  // Track text selected inside the document content pane so the helper pane can
+  // show what the user is currently looking at.
+  const [selectedText, setSelectedText] = useState('');
+  // When on, the document selection mirrors into the helper search box.
+  const [mirrorSelectionToSearch, setMirrorSelectionToSearch] = useState(true);
+  const contentPaneRef = useRef<HTMLDivElement | null>(null);
+  const captureDocumentSelection = useCallback(() => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+      setSelectedText('');
+      return;
+    }
+    const pane = contentPaneRef.current;
+    if (!pane) return;
+    const range = sel.getRangeAt(0);
+    if (!pane.contains(range.commonAncestorContainer)) return; // selection outside the document pane
+    setSelectedText(sel.toString().replace(/\s+/g, ' ').trim());
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    document.addEventListener('selectionchange', captureDocumentSelection);
+    return () => document.removeEventListener('selectionchange', captureDocumentSelection);
+  }, [isOpen, captureDocumentSelection]);
+
+  // Mirror the document selection into the helper search while the toggle is on
+  // (both directions: a new selection replaces the search, clearing the selection
+  // clears a mirrored search).
+  useEffect(() => {
+    if (mirrorSelectionToSearch) {
+      setHelperSearch(selectedText);
+    }
+  }, [selectedText, mirrorSelectionToSearch]);
+
+  const handleMirrorToggle = (on: boolean) => {
+    setMirrorSelectionToSearch(on);
+    if (!on) setHelperSearch('');
+  };
+
+  // 3-column resizer state (ratios of the body row width), Views-page pattern.
+  const mainRowRef = useRef<HTMLDivElement>(null);
+  const [columnWidths, setColumnWidths] = useState({ left: 0.24, middle: 0.52, right: 0.24 });
+  const [resizing, setResizing] = useState<null | 'col1' | 'col2'>(null);
+  const resizeStartRef = useRef({ x: 0, width: 0, widths: { left: 0.24, middle: 0.52, right: 0.24 } });
+  const pendingColumnWidths = useRef<{ left: number; middle: number; right: number } | null>(null);
+  const flushColumnWidthsRef = useRef<number | null>(null);
+
+  const flushColumnWidths = useCallback(() => {
+    flushColumnWidthsRef.current = null;
+    const next = pendingColumnWidths.current;
+    if (next) {
+      pendingColumnWidths.current = null;
+      setColumnWidths(next);
+    }
+  }, []);
+
+  const scheduleFlushColumnWidths = useCallback(() => {
+    if (flushColumnWidthsRef.current != null) return;
+    flushColumnWidthsRef.current = requestAnimationFrame(() => {
+      flushColumnWidths();
+      if (pendingColumnWidths.current != null) scheduleFlushColumnWidths();
+    });
+  }, [flushColumnWidths]);
+
+  const handleResizeStart = useCallback(
+    (pane: 'col1' | 'col2') => (e: React.MouseEvent) => {
+      setResizing(pane);
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+      resizeStartRef.current = {
+        x: e.clientX,
+        width: mainRowRef.current?.getBoundingClientRect().width ?? 0,
+        widths: { ...columnWidths },
+      };
+    },
+    [columnWidths]
+  );
+
+  const handleResizeMove = useCallback(
+    (e: MouseEvent) => {
+      if (!resizing) return;
+      const { x, width, widths } = resizeStartRef.current;
+      if (width <= 0) return;
+      const delta = (e.clientX - x) / width;
+      const MIN = 0.15;
+      if (resizing === 'col1') {
+        const nextLeft = Math.max(MIN, Math.min(widths.left + delta, 1 - 2 * MIN));
+        const nextMiddle = Math.max(MIN, widths.middle - (nextLeft - widths.left));
+        const nextRight = Math.max(MIN, 1 - nextLeft - nextMiddle);
+        pendingColumnWidths.current = { left: nextLeft, middle: nextMiddle, right: nextRight };
+      } else if (resizing === 'col2') {
+        const nextRight = Math.max(MIN, Math.min(widths.right - delta, 1 - 2 * MIN));
+        const nextMiddle = Math.max(MIN, widths.middle + (widths.right - nextRight));
+        const nextLeft = Math.max(MIN, 1 - nextMiddle - nextRight);
+        pendingColumnWidths.current = { left: nextLeft, middle: nextMiddle, right: nextRight };
+      }
+      scheduleFlushColumnWidths();
+    },
+    [resizing, scheduleFlushColumnWidths]
+  );
+
+  const handleResizeEnd = useCallback(() => {
+    setResizing(null);
+    if (flushColumnWidthsRef.current != null) {
+      cancelAnimationFrame(flushColumnWidthsRef.current);
+      flushColumnWidthsRef.current = null;
+    }
+    flushColumnWidths();
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  }, [flushColumnWidths]);
+
+  useEffect(() => {
+    if (!resizing) return;
+    window.addEventListener('mousemove', handleResizeMove);
+    window.addEventListener('mouseup', handleResizeEnd);
+    return () => {
+      window.removeEventListener('mousemove', handleResizeMove);
+      window.removeEventListener('mouseup', handleResizeEnd);
+    };
+  }, [resizing, handleResizeMove, handleResizeEnd]);
+
+  const handleResizeReset = useCallback(() => {
+    setColumnWidths({ left: 0.24, middle: 0.52, right: 0.24 });
+  }, []);
+
   // Reset scan state only when dialog transitions from closed to open
   const wasOpenRef = useRef(false);
   useEffect(() => {
@@ -91,6 +223,12 @@ export function EntityDetectionDialog({
       setIncludedMatchIds(new Set());
       setShowPlainText(false);
       setSearchQuery('');
+      setHelperSearch('');
+      setHelperExpandedIds(new Set());
+      setSelectedText('');
+      setMirrorSelectionToSearch(true);
+      setCreateEntityOpen(false);
+      setAliasConfirmEntity(null);
     }
   }, [isOpen]);
 
@@ -105,6 +243,57 @@ export function EntityDetectionDialog({
         .finally(() => setEntitiesLoading(false));
     }
   }, [isOpen, entities.length]);
+
+  // Reload helper: refresh the entity list after a create/alias change
+  const reloadEntities = useCallback(() => {
+    setEntitiesLoading(true);
+    entitiesApi
+      .list()
+      .then((data) => setEntities(data))
+      .catch(() => { /* silently fail */ })
+      .finally(() => setEntitiesLoading(false));
+  }, []);
+
+  // Entity types for the create dialog
+  const [entityTypes, setEntityTypes] = useState<EntityType[]>([]);
+  useEffect(() => {
+    if (isOpen && entityTypes.length === 0) {
+      entityTypesApi.list().then(setEntityTypes).catch(() => { /* silently fail */ });
+    }
+  }, [isOpen, entityTypes.length]);
+
+  // Create-entity modal, prefilled with the current document selection
+  const [createEntityOpen, setCreateEntityOpen] = useState(false);
+
+  // Alias-add confirmation (entity the + was clicked on)
+  const [aliasConfirmEntity, setAliasConfirmEntity] = useState<Entity | null>(null);
+  const [aliasAdding, setAliasAdding] = useState(false);
+
+  const handleConfirmAddAlias = useCallback(async () => {
+    const entity = aliasConfirmEntity;
+    if (!entity || !selectedText) return;
+    // The server uniqueness check excludes the entity's own row, so guard
+    // against re-adding an alias this entity already has before calling it.
+    if ((entity.aliases ?? []).some((a) => a.toLowerCase() === selectedText.toLowerCase())) {
+      toast.info(`"${selectedText}" is already an alias of ${entity.name}`);
+      setAliasConfirmEntity(null);
+      return;
+    }
+    setAliasAdding(true);
+    try {
+      await entitiesApi.update(entity.id, {
+        aliases: [...(entity.aliases ?? []), selectedText],
+      });
+      toast.success(`Alias "${selectedText}" added to ${entity.name}`);
+      reloadEntities();
+    } catch (err) {
+      // Server validation (e.g. alias already in use) lands here
+      toast.error(err instanceof Error ? err.message : 'Failed to add alias');
+    } finally {
+      setAliasAdding(false);
+      setAliasConfirmEntity(null);
+    }
+  }, [aliasConfirmEntity, selectedText, reloadEntities]);
 
   const handleScan = useCallback(() => {
     // Pass the original tagged content to the shared matcher. It builds the clean
@@ -395,16 +584,50 @@ export function EntityDetectionDialog({
   const [activeSidebarTab, setActiveSidebarTab] = useState<'existing' | 'found'>('existing');
   const contentScroll = usePagedScroll([isOpen, workingContent, showPlainText, activeSidebarTab]);
 
+  // Helper pane: entities as Views-style rows with expandable alias sub-lists.
+  // Search haystack covers entity name, entity_id, type name, and aliases.
+  const [helperSearch, setHelperSearch] = useState('');
+  const [helperExpandedIds, setHelperExpandedIds] = useState<Set<string>>(new Set());
+
+  const sortedEntities = useMemo(
+    () => [...entities].sort((a, b) => a.name.localeCompare(b.name)),
+    [entities]
+  );
+
+  const filteredHelperEntities = useMemo(() => {
+    const q = helperSearch.trim().toLowerCase();
+    if (!q) return sortedEntities;
+    return sortedEntities.filter((e) => {
+      if (e.name.toLowerCase().includes(q)) return true;
+      if (e.entity_id.toLowerCase().includes(q)) return true;
+      if (e.type_name.toLowerCase().includes(q)) return true;
+      return e.aliases.some((a) => a.toLowerCase().includes(q));
+    });
+  }, [sortedEntities, helperSearch]);
+
+  const toggleHelperExpand = (entityId: string) => {
+    setHelperExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(entityId)) next.delete(entityId);
+      else next.add(entityId);
+      return next;
+    });
+  };
+
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
+    <>
+      <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="!w-[85vw] !max-w-none h-[85vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="text-xl font-semibold text-foreground-default">Entity Detection</DialogTitle>
         </DialogHeader>
 
-        <div className="flex flex-1 min-h-0 gap-3 overflow-hidden">
+        <div ref={mainRowRef} className="flex flex-1 min-h-0 gap-0 overflow-hidden">
           {/* Sidebar — Match Review */}
-          <div className="w-[29rem] flex-shrink-0 flex flex-col min-h-0 rounded-lg border border-border-default bg-surface-raised overflow-hidden">
+          <div
+            className="flex flex-col min-h-0 min-w-0 rounded-lg border border-border-default bg-surface-raised overflow-hidden"
+            style={{ flex: columnWidths.left }}
+          >
             {/* Header */}
             <div className="px-3 py-2 border-b border-border-default bg-surface-card flex-shrink-0">
               <div className="flex items-center justify-between gap-3">
@@ -683,8 +906,18 @@ export function EntityDetectionDialog({
             </div>
           </div>
 
+          <ResizeHandle
+            direction="vertical"
+            onMouseDown={handleResizeStart('col1')}
+            onDoubleClick={handleResizeReset}
+            title="Drag to resize match review / document columns; double-click to reset"
+          />
+
           {/* Content pane */}
-          <div className="flex-1 min-h-0 rounded-lg border border-border-default bg-surface-raised overflow-hidden flex flex-col">
+          <div
+            className="flex flex-col min-h-0 min-w-0 rounded-lg border border-border-default bg-surface-raised overflow-hidden"
+            style={{ flex: columnWidths.middle }}
+          >
             <div className="flex items-center justify-between px-3 py-1.5 border-b border-border-default flex-shrink-0">
               <span className="text-[10px] text-foreground-subtle font-sans">
                 {showPlainText ? 'Plain text view' : 'Highlighted entities'}
@@ -699,7 +932,12 @@ export function EntityDetectionDialog({
               </div>
             </div>
             <div
-              {...contentScroll}
+              ref={(el) => {
+                contentPaneRef.current = el;
+                (contentScroll.ref as React.MutableRefObject<HTMLDivElement | null>).current = el;
+              }}
+              tabIndex={contentScroll.tabIndex}
+              onKeyDown={contentScroll.onKeyDown}
               className="flex-1 p-3 overflow-y-auto custom-scrollbar font-mono text-[13px] leading-relaxed focus:outline-none focus:ring-1 focus:ring-focus-ring"
             >
               {showPlainText ? (
@@ -707,6 +945,154 @@ export function EntityDetectionDialog({
               ) : (
                 <EntityTaggedContent content={workingContent} highlightRange={highlightRange} />
               )}
+            </div>
+          </div>
+
+          <ResizeHandle
+            direction="vertical"
+            onMouseDown={handleResizeStart('col2')}
+            onDoubleClick={handleResizeReset}
+            title="Drag to resize document / helper columns; double-click to reset"
+          />
+
+          {/* Helper pane — entity/alias reference while reviewing the document */}
+          <div
+            className="flex flex-col min-h-0 min-w-0 rounded-lg border border-border-default bg-surface-raised overflow-hidden"
+            style={{ flex: columnWidths.right }}
+          >
+            <div className="px-3 py-2 border-b border-border-default bg-surface-card flex-shrink-0">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[10px] text-foreground-faint shrink-0 uppercase tracking-wide">
+                  {filteredHelperEntities.length} of {entities.length} entities
+                </span>
+                <div className="relative flex-1 max-w-[12rem]">
+                  <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-foreground-placeholder" />
+                  <input
+                    type="text"
+                    value={helperSearch}
+                    onChange={(e) => setHelperSearch(e.target.value)}
+                    placeholder="Search name, id, type, alias..."
+                    className="w-full h-7 pl-7 pr-2 rounded-md bg-surface-card border border-border-default text-xs text-foreground-muted placeholder:text-foreground-placeholder focus:outline-none focus:border-border-strong"
+                  />
+                </div>
+              </div>
+            </div>
+            {/* Selected text from the document pane */}
+            <div className="px-3 py-1.5 border-b border-border-default bg-surface-card flex-shrink-0 min-h-[2rem] flex items-center gap-2">
+              {selectedText ? (
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span className="text-[10px] text-foreground-faint shrink-0 uppercase tracking-wide">Selected</span>
+                  <span className="text-xs text-foreground-default truncate font-mono" title={selectedText}>
+                    {selectedText}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-[10px] text-foreground-placeholder italic flex-1">
+                  Select text in the document to see it here
+                </span>
+              )}
+              <label className="flex items-center gap-1.5 shrink-0 cursor-pointer select-none" title="Mirror the selected text into the search box">
+                <span className="text-[10px] text-foreground-subtle">Search</span>
+                <Switch
+                  checked={mirrorSelectionToSearch}
+                  onCheckedChange={handleMirrorToggle}
+                  size="sm"
+                />
+              </label>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-2 space-y-1">
+              {entitiesLoading && entities.length === 0 ? (
+                <div className="flex items-center justify-center h-full text-foreground-placeholder">
+                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                  <span className="text-xs">Loading entities...</span>
+                </div>
+              ) : filteredHelperEntities.length === 0 ? (
+                <p className="text-xs text-foreground-placeholder italic p-2 text-center">
+                  {entities.length === 0 ? 'No entities loaded' : 'No entities match the search'}
+                </p>
+              ) : (
+                filteredHelperEntities.map((entity) => {
+                  const expanded = helperExpandedIds.has(entity.entity_id);
+                  const aliases = entity.aliases ?? [];
+                  const typeLine = `${entity.type_name}:${entity.entity_id}`;
+                  return (
+                    <div
+                      key={entity.entity_id}
+                      className="rounded border border-border-subtle bg-surface-inset overflow-hidden"
+                    >
+                      <div
+                        className="w-full px-2 py-1.5 flex items-center gap-2 text-left hover:bg-surface-card transition-colors cursor-pointer"
+                        style={{ borderLeftColor: colorForType(entity.type_name), borderLeftWidth: 3 }}
+                        onClick={() => toggleHelperExpand(entity.entity_id)}
+                      >
+                        <button
+                          type="button"
+                          className="shrink-0 text-foreground-subtle hover:text-foreground-default"
+                          title={expanded ? 'Collapse' : 'Expand'}
+                        >
+                          {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs text-foreground-default truncate">{entity.name}</div>
+                          <div className="text-[10px] text-foreground-subtle font-mono truncate">{typeLine}</div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!selectedText}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (selectedText) setAliasConfirmEntity(entity);
+                          }}
+                          className="shrink-0 h-5 w-5 inline-flex items-center justify-center rounded text-foreground-subtle hover:text-foreground-default hover:bg-surface-panel disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                          title={selectedText ? `Add "${selectedText}" as alias of ${entity.name}` : 'Select text in the document to add an alias'}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="text-[10px] text-foreground-subtle px-1.5 py-0.5 rounded border border-border-default bg-surface-card shrink-0">
+                          {aliases.length}
+                        </span>
+                      </div>
+
+                      {expanded && (
+                        <div className="border-t border-border-default px-1 py-1 space-y-0.5">
+                          {aliases.length === 0 ? (
+                            <div className="px-2 py-1 text-[10px] text-foreground-placeholder italic">
+                              No aliases
+                            </div>
+                          ) : (
+                            aliases.map((alias) => (
+                              <div
+                                key={alias}
+                                className={cn(
+                                  'flex items-center gap-2 px-2 py-1 rounded hover:bg-surface-card transition-colors'
+                                )}
+                                style={{ borderLeftColor: colorForType(entity.type_name), borderLeftWidth: 2 }}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-[11px] text-foreground-default truncate" title={alias}>
+                                    {alias}
+                                  </div>
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            {/* Footer — add entity from the current selection */}
+            <div className="px-3 py-2 border-t border-border-default flex items-center justify-end gap-2 flex-shrink-0">
+              <Button
+                onClick={() => setCreateEntityOpen(true)}
+                disabled={!selectedText}
+                className="h-7 px-2.5 text-xs bg-accent-primary-solid hover:bg-accent-primary-solid-hover text-foreground-default disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1"
+                title={selectedText ? `Create entity named "${selectedText}"` : 'Select text in the document first'}
+              >
+                Add Entity
+              </Button>
             </div>
           </div>
         </div>
@@ -730,6 +1116,26 @@ export function EntityDetectionDialog({
           </Button>
         </div>
       </DialogContent>
-    </Dialog>
+      </Dialog>
+      <CreateEntityDialog
+        open={createEntityOpen}
+        onOpenChange={setCreateEntityOpen}
+        entityTypes={entityTypes}
+        defaultName={selectedText}
+        onEntityCreated={reloadEntities}
+      />
+      <ConfirmDialog
+        open={aliasConfirmEntity !== null}
+        onOpenChange={(open) => { if (!open) setAliasConfirmEntity(null); }}
+        title="Add alias"
+        description={
+          aliasConfirmEntity && selectedText
+            ? `Add "${selectedText}" as an alias of ${aliasConfirmEntity.name} (${aliasConfirmEntity.type_name}:${aliasConfirmEntity.entity_id})?`
+            : ''
+        }
+        confirmLabel={aliasAdding ? 'Adding…' : 'Add Alias'}
+        onConfirm={handleConfirmAddAlias}
+      />
+    </>
   );
 }

@@ -68,8 +68,15 @@ const navItems: NavItem[] = [
     { href: '/servers', label: 'Servers', icon: Server },
     { href: '/directives', label: 'Directives', icon: DirectiveIcon },
   ] },
-  { href: '/monitoring', label: 'Monitoring', icon: Gauge },
-  { href: '/settings', label: 'Settings', icon: Settings },
+  {
+    href: '/monitoring',
+    label: 'Monitoring',
+    icon: Gauge,
+    children: [
+      { href: '/mcp-trace', label: 'MCP Call Trace', icon: Activity },
+      { href: '/settings', label: 'Settings', icon: Settings },
+    ],
+  },
 ];
 
 interface ShellProps {

@@ -2,6 +2,28 @@
 
 All notable changes to architxt are documented in this file.
 
+## [0.5.5] - 2026-12-04
+
+### Added
+
+- **Entity Histogram dialog** (feat/v055): with documents selected on the Documents page, the toolbar's **Entity Histogram** button opens a two-pane modal — a per-line value histogram across all selected documents (reusing the trace-profile discovery histogram, with the same knob bar: `minSupport`, `minSupportPct`, `constantRatio`, `maxEntries`, `contextChars`, `minTokenLength`, plus Re-generate) and the entity/alias helper pane. Columns: Value (searchable), Count, Docs, Context (matched value bolded), Matched (entity name + `name`/`alias`). The **No tags** switch re-builds the histogram with entity-tag spans masked out positionally, so values found only inside tags (e.g. the id within `[[Granite (a-com:COM-270)]]`) are not reported. New endpoint `POST /api/v1/entities/histogram`.
+- **Hindsight consolidation monitoring** (feat/v055): a live probe (`GET /api/v1/hindsight/consolidation-status`, ~10s server-side cache) checks every registered Hindsight server's banks for `type=consolidation` operations in `pending`/`processing` status. Results appear as one row per affected server/bank — showing server name, base URL, and bank id — in the top-bar Hindsight indicator, and as a fifth **Consolidating** card in the Monitoring status strip.
+- **MCP Call Trace page** (feat/v055): the live MCP tool-call table (client filter, collapse-polls, clear trace) moved from the Monitoring page to its own `/mcp-trace` page.
+
+### Changed
+
+- Sidebar nav: **Monitoring** is now a group rolling up **MCP Call Trace** and **Settings** (Settings moved out of the top level).
+- Hindsight docker image in `docker-compose.yml` switched from the pinned `ghcr.io/vectorize-io/hindsight:1.3.0` to `:latest`.
+- Version bumped to 0.5.5 across root/workspace `package.json` files, workspace deps, `docker-compose.yml` architxt tag, and `ui/public/version.json`.
+
+### Fixed
+
+- Entity Histogram "No tags" switch no longer flips itself back off after toggling (stable callback identity via ref).
+
+### Docs
+
+- architxt-docs: Entity Histogram dialog documented on the Documents page; Monitoring page updated for the fifth Consolidating card, the child nav pages, and the consolidation probe.
+
 ## [0.5.4] - 2026-11-30
 
 ### Added

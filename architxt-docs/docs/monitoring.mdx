@@ -4,13 +4,17 @@ sidebar_position: 4
 
 # Monitoring
 
-The **Monitoring** page is the live operations view of your architxt instance. It shows whether the architxt server itself and every external service it depends on are healthy, which background daemons are running, how much work is queued, and a live trace of MCP tool calls made by connected agents.
+The **Monitoring** page is the live operations view of your architxt instance. It shows whether the architxt server itself and every external service it depends on are healthy, which background daemons are running, how much work is queued, and whether any Hindsight banks are consolidating.
 
 Open it from the sidebar (**Monitoring**). The page auto-refreshes every 10 seconds; click **Refresh** to update immediately. The header line shows how many services are healthy, when the page last refreshed, and the auto-refresh interval.
 
+:::info
+The **MCP Call Trace** page — the live record of tool calls made against architxt's MCP endpoint — and the **Settings** page are children of **Monitoring** in the sidebar.
+:::
+
 ## Status strip
 
-Four cards across the top summarize the server at a glance:
+Five cards across the top summarize the server at a glance:
 
 | Card | What it means |
 |---|---|
@@ -18,6 +22,9 @@ Four cards across the top summarize the server at a glance:
 | **Uptime** | How long the architxt server process has been running. |
 | **Documents processing** | Number of documents currently in extraction. |
 | **Pending operations** | Number of pending async MCP operations, with the MCP error count over the trace window as a sub-line. |
+| **Consolidating** | Number of Hindsight **consolidation jobs** currently pending or processing across all registered Hindsight servers, with a sub-line naming the affected banks as `server/bank` (up to three, then `…`). Shows `idle` when nothing is running. |
+
+The **Consolidating** card is probed live: architxt asks each registered Hindsight server for `type=consolidation` operations in `pending`/`processing` status on every bank (results are cached server-side for ~10 seconds so the 10-second page refresh doesn't flood the servers). It answers "is a bank busy consolidating?" at a glance — expand the sidebar's **Monitoring → MCP Call Trace** page for per-call detail, and the top-bar Hindsight indicator shows the same consolidation rows inline.
 
 ## Services
 
@@ -46,7 +53,7 @@ A daemon showing **disabled** simply means it is not running in this deployment 
 
 ## MCP call trace
 
-The **MCP call trace** table records tool calls made against architxt's MCP endpoint, newest first. It is the fastest way to see what connected agents are actually doing — and to debug a call that returned an error.
+The live **MCP call trace** has its own page now — open **Monitoring → MCP Call Trace** in the sidebar. That page records tool calls made against architxt's MCP endpoint, newest first. It is the fastest way to see what connected agents are actually doing — and to debug a call that returned an error.
 
 | Column | What it means |
 |---|---|
@@ -78,8 +85,8 @@ Click **Clear trace** (disabled when the trace is empty) to delete all recorded 
    Monitoring  ──►  services (Hindsight, docling-serve, Gotenberg, gitdiagram-serve)
       │
       ├──►  daemons (extract / Hindsight poll / graph sync)
-      ├──►  queues (documents processing, pending MCP operations)
-      └──►  MCP call trace  ◄──  agents calling the /mcp endpoint
+      ├──►  queues (documents processing, pending MCP operations, Hindsight consolidation)
+      └──►  MCP Call Trace  ◄──  agents calling the /mcp endpoint (child page)
 ```
 
 Server health is also checked per registered server on the [Servers](./getting-started/servers) page; the Monitoring page aggregates those checks together with everything else in one place.
