@@ -117,9 +117,9 @@ export function EntityDetectionDialog({
 
   // 3-column resizer state (ratios of the body row width), Views-page pattern.
   const mainRowRef = useRef<HTMLDivElement>(null);
-  const [columnWidths, setColumnWidths] = useState({ left: 0.34, middle: 0.42, right: 0.24 });
+  const [columnWidths, setColumnWidths] = useState({ left: 0.24, middle: 0.52, right: 0.24 });
   const [resizing, setResizing] = useState<null | 'col1' | 'col2'>(null);
-  const resizeStartRef = useRef({ x: 0, width: 0, widths: { left: 0.34, middle: 0.42, right: 0.24 } });
+  const resizeStartRef = useRef({ x: 0, width: 0, widths: { left: 0.24, middle: 0.52, right: 0.24 } });
   const pendingColumnWidths = useRef<{ left: number; middle: number; right: number } | null>(null);
   const flushColumnWidthsRef = useRef<number | null>(null);
 
@@ -199,7 +199,7 @@ export function EntityDetectionDialog({
   }, [resizing, handleResizeMove, handleResizeEnd]);
 
   const handleResizeReset = useCallback(() => {
-    setColumnWidths({ left: 0.34, middle: 0.42, right: 0.24 });
+    setColumnWidths({ left: 0.24, middle: 0.52, right: 0.24 });
   }, []);
 
   // Reset scan state only when dialog transitions from closed to open
