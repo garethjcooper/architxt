@@ -40,11 +40,8 @@ import { UNIFIED_RESPONSE_SCHEMA } from '../services/contextual-graph/unified-re
 import { db } from '../db/connection.js';
 import { createLogger } from '../utils/logger.js';
 import { getExpandedDocumentMetadata } from '../db/crud/document-metadata.js';
-import {
-  listPendingByServerBank,
-  dismissPendingOperation,
-  listAllPending,
-} from '../db/crud/pending-operations.js';
+import { listPendingByServerBank, dismissPendingOperation, listAllPending } from '../db/crud/pending-operations.js';
+import { probeConsolidationStatus } from '../services/hindsight/consolidation.js';
 import { getSyncedFields } from '../entity-tag-format.js';
 import { getAllEntitiesWithTypes } from '../db/crud/entities.js';
 import { sendResponse } from '../utils/route-helpers.js';
@@ -1732,6 +1729,36 @@ router.get('/operations/all', async (req, res) => {
     });
   } catch (err) {
     logger.error('List all operations failed', { error: err.message });
+    res.status(500).json({ error: err.message, code: 'INTERNAL_ERROR' });
+  }
+});
+
+/**
+ * @openapi
+ * /hindsight/consolidation-status:
+ *   get:
+ *     summary: Running consolidation jobs per Hindsight server/bank
+ *     description: |
+ *       Probes every configured Hindsight server's banks via
+ *       GET {server}/v1/default/banks/{bank_id}/operations?type=consolidation
+ *       (status=pending|processing) and reports counts per bank. Results are
+ *       cached server-side for ~10s. Used by the top-bar indicator and the
+ *       monitoring page. Pass ?fresh=true to bypass the cache.
+ *     tags: [Hindsight]
+ *     parameters:
+ *       - in: query
+ *         name: fresh
+ *         schema: { type: boolean, default: false }
+ *     responses:
+ *       200:
+ *         description: Consolidation status per server/bank
+ */
+router.get('/consolidation-status', async (req, res) => {
+  try {
+    const result = await probeConsolidationStatus({ fresh: req.query.fresh === 'true' });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    logger.error('Consolidation status probe failed', { error: err.message });
     res.status(500).json({ error: err.message, code: 'INTERNAL_ERROR' });
   }
 });

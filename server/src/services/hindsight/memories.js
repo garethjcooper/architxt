@@ -159,12 +159,13 @@ export async function resolveChildOperationId(serverId, bankId, parentOperationI
  * @param {string} bankId - Bank identifier
  * @param {Object} [options]
  * @param {string} [options.status] - Optional status filter (e.g. 'pending', 'processing')
+ * @param {string} [options.type] - Optional operation-type filter (e.g. 'consolidation', 'retain')
  * @param {number} [options.limit=100] - Page size (Hindsight caps at 100)
  * @param {number} [options.offset=0] - Page offset
  * @param {boolean} [options.excludeParents=false] - If true, add exclude_parents=true
- * @returns {Promise<{success: boolean, operations?: Array, error?: string}>}
+ * @returns {Promise<{success: boolean, operations?: Array, total?: number, error?: string}>}
  */
-export async function listOperations(serverId, bankId, { status, limit = 100, offset = 0, excludeParents = false } = {}) {
+export async function listOperations(serverId, bankId, { status, type, limit = 100, offset = 0, excludeParents = false } = {}) {
   const configResult = await getServerConfig(serverId);
   if (!configResult.success) return configResult;
   if (!bankId) return { success: false, error: 'bankId is required' };
@@ -176,6 +177,9 @@ export async function listOperations(serverId, bankId, { status, limit = 100, of
   params.set('offset', String(offset));
   if (status) {
     params.set('status', status);
+  }
+  if (type) {
+    params.set('type', type);
   }
   if (excludeParents) {
     params.set('exclude_parents', 'true');
@@ -194,10 +198,10 @@ export async function listOperations(serverId, bankId, { status, limit = 100, of
     }
 
     const data = await response.json();
-    logger.debug('Hindsight listOperations complete', { serverId, bankId, status, offset, excludeParents, count: data.operations?.length || 0 });
-    return { success: true, operations: data.operations || [] };
+    logger.debug('Hindsight listOperations complete', { serverId, bankId, status, type, offset, excludeParents, count: data.operations?.length || 0 });
+    return { success: true, operations: data.operations || [], total: data.total ?? (data.operations?.length || 0) };
   } catch (error) {
-    logger.error('Hindsight listOperations error', { serverId, bankId, status, offset, excludeParents, error: error.message });
+    logger.error('Hindsight listOperations error', { serverId, bankId, status, type, offset, excludeParents, error: error.message });
     return { success: false, error: error.message };
   }
 }

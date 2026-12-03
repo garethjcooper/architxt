@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { formatDistanceToNow } from 'date-fns';
 import { PageShell } from '@/app/components/page-shell';
-import { monitoringApi, mcpTraceApi, type MonitoringOverview, type MonitoringService, type MonitoringDaemon, type MonitoringMcpCall } from '@/lib/api/client';
+import { monitoringApi, mcpTraceApi, type MonitoringOverview, type MonitoringService, type MonitoringDaemon, type MonitoringMcpCall, type MonitoringConsolidationStatus } from '@/lib/api/client';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Switch } from '@/components/ui/switch';
 import { CheckCircle2, XCircle, Loader2, RefreshCw, CircleDot, Trash2, ChevronRight, ChevronDown } from 'lucide-react';
@@ -149,6 +149,65 @@ function TraceRow({ call, pollCount = 1 }: { call: MonitoringMcpCall; pollCount?
       </tr>
     )}
     </>
+  );
+}
+
+function ConsolidationPanel({ status }: { status: MonitoringConsolidationStatus | null }) {
+  if (!status) {
+    return (
+      <div className="rounded-md bg-surface-card border border-on-dark/[0.08] p-3">
+        <h2 className="text-lg font-semibold text-foreground-default mb-2">Hindsight consolidation</h2>
+        <p className="text-xs text-foreground-subtle">Probe unavailable</p>
+      </div>
+    );
+  }
+  const rows = status.servers.flatMap((s) =>
+    s.banks
+      .filter((b) => b.total > 0)
+      .map((b) => ({ ...b, server: s }))
+  );
+  const totalJobs = rows.reduce((n, r) => n + r.total, 0);
+  return (
+    <div className="rounded-md bg-surface-card border border-on-dark/[0.08] p-3">
+      <div className="flex items-center justify-between mb-2">
+        <h2 className="text-lg font-semibold text-foreground-default">Hindsight consolidation</h2>
+        <span className={`text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded border ${totalJobs > 0 ? 'bg-badge-info-bg text-badge-info-fg border-badge-info-bd' : 'bg-badge-success-bg text-badge-success-fg border-badge-success-bd'}`}>
+          {totalJobs > 0 ? `${totalJobs} running` : 'idle'}
+        </span>
+      </div>
+      {rows.length === 0 ? (
+        <p className="text-xs text-foreground-subtle">
+          No consolidation jobs pending or processing on any configured server.
+        </p>
+      ) : (
+        <table className="w-full">
+          <thead>
+            <tr className="border-b border-border-default">
+              <th className="text-left text-foreground-faint uppercase text-[10px] py-1.5 pr-3">Server</th>
+              <th className="text-left text-foreground-faint uppercase text-[10px] py-1.5 pr-3">Bank</th>
+              <th className="text-left text-foreground-faint uppercase text-[10px] py-1.5 pr-3">Running</th>
+              <th className="text-left text-foreground-faint uppercase text-[10px] py-1.5">Queued</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={`${r.server.server_id}-${r.bank_id}`} className="border-b border-border-default hover:bg-surface-hover">
+                <td className="py-1.5 pr-3">
+                  <div className="text-xs text-foreground-default font-medium">{r.server.name || `server ${r.server.server_id}`}</div>
+                  <div className="text-[10px] text-foreground-faint font-mono">{r.server.base_url}</div>
+                </td>
+                <td className="py-1.5 pr-3 text-xs text-foreground-faint font-mono">{r.bank_id}</td>
+                <td className="py-1.5 pr-3 text-xs text-foreground-subtle tabular-nums">{r.processing}</td>
+                <td className="py-1.5 text-xs text-foreground-subtle tabular-nums">{r.pending}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p className="text-[10px] text-foreground-placeholder mt-2">
+        probed {formatDistanceToNow(new Date(status.checked_at), { addSuffix: true })} · type=consolidation, status=pending|processing
+      </p>
+    </div>
   );
 }
 
@@ -324,6 +383,9 @@ export default function MonitoringPage() {
             </tbody>
           </table>
         </div>
+
+        {/* Hindsight consolidation */}
+        <ConsolidationPanel status={data?.hindsight_consolidation ?? null} />
       </div>
 
       {/* MCP trace — fills remaining viewport height */}
