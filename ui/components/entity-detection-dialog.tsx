@@ -5,9 +5,12 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Switch } from '@/components/ui/switch';
-import { Loader2, ScanSearch, ChevronDown, ChevronUp, ChevronRight, Wrench, Search } from 'lucide-react';
+import { Loader2, ScanSearch, ChevronDown, ChevronUp, ChevronRight, Wrench, Search, Plus } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { entitiesApi, type Entity, documentsApi } from '@/lib/api/client';
+import { entitiesApi, entityTypesApi, type Entity, documentsApi } from '@/lib/api/client';
+import type { EntityType } from '@/lib/types';
+import { CreateEntityDialog } from './create-entity-dialog';
+import { ConfirmDialog } from './confirm-dialog';
 import { toast } from 'sonner';
 import {
   scanForEntityMatches,
@@ -136,6 +139,8 @@ export function EntityDetectionDialog({
       setHelperExpandedIds(new Set());
       setSelectedText('');
       setMirrorSelectionToSearch(true);
+      setCreateEntityOpen(false);
+      setAliasConfirmEntity(null);
     }
   }, [isOpen]);
 
@@ -150,6 +155,50 @@ export function EntityDetectionDialog({
         .finally(() => setEntitiesLoading(false));
     }
   }, [isOpen, entities.length]);
+
+  // Reload helper: refresh the entity list after a create/alias change
+  const reloadEntities = useCallback(() => {
+    setEntitiesLoading(true);
+    entitiesApi
+      .list()
+      .then((data) => setEntities(data))
+      .catch(() => { /* silently fail */ })
+      .finally(() => setEntitiesLoading(false));
+  }, []);
+
+  // Entity types for the create dialog
+  const [entityTypes, setEntityTypes] = useState<EntityType[]>([]);
+  useEffect(() => {
+    if (isOpen && entityTypes.length === 0) {
+      entityTypesApi.list().then(setEntityTypes).catch(() => { /* silently fail */ });
+    }
+  }, [isOpen, entityTypes.length]);
+
+  // Create-entity modal, prefilled with the current document selection
+  const [createEntityOpen, setCreateEntityOpen] = useState(false);
+
+  // Alias-add confirmation (entity the + was clicked on)
+  const [aliasConfirmEntity, setAliasConfirmEntity] = useState<Entity | null>(null);
+  const [aliasAdding, setAliasAdding] = useState(false);
+
+  const handleConfirmAddAlias = useCallback(async () => {
+    const entity = aliasConfirmEntity;
+    if (!entity || !selectedText) return;
+    setAliasAdding(true);
+    try {
+      await entitiesApi.update(entity.id, {
+        aliases: [...(entity.aliases ?? []), selectedText],
+      });
+      toast.success(`Alias "${selectedText}" added to ${entity.name}`);
+      reloadEntities();
+    } catch (err) {
+      // Server validation (e.g. alias already in use) lands here
+      toast.error(err instanceof Error ? err.message : 'Failed to add alias');
+    } finally {
+      setAliasAdding(false);
+      setAliasConfirmEntity(null);
+    }
+  }, [aliasConfirmEntity, selectedText, reloadEntities]);
 
   const handleScan = useCallback(() => {
     // Pass the original tagged content to the shared matcher. It builds the clean
@@ -471,7 +520,8 @@ export function EntityDetectionDialog({
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
+    <>
+      <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="!w-[85vw] !max-w-none h-[85vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="text-xl font-semibold text-foreground-default">Entity Detection</DialogTitle>
@@ -868,6 +918,18 @@ export function EntityDetectionDialog({
                           <div className="text-xs text-foreground-default truncate">{entity.name}</div>
                           <div className="text-[10px] text-foreground-subtle font-mono truncate">{typeLine}</div>
                         </div>
+                        <button
+                          type="button"
+                          disabled={!selectedText}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (selectedText) setAliasConfirmEntity(entity);
+                          }}
+                          className="shrink-0 h-5 w-5 inline-flex items-center justify-center rounded text-foreground-subtle hover:text-foreground-default hover:bg-surface-panel disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                          title={selectedText ? `Add "${selectedText}" as alias of ${entity.name}` : 'Select text in the document to add an alias'}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
                         <span className="text-[10px] text-foreground-subtle px-1.5 py-0.5 rounded border border-border-default bg-surface-card shrink-0">
                           {aliases.length}
                         </span>
@@ -903,6 +965,18 @@ export function EntityDetectionDialog({
                 })
               )}
             </div>
+            {/* Footer — add entity from the current selection */}
+            <div className="px-3 py-2 border-t border-border-default flex items-center justify-end gap-2 flex-shrink-0">
+              <Button
+                onClick={() => setCreateEntityOpen(true)}
+                disabled={!selectedText}
+                className="h-7 px-2.5 text-xs bg-accent-primary-solid hover:bg-accent-primary-solid-hover text-foreground-default disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1"
+                title={selectedText ? `Create entity named "${selectedText}"` : 'Select text in the document first'}
+              >
+                <Plus className="h-3 w-3" />
+                Add Entity
+              </Button>
+            </div>
           </div>
         </div>
 
@@ -925,6 +999,26 @@ export function EntityDetectionDialog({
           </Button>
         </div>
       </DialogContent>
-    </Dialog>
+      </Dialog>
+      <CreateEntityDialog
+        open={createEntityOpen}
+        onOpenChange={setCreateEntityOpen}
+        entityTypes={entityTypes}
+        defaultName={selectedText}
+        onEntityCreated={reloadEntities}
+      />
+      <ConfirmDialog
+        open={aliasConfirmEntity !== null}
+        onOpenChange={(open) => { if (!open) setAliasConfirmEntity(null); }}
+        title="Add alias"
+        description={
+          aliasConfirmEntity && selectedText
+            ? `Add "${selectedText}" as an alias of ${aliasConfirmEntity.name} (${aliasConfirmEntity.type_name}:${aliasConfirmEntity.entity_id})?`
+            : ''
+        }
+        confirmLabel={aliasAdding ? 'Adding…' : 'Add Alias'}
+        onConfirm={handleConfirmAddAlias}
+      />
+    </>
   );
 }

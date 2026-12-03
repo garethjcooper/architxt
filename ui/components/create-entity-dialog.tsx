@@ -17,9 +17,10 @@ interface Props {
   entityTypes: EntityType[];
   onEntityCreated?: () => void;
   defaultTypeId?: number;
+  defaultName?: string;
 }
 
-export function CreateEntityDialog({ open, onOpenChange, entityTypes, onEntityCreated, defaultTypeId }: Props) {
+export function CreateEntityDialog({ open, onOpenChange, entityTypes, onEntityCreated, defaultTypeId, defaultName }: Props) {
   const [isLoading, setIsLoading] = useState(false);
   const [typeId, setTypeId] = useState<number | ''>('');
   const [entityId, setEntityId] = useState('');
@@ -68,6 +69,13 @@ export function CreateEntityDialog({ open, onOpenChange, entityTypes, onEntityCr
       setTypeId(defaultTypeId);
     }
   }, [open, defaultTypeId]);
+
+  // Prefill the name when the caller supplies one (e.g. selected document text)
+  useEffect(() => {
+    if (open && defaultName) {
+      setName(defaultName);
+    }
+  }, [open, defaultName]);
 
   // Inherit type defaults when type changes
   useEffect(() => {
