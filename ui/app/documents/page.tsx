@@ -23,11 +23,12 @@ import { ManageTagsDialog } from '@/components/manage-tags-dialog';
 import { ManageMetadataDialog } from '@/components/manage-metadata-dialog';
 import { ManageContextDialog } from '@/components/manage-context-dialog';
 import { ManageDocumentConfigDialog } from '@/components/manage-document-config-dialog';
+import { EntityHistogramDialog } from '@/components/entity-histogram-dialog';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { BatchProgressDialog, type BatchItem, type BatchResult } from '@/components/batch-progress-dialog';
 import { DeleteDocumentsFromBankDialog } from '@/components/delete-documents-from-bank-dialog';
 import { HindsightIcon } from '@/components/icons/hindsight-icon';
-import { FileText, AlertCircle, Plus, Trash2, Play, RefreshCw, Tag, FolderOpen, Search, X, ScanSearch, TableIcon, Settings2 } from 'lucide-react';
+import { FileText, AlertCircle, Plus, Trash2, Play, RefreshCw, Tag, FolderOpen, Search, X, ScanSearch, TableIcon, Settings2, BarChart3 } from 'lucide-react';
 import { ArchitxtIcon } from '@/components/icons/architxt-icon';
 import { toast } from 'sonner';
 import { PageShell } from '@/app/components/page-shell';
@@ -78,6 +79,7 @@ function DocumentsPageContent() {
   const [manageMetadataDialogOpen, setManageMetadataDialogOpen] = useState(false);
   const [manageContextDialogOpen, setManageContextDialogOpen] = useState(false);
   const [manageConfigDialogOpen, setManageConfigDialogOpen] = useState(false);
+  const [entityHistogramOpen, setEntityHistogramOpen] = useState(false);
   const [selectedDocument, setSelectedDocument] = useState<Document | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteFromBankOpen, setDeleteFromBankOpen] = useState(false);
@@ -355,6 +357,7 @@ function DocumentsPageContent() {
               <Button onClick={() => setManageContextDialogOpen(true)} disabled={selected.size === 0} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-accent-secondary-bd text-accent-secondary-fg hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><FolderOpen className="h-3.5 w-3.5" />Context</Button>
               <Button onClick={() => setManageConfigDialogOpen(true)} disabled={selected.size === 0} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-border-strong text-foreground-muted hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><Settings2 className="h-3.5 w-3.5" />Config</Button>
               <Button onClick={handleExtractAction} disabled={isExtractDisabled} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-accent-secondary-bd text-accent-secondary-fg hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><Play className="h-3.5 w-3.5" />{extractButtonLabel}</Button>
+              <Button onClick={() => setEntityHistogramOpen(true)} disabled={selected.size === 0} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-accent-secondary-bd text-accent-secondary-fg hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><BarChart3 className="h-3.5 w-3.5" />Entity Histogram</Button>
               <div className="flex-1" />
               <div className="w-px h-5 bg-surface-panel mx-1" />
               <Button onClick={fetchDocuments} title="Refresh" className="inline-flex items-center justify-center h-8 w-8 rounded text-sm font-medium bg-surface-card border border-border-default text-foreground-default hover:bg-surface-hover transition-colors"><RefreshCw className="h-3.5 w-3.5" /></Button>
@@ -706,6 +709,12 @@ function DocumentsPageContent() {
           clearSelection();
           fetchDocuments();
         }}
+      />
+
+      <EntityHistogramDialog
+        isOpen={entityHistogramOpen}
+        documentIds={useMemo(() => Array.from(selected), [selected])}
+        onClose={() => setEntityHistogramOpen(false)}
       />
 
       <ConfirmDialog
