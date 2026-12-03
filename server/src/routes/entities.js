@@ -1210,7 +1210,7 @@ router.post('/resolve-from-text', async (req, res) => {
 router.post('/histogram', async (req, res) => {
   const start = Date.now();
   const path = '/entities/histogram';
-  const { documentIds, options } = req.body || {};
+  const { documentIds, options, maskTags } = req.body || {};
 
   const idCheck = validateIdArray({ req, res, field: 'documentIds', logger, path, start });
   if (!idCheck.valid) return;
@@ -1234,7 +1234,7 @@ router.post('/histogram', async (req, res) => {
 
   const entitiesResult = await listEntitiesForDetection(db);
   const entities = entitiesResult?.data ?? entitiesResult;
-  const histogram = buildEntityHistogram(documents, entities, options);
+  const histogram = buildEntityHistogram(documents, entities, options, maskTags === true);
 
   sendResponse({
     res, status: 200, data: histogram,

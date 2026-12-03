@@ -64,5 +64,18 @@ describe('entity-histogram', () => {
       const h = buildEntityHistogram(docs, [], { minSupport: 1, maxEntries: 5 });
       assert.ok(h.entries.length <= 5);
     });
+
+    it('maskTags blanks tag spans so inner id values are not reported', () => {
+      const tagged = [
+        { docId: 1, content: 'uses [[Granite (a-com:COM-270)]] heavily\nuses [[Granite (a-com:COM-270)]] again\nplain line here' },
+      ];
+      const plain = buildEntityHistogram(tagged, [], { minSupport: 1, maxEntries: 50 });
+      assert.ok(plain.entries.some((e) => e.value.includes('a-com:COM-270')), 'unmasked run should surface the tag id');
+      const masked = buildEntityHistogram(tagged, [], { minSupport: 1, maxEntries: 50 }, true);
+      assert.ok(!masked.entries.some((e) => e.value.includes('a-com:COM-270')), 'masked run must not report the tag id');
+      assert.ok(masked.entries.some((e) => e.value === 'heavily' || e.value === 'again'), 'surrounding words are still histogrammed');
+      // Masking preserves line count (spaces, not newlines, replace the tag)
+      assert.equal(masked.totalRows, plain.totalRows);
+    });
   });
 });

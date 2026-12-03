@@ -708,10 +708,10 @@ export const entitiesApi = {
       method: 'POST',
       body: JSON.stringify({ text }),
     }),
-  histogram: (documentIds: number[], options?: Record<string, unknown>) =>
+  histogram: (documentIds: number[], options?: Record<string, unknown>, maskTags?: boolean) =>
     fetchApi<EntityHistogramResult>('/entities/histogram', {
       method: 'POST',
-      body: JSON.stringify({ documentIds, options }),
+      body: JSON.stringify({ documentIds, options, maskTags }),
     }),
 };
 
