@@ -1370,4 +1370,4 @@ export async function discoverFieldExtractionRules(rows, existingRules = null, o
   };
 }
 
-export { mergeFieldRules, mergePayloadFields, buildPositionalCandidates, buildValueHistogram, buildHistogramPrompt, applyNameMapToFields, isPlausibleFieldRule, tokenShape, classifyNameMapGroups, splitDelimited, safeFieldName, DEFAULT_HISTOGRAM_STOPWORDS };
+export { mergeFieldRules, mergePayloadFields, buildPositionalCandidates, buildValueHistogram, buildHistogramPrompt, applyNameMapToFields, isPlausibleFieldRule, tokenShape, classifyNameMapGroups, splitDelimited, safeFieldName, tokenizeHeaderForHistogram, DEFAULT_HISTOGRAM_STOPWORDS };
