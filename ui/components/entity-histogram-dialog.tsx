@@ -4,13 +4,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { entitiesApi, entityTypesApi } from '@/lib/api/client';
+import { documentsApi, entitiesApi, entityTypesApi } from '@/lib/api/client';
 import type { Entity, EntityType, EntityHistogramResult } from '@/lib/types';
 import { CreateEntityDialog } from './create-entity-dialog';
 import { ConfirmDialog } from './confirm-dialog';
 import { ResizeHandle } from '@/app/workspace/_components/panel-layout';
 import { colorForType } from '@/lib/graph/render-utils';
 import { getCachedFormat, loadFormatRegistry } from '@/lib/entity-tag-format';
+import { findExistingEntityTags as sharedFindExistingEntityTags } from '@architxt/entity-matcher';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { ChevronDown, ChevronRight, Loader2, Plus, RefreshCw, Search, X } from 'lucide-react';
@@ -48,12 +49,12 @@ function HighlightedContext({ context, value }: { context: string; value: string
   );
 }
 
-// Safe accessor so the memo below never throws if the registry isn't loaded yet
-function getCachedFormatSafe(): { active: { regexSource: string; regexFlags: string; presentInIndicator?: string } } {
+// Safe accessor for the active tag format (used to extract tags from documents)
+function getCachedFormatSafe(): { active: { key: string; regexSource: string; regexFlags: string; presentInIndicator: string } } {
   try {
     return getCachedFormat();
   } catch {
-    return { active: { regexSource: '\\[\\[(.*?)\\s*(?:\\(([^)]*)\\))?\\]\\]', regexFlags: 'g', presentInIndicator: '[[' } };
+    return { active: { key: 'v3-single-entity', regexSource: '\\[\\[(.*?)\\s*(?:\\(([^)]*)\\))?\\]\\]', regexFlags: 'g', presentInIndicator: '[[' } };
   }
 }
 
@@ -72,6 +73,9 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
   const [aliasAdding, setAliasAdding] = useState(false);
   const [valueSearch, setValueSearch] = useState('');
   const [excludeTagPattern, setExcludeTagPattern] = useState(false);
+  // Inner text of every entity tag actually present in the selected documents
+  // (built once per open from the documents' content via the shared matcher).
+  const [tagValues, setTagValues] = useState<Set<string> | null>(null);
 
   // Histogram knobs (string inputs, trace-profile parity)
   const [knobs, setKnobs] = useState<Record<keyof typeof HISTOGRAM_KNOB_DEFAULTS, string>>({
@@ -123,7 +127,9 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
       .finally(() => setEntitiesLoading(false));
   }, []);
 
-  // Histogram on open + entity list + entity types + tag format registry
+  // Histogram on open + entity list + entity types + tag format registry.
+  // Also collect the inner text of every entity tag present in the selected
+  // documents so "No tags" can exclude exactly those values.
   useEffect(() => {
     if (!isOpen) return;
     setHistogram(null);
@@ -131,7 +137,27 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
     setHelperSearch('');
     setValueSearch('');
     setMirrorSelectionToSearch(true);
-    loadFormatRegistry().catch(() => { /* falls back to default format */ });
+    loadFormatRegistry()
+      .catch(() => { /* falls back to default format */ })
+      .then(() => {
+        if (!documentIds.length) { setTagValues(new Set()); return; }
+        const format = getCachedFormat().active;
+        Promise.all(documentIds.map((id) => documentsApi.getContent(id).catch(() => null)))
+          .then((contents) => {
+            const values = new Set<string>();
+            for (const c of contents) {
+              const text = c?.content;
+              if (!text) continue;
+              for (const tag of sharedFindExistingEntityTags(format, text)) {
+                if (tag.text) values.add(tag.text.toLowerCase());
+                if (tag.name) values.add(tag.name.toLowerCase());
+                if (tag.id) values.add(tag.id.toLowerCase());
+              }
+            }
+            setTagValues(values);
+          })
+          .catch(() => setTagValues(new Set()));
+      });
     loadHistogram(knobOptions());
     reloadEntities();
     if (entityTypes.length === 0) {
@@ -261,22 +287,19 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
 
   const docName = (id: number) => histogram?.documents.find((d) => d.id === id)?.name ?? `#${id}`;
 
-  // Value-column search + optional entity-tag-pattern exclusion.
-  // Histogram tokens have tag delimiters stripped, so test the value WRAPPED
-  // in the tag indicator (e.g. [[SVC:001]]) against the active tag regex.
+  // Value-column search + optional "No tags" exclusion. No-tags uses the
+  // actual tag inner-texts found in the selected documents (via the shared
+  // entity matcher), matched case-insensitively against histogram values.
   const visibleEntries = useMemo(() => {
     if (!histogram) return [];
     const q = valueSearch.trim().toLowerCase();
     let entries = histogram.entries;
-    if (excludeTagPattern) {
-      const { active } = getCachedFormatSafe();
-      const tagRe = new RegExp(active.regexSource, active.regexFlags.replace('g', ''));
-      const indicator = active.presentInIndicator || '[[';
-      entries = entries.filter((e) => !tagRe.test(`${indicator}${e.value}]]`));
+    if (excludeTagPattern && tagValues) {
+      entries = entries.filter((e) => !tagValues.has(e.value.toLowerCase()));
     }
     if (!q) return entries;
     return entries.filter((e) => e.value.toLowerCase().includes(q));
-  }, [histogram, valueSearch, excludeTagPattern]);
+  }, [histogram, valueSearch, excludeTagPattern, tagValues]);
 
   return (
     <>
