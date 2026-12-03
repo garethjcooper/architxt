@@ -97,12 +97,19 @@ export function EntityDetectionDialog({
     return () => document.removeEventListener('selectionchange', captureDocumentSelection);
   }, [isOpen, captureDocumentSelection]);
 
-  // Mirror the document selection into the helper search when the toggle is on.
+  // Mirror the document selection into the helper search while the toggle is on
+  // (both directions: a new selection replaces the search, clearing the selection
+  // clears a mirrored search).
   useEffect(() => {
-    if (mirrorSelectionToSearch && selectedText) {
+    if (mirrorSelectionToSearch) {
       setHelperSearch(selectedText);
     }
   }, [selectedText, mirrorSelectionToSearch]);
+
+  const handleMirrorToggle = (on: boolean) => {
+    setMirrorSelectionToSearch(on);
+    if (!on) setHelperSearch('');
+  };
 
   // Reset scan state only when dialog transitions from closed to open
   const wasOpenRef = useRef(false);
@@ -820,7 +827,7 @@ export function EntityDetectionDialog({
                 <span className="text-[10px] text-foreground-subtle">Search</span>
                 <Switch
                   checked={mirrorSelectionToSearch}
-                  onCheckedChange={setMirrorSelectionToSearch}
+                  onCheckedChange={handleMirrorToggle}
                   size="sm"
                 />
               </label>
