@@ -272,6 +272,13 @@ export function EntityDetectionDialog({
   const handleConfirmAddAlias = useCallback(async () => {
     const entity = aliasConfirmEntity;
     if (!entity || !selectedText) return;
+    // The server uniqueness check excludes the entity's own row, so guard
+    // against re-adding an alias this entity already has before calling it.
+    if ((entity.aliases ?? []).some((a) => a.toLowerCase() === selectedText.toLowerCase())) {
+      toast.info(`"${selectedText}" is already an alias of ${entity.name}`);
+      setAliasConfirmEntity(null);
+      return;
+    }
     setAliasAdding(true);
     try {
       await entitiesApi.update(entity.id, {
