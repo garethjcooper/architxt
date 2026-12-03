@@ -49,11 +49,11 @@ function HighlightedContext({ context, value }: { context: string; value: string
 }
 
 // Safe accessor so the memo below never throws if the registry isn't loaded yet
-function getCachedFormatSafe() {
+function getCachedFormatSafe(): { active: { regexSource: string; regexFlags: string; presentInIndicator?: string } } {
   try {
     return getCachedFormat();
   } catch {
-    return { active: { regexSource: '\\[\\[(.*?)\\s*(?:\\(([^)]*)\\))?\\]\\]', regexFlags: 'g' } };
+    return { active: { regexSource: '\\[\\[(.*?)\\s*(?:\\(([^)]*)\\))?\\]\\]', regexFlags: 'g', presentInIndicator: '[[' } };
   }
 }
 
@@ -261,16 +261,18 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
 
   const docName = (id: number) => histogram?.documents.find((d) => d.id === id)?.name ?? `#${id}`;
 
-  // Value-column search + optional entity-tag-pattern exclusion
+  // Value-column search + optional entity-tag-pattern exclusion.
+  // Histogram tokens have tag delimiters stripped, so test the value WRAPPED
+  // in the tag indicator (e.g. [[SVC:001]]) against the active tag regex.
   const visibleEntries = useMemo(() => {
     if (!histogram) return [];
     const q = valueSearch.trim().toLowerCase();
     let entries = histogram.entries;
     if (excludeTagPattern) {
-      // Clone without the global flag so .test() is stateless
       const { active } = getCachedFormatSafe();
       const tagRe = new RegExp(active.regexSource, active.regexFlags.replace('g', ''));
-      entries = entries.filter((e) => !tagRe.test(e.value));
+      const indicator = active.presentInIndicator || '[[';
+      entries = entries.filter((e) => !tagRe.test(`${indicator}${e.value}]]`));
     }
     if (!q) return entries;
     return entries.filter((e) => e.value.toLowerCase().includes(q));
@@ -297,47 +299,11 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
               <div className="px-3 py-2 border-b border-border-default bg-surface-card flex-shrink-0 flex items-center justify-between gap-3">
                 <span className="text-[10px] text-foreground-faint shrink-0 uppercase tracking-wide">
                   {histogram
-                    ? `${histogram.entries.length} of ${histogram.totalCandidates} values · ${histogram.totalRows} lines · ${histogram.documents.length} doc${histogram.documents.length !== 1 ? 's' : ''}${histogram.truncated ? ' · truncated' : ''}`
+                    ? `${visibleEntries.length} of ${histogram.totalCandidates} values · ${histogram.totalRows} lines · ${histogram.documents.length} doc${histogram.documents.length !== 1 ? 's' : ''}${histogram.truncated ? ' · truncated' : ''}`
                     : 'Building histogram…'}
                 </span>
-                <Button
-                  onClick={() => loadHistogram(knobOptions())}
-                  disabled={histogramLoading}
-                  title="Re-generate the histogram from the selected documents with the current knobs"
-                  className="h-7 px-2.5 text-xs bg-surface-card border border-border-default text-foreground-muted hover:bg-surface-hover flex items-center gap-1"
-                >
-                  {histogramLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
-                  Re-generate
-                </Button>
               </div>
-              {/* Knob bar — same layout as the trace-profile Discovery Histogram */}
-              <div className="flex flex-wrap items-end gap-2 px-2 py-2 border-b border-border-default bg-surface-card shrink-0">
-                {(
-                  [
-                    ['minSupport', 'min rows a value must appear in'],
-                    ['minSupportPct', 'extra floor: min rows = ceil(rows * this); 0 disables'],
-                    ['constantRatio', 'values in >= this fraction of rows are treated as constants'],
-                    ['maxEntries', 'max histogram entries returned'],
-                    ['contextChars', 'show this many chars before and after each value in the context column'],
-                    ['minTokenLength', 'drop tokens shorter than this'],
-                  ] as Array<[keyof typeof HISTOGRAM_KNOB_DEFAULTS, string]>
-                ).map(([key, title]) => (
-                  <div key={key} className="flex flex-col gap-0.5">
-                    <Label className="text-[9px] uppercase tracking-wider text-foreground-faint" title={title}>{key}</Label>
-                    <Input className="h-6 w-20 text-xs px-1.5" value={knobs[key]} onChange={(e) => setKnob(key, e.target.value)} />
-                  </div>
-                ))}
-                <div className="flex-1" />
-                <label className="flex items-center gap-1.5 shrink-0 cursor-pointer select-none pb-0.5" title="Exclude histogram values that match the active entity tag pattern (e.g. [[TYPE:id]])">
-                  <span className="text-[10px] text-foreground-subtle">No tags</span>
-                  <Switch
-                    checked={excludeTagPattern}
-                    onCheckedChange={setExcludeTagPattern}
-                    size="sm"
-                  />
-                </label>
-              </div>
-              {/* Value-column search — same placement as the trace-profile histogram */}
+              {/* Value-column search — above the knobs, same as the trace-profile histogram */}
               <div className="px-2 py-1.5 border-b border-border-default bg-surface-card shrink-0">
                 <div className="relative">
                   <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-foreground-subtle" />
@@ -357,6 +323,42 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
                     </button>
                   )}
                 </div>
+              </div>
+              {/* Knob bar — Re-generate and No-tags ride the same row (trace-profile layout) */}
+              <div className="flex flex-wrap items-end gap-2 px-2 py-2 border-b border-border-default bg-surface-card shrink-0">
+                {(
+                  [
+                    ['minSupport', 'min rows a value must appear in'],
+                    ['minSupportPct', 'extra floor: min rows = ceil(rows * this); 0 disables'],
+                    ['constantRatio', 'values in >= this fraction of rows are treated as constants'],
+                    ['maxEntries', 'max histogram entries returned'],
+                    ['contextChars', 'show this many chars before and after each value in the context column'],
+                    ['minTokenLength', 'drop tokens shorter than this'],
+                  ] as Array<[keyof typeof HISTOGRAM_KNOB_DEFAULTS, string]>
+                ).map(([key, title]) => (
+                  <div key={key} className="flex flex-col gap-0.5">
+                    <Label className="text-[9px] uppercase tracking-wider text-foreground-faint" title={title}>{key}</Label>
+                    <Input className="h-6 w-20 text-xs px-1.5" value={knobs[key]} onChange={(e) => setKnob(key, e.target.value)} />
+                  </div>
+                ))}
+                <div className="flex-1" />
+                <label className="flex items-center gap-1.5 shrink-0 cursor-pointer select-none pb-0.5" title="Exclude histogram values that would match the active entity tag pattern (e.g. [[TYPE:id]])">
+                  <span className="text-[10px] text-foreground-subtle">No tags</span>
+                  <Switch
+                    checked={excludeTagPattern}
+                    onCheckedChange={setExcludeTagPattern}
+                    size="sm"
+                  />
+                </label>
+                <Button
+                  onClick={() => loadHistogram(knobOptions())}
+                  disabled={histogramLoading}
+                  title="Re-generate the histogram from the selected documents with the current knobs"
+                  className="h-6 px-2 text-xs bg-surface-card border border-border-default text-foreground-muted hover:bg-surface-hover flex items-center gap-1"
+                >
+                  {histogramLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                  Re-generate
+                </Button>
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
                 {histogramLoading && !histogram ? (
