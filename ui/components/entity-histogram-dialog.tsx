@@ -96,15 +96,19 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
 
   // maskTags=true asks the server to blank out entity-tag spans before
   // tokenizing, so values that only occur inside tags are never reported.
+  // Read the flag from a ref so this callback keeps a stable identity — the
+  // open effect depends on it and must not re-run (and reset the switch)
+  // when the flag changes.
+  const excludeTagPatternRef = useRef(false);
   const loadHistogram = useCallback((options?: Record<string, unknown>, maskTags?: boolean) => {
     if (!documentIds.length) return;
     setHistogramLoading(true);
     entitiesApi
-      .histogram(documentIds, options, maskTags ?? excludeTagPattern)
+      .histogram(documentIds, options, maskTags ?? excludeTagPatternRef.current)
       .then((data) => setHistogram(data))
       .catch((err) => toast.error(err instanceof Error ? err.message : 'Failed to build histogram'))
       .finally(() => setHistogramLoading(false));
-  }, [documentIds, excludeTagPattern]);
+  }, [documentIds]);
 
   const reloadEntities = useCallback(() => {
     setEntitiesLoading(true);
@@ -123,6 +127,7 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
     setHelperSearch('');
     setValueSearch('');
     setMirrorSelectionToSearch(true);
+    excludeTagPatternRef.current = false;
     setExcludeTagPattern(false);
     loadHistogram(knobOptions(), false);
     reloadEntities();
@@ -330,7 +335,7 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
                   <span className="text-[10px] text-foreground-subtle">No tags</span>
                   <Switch
                     checked={excludeTagPattern}
-                    onCheckedChange={(on) => { setExcludeTagPattern(on); loadHistogram(knobOptions(), on); }}
+                    onCheckedChange={(on) => { excludeTagPatternRef.current = on; setExcludeTagPattern(on); loadHistogram(knobOptions(), on); }}
                     size="sm"
                   />
                 </label>
