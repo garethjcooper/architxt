@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { entitiesApi, entityTypesApi } from '@/lib/api/client';
 import type { Entity, EntityType, EntityHistogramResult } from '@/lib/types';
@@ -18,6 +20,17 @@ interface EntityHistogramDialogProps {
   onClose: () => void;
 }
 
+// Same knob defaults as the trace-profile discovery histogram (server-side
+// DEFAULT_ENTITY_HISTOGRAM_KNOBS mirrors these).
+const HISTOGRAM_KNOB_DEFAULTS = {
+  minSupport: 2,
+  minSupportPct: 0,
+  constantRatio: 0.9,
+  maxEntries: 200,
+  contextChars: 120,
+  minTokenLength: 2,
+};
+
 export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHistogramDialogProps) {
   const [histogram, setHistogram] = useState<EntityHistogramResult | null>(null);
   const [histogramLoading, setHistogramLoading] = useState(false);
@@ -32,6 +45,30 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
   const [aliasConfirmEntity, setAliasConfirmEntity] = useState<Entity | null>(null);
   const [aliasAdding, setAliasAdding] = useState(false);
 
+  // Histogram knobs (string inputs, trace-profile parity)
+  const [knobs, setKnobs] = useState<Record<keyof typeof HISTOGRAM_KNOB_DEFAULTS, string>>({
+    minSupport: String(HISTOGRAM_KNOB_DEFAULTS.minSupport),
+    minSupportPct: String(HISTOGRAM_KNOB_DEFAULTS.minSupportPct),
+    constantRatio: String(HISTOGRAM_KNOB_DEFAULTS.constantRatio),
+    maxEntries: String(HISTOGRAM_KNOB_DEFAULTS.maxEntries),
+    contextChars: String(HISTOGRAM_KNOB_DEFAULTS.contextChars),
+    minTokenLength: String(HISTOGRAM_KNOB_DEFAULTS.minTokenLength),
+  });
+  const setKnob = (key: keyof typeof HISTOGRAM_KNOB_DEFAULTS, value: string) =>
+    setKnobs((prev) => ({ ...prev, [key]: value }));
+  const num = (s: string) => {
+    const n = Number(s);
+    return s.trim() !== '' && Number.isFinite(n) ? n : undefined;
+  };
+  const knobOptions = () => ({
+    minSupport: num(knobs.minSupport),
+    minSupportPct: num(knobs.minSupportPct),
+    constantRatio: num(knobs.constantRatio),
+    maxEntries: num(knobs.maxEntries),
+    contextChars: num(knobs.contextChars),
+    minTokenLength: num(knobs.minTokenLength),
+  });
+
   // 2-column resizer state (ratios of the body row width)
   const mainRowRef = useRef<HTMLDivElement>(null);
   const [columnWidths, setColumnWidths] = useState({ left: 0.6, right: 0.4 });
@@ -39,11 +76,11 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
   const resizeStartRef = useRef({ x: 0, width: 0, widths: { left: 0.6, right: 0.4 } });
   const pendingColumnWidths = useRef<{ left: number; right: number } | null>(null);
 
-  const loadHistogram = useCallback(() => {
+  const loadHistogram = useCallback((options?: Record<string, unknown>) => {
     if (!documentIds.length) return;
     setHistogramLoading(true);
     entitiesApi
-      .histogram(documentIds)
+      .histogram(documentIds, options)
       .then((data) => setHistogram(data))
       .catch((err) => toast.error(err instanceof Error ? err.message : 'Failed to build histogram'))
       .finally(() => setHistogramLoading(false));
@@ -65,7 +102,7 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
     setSelectedValue(null);
     setHelperSearch('');
     setMirrorSelectionToSearch(true);
-    loadHistogram();
+    loadHistogram(knobOptions());
     reloadEntities();
     if (entityTypes.length === 0) {
       entityTypesApi.list().then(setEntityTypes).catch(() => { /* silently fail */ });
@@ -219,14 +256,33 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
                     : 'Building histogram…'}
                 </span>
                 <Button
-                  onClick={loadHistogram}
+                  onClick={() => loadHistogram(knobOptions())}
                   disabled={histogramLoading}
-                  title="Re-generate the histogram from the selected documents"
+                  title="Re-generate the histogram from the selected documents with the current knobs"
                   className="h-7 px-2.5 text-xs bg-surface-card border border-border-default text-foreground-muted hover:bg-surface-hover flex items-center gap-1"
                 >
                   {histogramLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
                   Re-generate
                 </Button>
+              </div>
+              {/* Knob bar — same layout as the trace-profile Discovery Histogram */}
+              <div className="flex flex-wrap items-end gap-2 px-2 py-2 border-b border-border-default bg-surface-card shrink-0">
+                {(
+                  [
+                    ['minSupport', 'min rows a value must appear in'],
+                    ['minSupportPct', 'extra floor: min rows = ceil(rows * this); 0 disables'],
+                    ['constantRatio', 'values in >= this fraction of rows are treated as constants'],
+                    ['maxEntries', 'max histogram entries returned'],
+                    ['contextChars', 'show this many chars before and after each value in the context column'],
+                    ['minTokenLength', 'drop tokens shorter than this'],
+                  ] as Array<[keyof typeof HISTOGRAM_KNOB_DEFAULTS, string]>
+                ).map(([key, title]) => (
+                  <div key={key} className="flex flex-col gap-0.5">
+                    <Label className="text-[9px] uppercase tracking-wider text-foreground-faint" title={title}>{key}</Label>
+                    <Input className="h-6 w-20 text-xs px-1.5" value={knobs[key]} onChange={(e) => setKnob(key, e.target.value)} />
+                  </div>
+                ))}
+                <div className="flex-1" />
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
                 {histogramLoading && !histogram ? (
