@@ -5,7 +5,6 @@
  * Reads source file, converts via docling, extracts images with placeholders.
  */
 
-import path from 'path';
 import { promises as fs } from 'fs';
 import { createLogger } from '../../utils/logger.js';
 import { extract } from '../../services/docling/extractor.js';

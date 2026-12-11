@@ -1,6 +1,6 @@
 import { createBaseCrud } from '../base.js';
 import { stmt } from '../../cache.js';
-import { requireString, requireInt, dbExec } from '../../utils/db-helpers.js';
+import { requireString, dbExec } from '../../utils/db-helpers.js';
 import { validateContextualGraphBanks } from '../../services/contextual-graph/server-bank-config.js';
 
 const TABLE = 'servers';

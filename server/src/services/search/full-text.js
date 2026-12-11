@@ -115,9 +115,6 @@ function buildFtsOrQuery(terms) {
 export const countDocumentsForTerms = (db, termGroups) => dbExec(() => {
   if (!termGroups || termGroups.length === 0) return new Map();
 
-  const terms = termGroups.map((g) => g.term);
-  const placeholders = terms.map(() => '?').join(',');
-
   const sql = `
     WITH terms(entity_id, term) AS (
       VALUES ${termGroups.map(() => '(?, ?)').join(',')}

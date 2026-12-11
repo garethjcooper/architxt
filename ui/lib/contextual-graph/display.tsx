@@ -54,7 +54,7 @@ export type ModelScope =
   | { seed_id: string };
 
 export type ModelRef = {
-  role?: string;
+  model_ext_id?: string;
   ext_id?: string;
   scope?: ModelScope;
   attached_at?: string;
@@ -202,8 +202,8 @@ export function PropertyRow({ label, value }: { label: string; value: unknown })
   );
 }
 
-// Hardcoded fallback for the four original system roles, used only when a
-// caller has not loaded the template_roles map. Prefer passing an explicit map.
+// Hardcoded fallback scopes for the four original system templates, used only
+// when a caller has not loaded the role scope map. Prefer passing an explicit map.
 export const MODEL_ROLE_LABELS: Record<string, string> = {
   sys_entity_summary: 'NODE',
   sys_entity_capabilities: 'NODE',
@@ -255,16 +255,16 @@ export function isContextualRole(role?: string, roleScopeMap?: Record<string, st
 }
 
 export function getContextualPatchRefs(item: DisplayNode | DisplayEdge, roleScopeMap?: Record<string, string>): ModelRef[] {
-  const refs = item.modelRefs.filter((ref) => ref.ext_id && isContextualRole(ref.role, roleScopeMap));
+  const refs = item.modelRefs.filter((ref) => ref.ext_id && isContextualRole(ref.model_ext_id || ref.ext_id, roleScopeMap));
   if ('source_id' in item && 'target_id' in item) {
-    return refs.filter((ref) => roleIsEdgeLike(ref.role, roleScopeMap));
+    return refs.filter((ref) => roleIsEdgeLike(ref.model_ext_id || ref.ext_id, roleScopeMap));
   }
-  return refs.filter((ref) => roleIsEntityLike(ref.role, roleScopeMap) || roleIsNodeLike(ref.role, roleScopeMap));
+  return refs.filter((ref) => roleIsEntityLike(ref.model_ext_id || ref.ext_id, roleScopeMap) || roleIsNodeLike(ref.model_ext_id || ref.ext_id, roleScopeMap));
 }
 
-// Client-side derivation of a scope badge from a role id. Mirrors the
-// server-side template_roles table. Falls back to deriving from the ref's own
-// scope object, then to a readable label for unknown roles.
+// Client-side derivation of a scope badge from a template ext_id. Falls back
+// to deriving from the ref's own scope object, then to a readable label for
+// unknown templates.
 export function getRoleScopeLabel(role?: string, roleScopeMap?: Record<string, string>): string {
   if (!role) return 'PATCH';
   const scope = getRoleScope(role, roleScopeMap);
@@ -273,8 +273,8 @@ export function getRoleScopeLabel(role?: string, roleScopeMap?: Record<string, s
 }
 
 // Clean derivation scope (NODE / EDGE / SEED) for the scope badge.
-// Falls back to deriving from the ref's own scope object when the role is not
-// present in the template_roles table (e.g. custom/imported roles).
+// Falls back to deriving from the ref's own scope object for custom/imported
+// templates not in any role map.
 export function getDerivationScope(role?: string, refScope?: ModelScope, roleScopeMap?: Record<string, string>): string {
   const roleScope = getRoleScope(role, roleScopeMap);
   if (roleScope === 'NODE' || roleScope === 'EDGE' || roleScope === 'SEED') return roleScope;
@@ -286,7 +286,7 @@ export function getDerivationScope(role?: string, refScope?: ModelScope, roleSco
   return '-';
 }
 
-// Human-readable role label from the template_roles table.
+// Human-readable template label.
 export function getRoleLabel(role?: string, roleLabelMap?: Record<string, string>): string {
   if (!role) return 'Unknown role';
   return getRoleLabelFromMap(role, roleLabelMap);
@@ -336,11 +336,17 @@ export function setRoleScopeMap(map: Record<string, string>) {
 }
 
 export function hasEdgeContextRef(edge: DisplayEdge, roles?: Set<string>, roleScopeMap?: Record<string, string>): boolean {
-  return edge.modelRefs.some((r) => r.role && ((roles?.has(r.role) ?? false) || roleIsEdgeLike(r.role, roleScopeMap)));
+  return edge.modelRefs.some((r) => {
+    const id = r.model_ext_id || r.ext_id;
+    return !!id && ((roles?.has(id) ?? false) || roleIsEdgeLike(id, roleScopeMap));
+  });
 }
 
 export function getEdgeContextPairKey(edge: DisplayEdge, roles?: Set<string>, roleScopeMap?: Record<string, string>): string | null {
-  const ref = edge.modelRefs.find((r) => r.role && ((roles?.has(r.role) ?? false) || roleIsEdgeLike(r.role, roleScopeMap)));
+  const ref = edge.modelRefs.find((r) => {
+    const id = r.model_ext_id || r.ext_id;
+    return !!id && ((roles?.has(id) ?? false) || roleIsEdgeLike(id, roleScopeMap));
+  });
   if (!ref?.scope || !('source_id' in ref.scope) || !('target_id' in ref.scope)) return null;
   const { source_id: a, target_id: b } = ref.scope as { source_id: string; target_id: string };
   return [a, b].sort().join('|');
@@ -436,7 +442,8 @@ export function PatchRefRow({
   active?: boolean;
   onClick?: () => void;
 }) {
-  const { role, ext_id: extId, last_refresh_status: lastRefreshStatus } = refProp;
+  const { model_ext_id: modelExtId, ext_id: extId, last_refresh_status: lastRefreshStatus } = refProp;
+  const role = modelExtId || extId || '';
   const scopeLabel = getRoleScopeLabel(role);
   const roleLabel = getRoleLabel(role);
   const type = role || 'patch';

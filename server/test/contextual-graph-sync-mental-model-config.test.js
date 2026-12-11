@@ -25,16 +25,16 @@ const bankId = 'bank-1';
 const NODE_ID = 'svc-AAC';
 const EXT_ID = 'entity-summary-svc-AAC';
 
-function seedNodeWithRef(db, nodeId = NODE_ID, extId = EXT_ID, role = 'sys_entity_summary') {
-  const scope = role === 'sys_entity_summary' || role === 'sys_entity_capabilities'
+function seedNodeWithRef(db, nodeId = NODE_ID, extId = EXT_ID, modelExtId = 'entity-summary-{entity-id}') {
+  const scope = modelExtId === 'entity-summary-{entity-id}' || modelExtId === 'entity-capabilities-{entity-id}'
     ? { node_id: nodeId }
-    : role === 'sys_edge_context'
+    : modelExtId === 'edge-ctx-{source-id}|{target-id}'
       ? (() => {
           const pair = extId.replace(/^edge-ctx-/, '');
           const [sourceId, targetId] = pair.split('|');
           return { source_id: sourceId, target_id: targetId };
         })()
-      : role === 'sys_discovery_context'
+      : modelExtId === 'discover-{seed-id}'
         ? { seed_id: nodeId }
         : undefined;
 
@@ -42,7 +42,7 @@ function seedNodeWithRef(db, nodeId = NODE_ID, extId = EXT_ID, role = 'sys_entit
     display_name: 'Billing Service',
     provenance: {
       source: 'contextual-graph',
-      model_refs: [{ ext_id: extId, role, scope, attached_at: '2026-01-01T00:00:00Z' }],
+      model_refs: [{ ext_id: extId, role: modelExtId, model_ext_id: modelExtId, scope, attached_at: '2026-01-01T00:00:00Z' }],
     },
   });
 }
@@ -153,7 +153,7 @@ describe('syncContextualMentalModelConfig', () => {
 
   it('returns updatedExtIds when config diverges', async () => {
     seedNodeWithRef(db);
-    db.prepare("UPDATE mental_models SET mm_refresh_mode = 'delta' WHERE mm_template_role = 'sys_entity_summary'").run();
+    db.prepare("UPDATE mental_models SET mm_refresh_mode = 'delta' WHERE mm_ext_id = 'entity-summary-{entity-id}'").run();
 
     const result = await syncContextualMentalModelConfig(db, serverId, bankId, {
       listAllMentalModels: async () => ({
@@ -169,7 +169,7 @@ describe('syncContextualMentalModelConfig', () => {
 
   it('pushes update when refresh_mode diverges', async () => {
     seedNodeWithRef(db);
-    db.prepare("UPDATE mental_models SET mm_refresh_mode = 'delta' WHERE mm_template_role = 'sys_entity_summary'").run();
+    db.prepare("UPDATE mental_models SET mm_refresh_mode = 'delta' WHERE mm_ext_id = 'entity-summary-{entity-id}'").run();
 
     const result = await syncContextualMentalModelConfig(db, serverId, bankId, {
       listAllMentalModels: async () => ({
@@ -191,7 +191,7 @@ describe('syncContextualMentalModelConfig', () => {
 
   it('pushes update when tags_match_mode diverges', async () => {
     seedNodeWithRef(db);
-    db.prepare("UPDATE mental_models SET mm_tags_match_mode = 'any' WHERE mm_template_role = 'sys_entity_summary'").run();
+    db.prepare("UPDATE mental_models SET mm_tags_match_mode = 'any' WHERE mm_ext_id = 'entity-summary-{entity-id}'").run();
 
     const result = await syncContextualMentalModelConfig(db, serverId, bankId, {
       listAllMentalModels: async () => ({
@@ -211,7 +211,7 @@ describe('syncContextualMentalModelConfig', () => {
 
   it('dry-run reports update without calling push', async () => {
     seedNodeWithRef(db);
-    db.prepare("UPDATE mental_models SET mm_refresh_mode = 'delta' WHERE mm_template_role = 'sys_entity_summary'").run();
+    db.prepare("UPDATE mental_models SET mm_refresh_mode = 'delta' WHERE mm_ext_id = 'entity-summary-{entity-id}'").run();
 
     const result = await syncContextualMentalModelConfig(db, serverId, bankId, {
       dryRun: true,
@@ -247,7 +247,7 @@ describe('syncContextualMentalModelConfig', () => {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: EXT_ID, role: 'sys_entity_summary', scope: {}, attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: EXT_ID, model_ext_id: 'entity-summary-{entity-id}', model_ext_id: 'entity-summary-{entity-id}', scope: {}, attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -278,7 +278,7 @@ describe('syncContextualMentalModelConfig', () => {
       labels: ['grounded'],
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD', role: 'sys_edge_context', scope: { source_id: 'svc:SVC-AAC', target_id: 'svc:SVC-AAD' }, attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD', model_ext_id: 'edge-ctx-{source-id}|{target-id}', model_ext_id: 'edge-ctx-{source-id}|{target-id}', scope: { source_id: 'svc:SVC-AAC', target_id: 'svc:SVC-AAD' }, attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -328,10 +328,10 @@ describe('syncContextualMentalModelConfig', () => {
       labels: ['grounded'],
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD', role: 'sys_edge_context', scope: { source_id: 'svc:SVC-AAC', target_id: 'svc:SVC-AAD' }, attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD', model_ext_id: 'edge-ctx-{source-id}|{target-id}', model_ext_id: 'edge-ctx-{source-id}|{target-id}', scope: { source_id: 'svc:SVC-AAC', target_id: 'svc:SVC-AAD' }, attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
-    db.prepare("UPDATE mental_models SET mm_refresh_mode = 'delta' WHERE mm_template_role = 'sys_edge_context'").run();
+    db.prepare("UPDATE mental_models SET mm_refresh_mode = 'delta' WHERE mm_ext_id = 'edge-ctx-{source-id}|{target-id}'").run();
 
     const result = await syncContextualMentalModelConfig(db, serverId, bankId, {
       listAllMentalModels: async () => ({
@@ -372,7 +372,7 @@ describe('syncContextualMentalModelConfig', () => {
       labels: ['grounded'],
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD', role: 'sys_edge_context', scope: { source_id: 'svc:SVC-AAC', target_id: 'svc:SVC-AAD' }, attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD', model_ext_id: 'edge-ctx-{source-id}|{target-id}', model_ext_id: 'edge-ctx-{source-id}|{target-id}', scope: { source_id: 'svc:SVC-AAC', target_id: 'svc:SVC-AAD' }, attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -383,7 +383,8 @@ describe('syncContextualMentalModelConfig', () => {
     });
 
     const ref = {
-      role: 'sys_edge_context',
+      model_ext_id: 'edge-ctx-{source-id}|{target-id}',
+      model_ext_id: 'edge-ctx-{source-id}|{target-id}',
       ext_id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD',
       scope: { source_id: 'svc:SVC-AAC', target_id: 'svc:SVC-AAD' },
     };
@@ -431,7 +432,7 @@ describe('syncContextualMentalModelConfig', () => {
       labels: ['candidate'],
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD', role: 'sys_edge_context', scope: { source_id: 'svc:SVC-AAC', target_id: 'svc:SVC-AAD' }, attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'edge-ctx-svc:SVC-AAC|svc:SVC-AAD', model_ext_id: 'edge-ctx-{source-id}|{target-id}', model_ext_id: 'edge-ctx-{source-id}|{target-id}', scope: { source_id: 'svc:SVC-AAC', target_id: 'svc:SVC-AAD' }, attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 

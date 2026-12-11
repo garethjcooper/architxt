@@ -60,9 +60,9 @@ Lists any contextual mental models attached to this entity or edge. For each mod
 
 | Field | Meaning |
 |---|---|
-| **Scope badge** | Whether the model is attached to a node, edge, seed, or other scope. |
+| **Scope badge** | Whether the model is attached to a node, edge, or other scope. |
 | **External ID** | The stable Hindsight `ext_id` of the model. |
-| **Template role** | The template role the model was derived from. |
+| **Template** | The template the model was derived from. |
 | **Attached / fetched** | When the model was attached to the graph and when its content was last fetched from Hindsight. |
 | **Content hash** | A hash used to detect content changes. |
 | **Refresh status** | Whether the last refresh succeeded, was skipped, or errored — and the error if one occurred. |
@@ -173,7 +173,6 @@ When any node selector is used (`labels`, `id_prefix`, or `ids`), the export tri
           "source": "hindsight",
           "model_refs": [
             {
-              "role": "sys_entity_summary",
               "ext_id": "summary-svc-AAG",
               "content": {
                 "narratives": [{ "narrative_name": "Summary", "narrative": "..." }],
@@ -200,7 +199,6 @@ When any node selector is used (`labels`, `id_prefix`, or `ids`), the export tri
           "source": "contextual-graph",
           "model_refs": [
             {
-              "role": "sys_edge_context",
               "ext_id": "edge-context-e1",
               "content": {
                 "narratives": [{ "narrative_name": "Context", "narrative": "..." }],
@@ -219,4 +217,4 @@ When any node selector is used (`labels`, `id_prefix`, or `ids`), the export tri
 
 ## How the Graph tab relates to the others
 
-The Graph tab contains the **grounded** items: things already imported and promoted from Hindsight. Candidate nodes and edges that have not been promoted live in the **Candidates** tab, and the contextual mental models attached to graph items are managed in the **Mental Models** tab. The background work that imports and refreshes these items is shown in **Sync Jobs**.
+The Graph tab contains the **grounded** items: things already imported from Hindsight. The [Patches](./patches) tab decides which template models get attached to graph items, the contextual mental models attached to those items are managed in the **Mental Models** tab, and the background work that imports and refreshes these items is shown in **Sync Jobs**.

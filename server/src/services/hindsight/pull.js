@@ -17,22 +17,49 @@ import {
 import { addDocumentTag, removeAllDocumentTags } from '../../db/crud/document-tags.js';
 import { getOrCreateTagByName } from '../../db/crud/tags.js';
 import { addDocumentMetadata, removeAllDocumentMetadata } from '../../db/crud/document-metadata.js';
-import { getMetadataByKeyValue, createMetadata } from '../../db/crud/metadata.js';
+import { getMetadataByKeyValue, getSystemMetadataByKey, createMetadata, RESERVED_METADATA_KEYS } from '../../db/crud/metadata.js';
 import { getOrCreateContextByDesc } from '../../db/crud/contexts.js';
+import {
+  SYSTEM_TRACE_CONTEXT_TEXT,
+  SYSTEM_REPOSITORY_CONTEXT_TEXT,
+} from '../trace/system-context.js';
 import { writeToStorage } from '../../utils/file-helpers.js';
 import { config } from '../../config.js';
-import path from 'path';
 
 const logger = createLogger('hindsight-pull');
+
+/**
+ * Strip a leading system document-type context preamble (system-trace /
+ * system-repository) from a context string pulled from Hindsight.
+ *
+ * Push prepends the system text via applySystemTraceContext before retain,
+ * so the bank stores the combined string. On pull we must not persist that
+ * preamble as a user-style context row — the system context is derived from
+ * doc_source_type at read/push time. Format on push is `${system.text}\n\n---\n\n${user}`.
+ * Returns the remaining user context (or null).
+ */
+function stripSystemContextPreamble(contextDesc) {
+  if (typeof contextDesc !== 'string' || contextDesc.trim() === '') return null;
+  for (const sysText of [SYSTEM_TRACE_CONTEXT_TEXT, SYSTEM_REPOSITORY_CONTEXT_TEXT]) {
+    if (contextDesc.startsWith(sysText)) {
+      const rest = contextDesc.slice(sysText.length);
+      const sep = /^\s*\n\s*---\s*\n\s*/.exec(rest);
+      const userPart = sep ? rest.slice(sep[0].length) : '';
+      return userPart.trim() !== '' ? userPart : null;
+    }
+  }
+  return contextDesc;
+}
 
 /**
  * Resolve or create a context by description string.
  * Returns the context_id (number) or null on failure.
  */
 function resolveContextId(contextDesc) {
-  if (!contextDesc) return null;
+  const cleaned = stripSystemContextPreamble(contextDesc);
+  if (!cleaned) return null;
 
-  const result = getOrCreateContextByDesc(db, contextDesc);
+  const result = getOrCreateContextByDesc(db, cleaned);
   if (!result.success || !result.data) {
     logger.error('resolveContextId: failed', { contextDesc, error: result.error, code: result.code });
     return null;
@@ -67,26 +94,42 @@ function syncDocumentMetadata(docId, metadataObj) {
 
   if (!metadataObj || Object.keys(metadataObj).length === 0) return;
 
+  const reservedSet = new Set(RESERVED_METADATA_KEYS);
+
   for (const [key, value] of Object.entries(metadataObj)) {
     const valStr = value !== null && value !== undefined ? String(value) : '';
 
-    // Lookup existing entry by BOTH key AND value (composite identity for junction table)
-    const existingResult = getMetadataByKeyValue(db, key, valStr);
-    const existing = existingResult.success ? existingResult.data : null;
-
     let metaId;
-    if (existing) {
-      metaId = existing.meta_id;
+    if (reservedSet.has(key)) {
+      // Reserved keys are system presets: never create a duplicate row —
+      // link the document to the existing system row by key. The live value
+      // is computed per-document by DOCUMENT_FIELD_EXPANDERS.
+      const sysResult = getSystemMetadataByKey(db, key);
+      const sysRow = sysResult.success ? sysResult.data : null;
+      if (sysRow) {
+        metaId = sysRow.meta_id;
+      } else {
+        logger.warn('syncDocumentMetadata: no system row for reserved key — skipping', { key });
+        continue;
+      }
     } else {
-      const metaResult = createMetadata(db, {
-        meta_key: key,
-        meta_value: valStr,
-        meta_generated_by: 'import' // must satisfy CHECK IN ('user','import')
-      });
-      metaId = metaResult.success && metaResult.data ? metaResult.data : null;
-      if (!metaId) {
-        logger.warn('syncDocumentMetadata: metadata creation failed', { key, value: valStr, error: metaResult.error, code: metaResult.code });
-        continue; // skip for this document, but keep processing others
+      // Lookup existing entry by BOTH key AND value (composite identity for junction table)
+      const existingResult = getMetadataByKeyValue(db, key, valStr);
+      const existing = existingResult.success ? existingResult.data : null;
+
+      if (existing) {
+        metaId = existing.meta_id;
+      } else {
+        const metaResult = createMetadata(db, {
+          meta_key: key,
+          meta_value: valStr,
+          meta_generated_by: 'import' // must satisfy CHECK IN ('user','import')
+        });
+        metaId = metaResult.success && metaResult.data ? metaResult.data : null;
+        if (!metaId) {
+          logger.warn('syncDocumentMetadata: metadata creation failed', { key, value: valStr, error: metaResult.error, code: metaResult.code });
+          continue; // skip for this document, but keep processing others
+        }
       }
     }
     addDocumentMetadata(db, docId, metaId);

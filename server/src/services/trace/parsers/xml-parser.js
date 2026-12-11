@@ -3,8 +3,6 @@ import { createLogger } from '../../../utils/logger.js';
 
 const logger = createLogger('trace-xml-parser');
 
-const XML_DECL_REGEX = /^\s*<\?xml[^?]*\?>/;
-
 /**
  * XML format engine — row detection only.
  *

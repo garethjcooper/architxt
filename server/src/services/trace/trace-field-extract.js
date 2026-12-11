@@ -428,7 +428,7 @@ export function stripFieldExtractionSamples(fieldExtraction) {
   if (!Array.isArray(fieldExtraction.fields)) return fieldExtraction;
   return {
     ...fieldExtraction,
-    fields: fieldExtraction.fields.map(({ samples, ...rest }) => rest),
+    fields: fieldExtraction.fields.map(({ samples: _samples, ...rest }) => rest),
   };
 }
 
@@ -916,7 +916,7 @@ function buildValueHistogram(rows, {
 
   // value -> { count, shape, contexts: Set }
   const valueStats = new Map();
-  headers.forEach((h, rowIdx) => {
+  headers.forEach((h, _rowIdx) => {
     const seenInRow = new Set();
     for (const t of tokenizeHeaderForHistogram(h, minTokenLength)) {
       if (stop.has(t.toLowerCase())) continue;

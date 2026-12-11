@@ -10,6 +10,7 @@ interface BankSettingsDivergence {
   retain_extraction_mode_differs: boolean;
   retain_chunk_size_differs: boolean;
   entities_allow_free_form_differs: boolean;
+  default_observation_scopes_differs: boolean;
   disposition_differs: boolean;
 }
 
@@ -20,6 +21,7 @@ interface BankSettingsValues {
   retain_extraction_mode: string;
   retain_chunk_size: number;
   entities_allow_free_form: boolean;
+  default_observation_scopes: string;
   disposition: { empathy: number; literalism: number; skepticism: number };
 }
 
@@ -41,6 +43,7 @@ const FIELD_META: { label: string; key: keyof BankSettingsDivergence }[] = [
   { label: 'mode', key: 'retain_extraction_mode_differs' },
   { label: 'chunk', key: 'retain_chunk_size_differs' },
   { label: 'free form', key: 'entities_allow_free_form_differs' },
+  { label: 'obs scopes', key: 'default_observation_scopes_differs' },
   { label: 'disposition', key: 'disposition_differs' },
 ];
 

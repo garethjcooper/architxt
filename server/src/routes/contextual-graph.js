@@ -670,11 +670,11 @@ export function createContextualGraphRouter({
    *                   top_k_neighbors: { type: integer }
    *                   min_weight: { type: number }
    *                   min_count: { type: integer }
-   *               allowed_model_types:
+   *               allowed_models:
    *                 type: array
    *                 items:
    *                   type: string
-   *                   enum: [entity-summary, entity-capabilities, edge-ctx, discover]
+   *                 description: Mental model ext_ids to deploy (e.g. entity-summary-{entity-id})
    *     responses:
    *       200: { description: Context added }
    *       400: { description: Missing or invalid scope }
@@ -691,9 +691,11 @@ export function createContextualGraphRouter({
       min_weight: typeof req.body.min_weight === 'number' ? req.body.min_weight : undefined,
       neighborhood: req.body.neighborhood,
       import_skeleton: parseBoolParam(req.body.import_skeleton),
-      allowed_model_types: Array.isArray(req.body.allowed_model_types)
-        ? req.body.allowed_model_types.filter((t) => typeof t === 'string')
-        : undefined,
+      allowed_models: Array.isArray(req.body.allowed_models)
+        ? req.body.allowed_models.filter((t) => typeof t === 'string')
+        : (Array.isArray(req.body.allowed_model_types)
+            ? req.body.allowed_model_types.filter((t) => typeof t === 'string')
+            : undefined),
     };
 
     if (Array.isArray(req.body.node_ids)) {

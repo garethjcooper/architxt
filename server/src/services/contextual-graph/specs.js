@@ -1,12 +1,37 @@
 import { createLogger } from '../../utils/logger.js';
 import { getNode, listEdges } from '../../db/crud/contextual-graph.js';
+import { getMentalModelRowByExtId } from '../../db/crud/mental-models.js';
 import {
   deriveContextualModelSpec,
   SCOPE_VALUES,
 } from './template-models.js';
-import { getRoleScopeMap, isContextualGraphRole } from '../../db/crud/template-roles.js';
 
 const logger = createLogger('contextual-graph-specs');
+
+/**
+ * Resolve the template row behind a model_ref. Refs carry ext_id (the derived
+ * instance id); the template is the mental model whose ext_id is the ref's
+ * ext_id with the scope placeholders intact — we fall back to the role, then
+ * to prefix matching for legacy refs.
+ */
+function resolveTemplateForRef(db, ref) {
+  if (!ref) return null;
+  if (ref.model_ext_id) {
+    const t = getMentalModelRowByExtId(db, ref.model_ext_id);
+    if (t) return t;
+  }
+  if (ref.ext_id) {
+    // Derived instance ids end with the substituted values; the template id is
+    // the prefix up to the first placeholder segment.
+    const base = String(ref.ext_id).replace(/-(?=[^-]*$)/, '-{');
+    const candidates = [ref.ext_id, base];
+    for (const c of candidates) {
+      const t = getMentalModelRowByExtId(db, c);
+      if (t) return t;
+    }
+  }
+  return null;
+}
 
 function nodeIsGroundedOrCanonical(labels) {
   return labels?.includes('grounded') || labels?.includes('canonical');
@@ -34,21 +59,20 @@ function nodeIsActive(labels) {
  * @returns {Promise<object|null>} spec or null if the backing node/edge is gone
  */
 export async function deriveSpecForRef(db, serverId, bankId, ref) {
-  if (!ref?.role) {
-    logger.warn('Cannot derive spec for ref with missing role', { ref });
+  if (!ref) {
+    logger.warn('Cannot derive spec for missing ref');
     return null;
   }
 
-  if (!isContextualGraphRole(ref.role)) {
-    logger.debug('Skipping non-contextual-graph role in ref derivation', { role: ref.role });
+  const template = resolveTemplateForRef(db, ref);
+  if (!template) {
+    logger.warn('Cannot derive spec for ref with no backing template', { serverId, bankId, ref });
     return null;
   }
 
-  const scopeMap = getRoleScopeMap(db);
-  const scopeType = scopeMap.get(ref.role);
-
-  if (!scopeType) {
-    logger.warn('Cannot derive spec for unknown role', { serverId, bankId, role: ref.role });
+  const scopeType = template.mm_derivation_scope || 'none';
+  if (scopeType === 'none') {
+    logger.debug('Skipping generic-scope ref in derivation', { extId: ref.ext_id });
     return null;
   }
 
@@ -82,7 +106,7 @@ export async function deriveSpecForRef(db, serverId, bankId, ref) {
       id: nodeId,
       displayName: node.cgn_properties?.display_name || nodeId,
     };
-    return deriveContextualModelSpec(db, ref.role, 'node', SCOPE_VALUES.node(target));
+    return deriveContextualModelSpec(db, template, 'node', SCOPE_VALUES.node(target));
   }
 
   if (scopeType === 'edge') {
@@ -134,7 +158,7 @@ export async function deriveSpecForRef(db, serverId, bankId, ref) {
       id: targetId,
       displayName: targetNode.cgn_properties?.display_name || targetId,
     };
-    return deriveContextualModelSpec(db, ref.role, 'edge', SCOPE_VALUES.edge(sourceTarget, targetTarget));
+    return deriveContextualModelSpec(db, template, 'edge', SCOPE_VALUES.edge(sourceTarget, targetTarget));
   }
 
   if (scopeType === 'seed') {
@@ -165,7 +189,7 @@ export async function deriveSpecForRef(db, serverId, bankId, ref) {
       id: seedId,
       displayName: seedNode.cgn_properties?.display_name || seedId,
     };
-    return deriveContextualModelSpec(db, ref.role, 'seed', SCOPE_VALUES.seed(seedTarget, []));
+    return deriveContextualModelSpec(db, template, 'seed', SCOPE_VALUES.seed(seedTarget, []));
   }
 
   logger.warn('Unhandled derivation scope', { serverId, bankId, ref, scopeType });

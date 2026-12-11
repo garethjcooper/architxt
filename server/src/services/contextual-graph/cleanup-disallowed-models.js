@@ -1,6 +1,7 @@
 import { createLogger } from '../../utils/logger.js';
 import { extractModelRefsFromDb, stripModelRefsFromProperties } from './graph-model-refs.js';
 import { deleteMentalModel, listAllMentalModels } from '../hindsight/mental-models.js';
+import { getMentalModelRowByExtId } from '../../db/crud/mental-models.js';
 import {
   deleteNode,
   deleteEdge,
@@ -9,54 +10,63 @@ import {
   upsertNode,
   upsertEdge,
 } from '../../db/crud/contextual-graph.js';
-import { MODEL_TYPE_TO_ROLE, ROLE_TO_MODEL_TYPE, getRoleScopeMap } from '../../db/crud/template-roles.js';
+import { templateExtIdMatches } from './template-models.js';
 
 const logger = createLogger('contextual-graph-cleanup');
 
 /**
- * Delete generated contextual-graph mental models whose role is not in the
- * bank's allowed_model_types list, remove any applied mental-model data they
- * produced (summaries, capabilities, generated edges, discovered subgraphs),
- * and strip their refs from the local graph.
+ * Delete generated contextual-graph mental models whose ext_id is not in the
+ * bank's allowed_models list, remove any applied mental-model data they
+ * produced (generated edges, discovered subgraphs), and strip their refs
+ * from the local graph.
  *
  * This is the reconcile half of a sync run: anything not allowed is removed
  * from both Hindsight and the local working graph so it is no longer refreshed
  * or surfaced in the UI.
  *
- * Hindsight is the source of truth for which remote models exist; we delete by
- * checking the known contextual id prefixes so orphaned models that no longer
- * have local refs are also purged.
- *
  * @param {Object} db
  * @param {number} serverId
  * @param {string} bankId
- * @param {string[]} allowedModelTypes - e.g. ['entity-summary', 'discover']
+ * @param {string[]} allowedModelExtIds - mental-model template ext_ids allowed for this bank
  * @param {Object} [options]
  * @param {Function} [options.deleteFromHindsight] - override for testing
  * @param {Function} [options.listMentalModels] - override for testing
- * @returns {Promise<{success: boolean, deleted?: string[], failed?: {ext_id: string, error: string}[], cleared?: {nodes: number, edges: number}, error?: string, code?: string}>}
  */
 export async function cleanupDisallowedModels(
   db,
   serverId,
   bankId,
-  allowedModelTypes,
+  allowedModelExtIds,
   options = {},
 ) {
   if (!serverId || !bankId) {
     return { success: false, error: 'server_id and bank_id are required', code: 'MISSING_PARAMS' };
   }
 
-  const scopeMap = getRoleScopeMap(db);
-  const knownRoleIds = new Set(scopeMap.keys());
-
-  const allowedRoles = new Set(
-    Array.isArray(allowedModelTypes)
-      ? allowedModelTypes.map((t) => MODEL_TYPE_TO_ROLE[t] || t).filter((r) => knownRoleIds.has(r))
-      : [],
-  );
-
-  const disallowedRoles = [...knownRoleIds].filter((role) => !allowedRoles.has(role));
+  const allowed = new Set(Array.isArray(allowedModelExtIds) ? allowedModelExtIds : []);
+  // Allowed entries are template ext_ids (e.g. "entity-summary-{entity-id}");
+  // derived instance ids share the literal prefix before the first placeholder.
+  // Legacy slug/role entries in old configs map to their system template ext_id.
+  const LEGACY_SLUG_TO_EXT_ID = {
+    'entity-summary': 'entity-summary-{entity-id}',
+    'entity-capabilities': 'entity-capabilities-{entity-id}',
+    'edge-ctx': 'edge-ctx-{source-id}|{target-id}',
+  };
+  const LEGACY_ROLE_TO_EXT_ID = {
+    sys_entity_summary: 'entity-summary-{entity-id}',
+    sys_entity_capabilities: 'entity-capabilities-{entity-id}',
+    sys_edge_context: 'edge-ctx-{source-id}|{target-id}',
+  };
+  for (const raw of [...allowed]) {
+    const legacy = LEGACY_SLUG_TO_EXT_ID[raw] || LEGACY_ROLE_TO_EXT_ID[raw];
+    if (legacy) allowed.add(legacy);
+  }
+  const allowedList = [...allowed];
+  // Allowed entries are template ext_ids (e.g. "entity-summary-{entity-id}" or
+  // "{entity-id}-Billing-Issues"); derived instance ids match when every
+  // placeholder in the template is replaced by a value.
+  const isAllowedExtId = (extId) =>
+    allowed.has(extId) || allowedList.some((t) => templateExtIdMatches(t, extId));
 
   // Use Hindsight as the source of truth for remote models so orphaned models
   // (whose local refs were already stripped) are also deleted.
@@ -67,13 +77,19 @@ export async function cleanupDisallowedModels(
   }
 
   const remoteModels = listResult.mentalModels || [];
-  const disallowedRemoteModels = remoteModels.filter((model) => {
-    const role = roleFromExtId(model.id, scopeMap);
-    return knownRoleIds.has(role) && !allowedRoles.has(role);
-  });
+  const isContextualExtId = (extId) => {
+    const row = getMentalModelRowByExtId(db, extId);
+    const scope = row?.mm_derivation_scope;
+    if (scope === 'node' || scope === 'edge') return true;
+    // Legacy derived prefixes for models whose template row may be gone.
+    return extId.startsWith('edge-ctx-') || extId.startsWith('entity-summary-') || extId.startsWith('entity-capabilities-');
+  };
+  const disallowedRemoteModels = remoteModels.filter((model) =>
+    isContextualExtId(model.id) && !isAllowedExtId(model.id),
+  );
 
   const refs = await extractModelRefsFromDb(db, serverId, bankId, {
-    filterFn: ({ role }) => knownRoleIds.has(role) && !allowedRoles.has(role),
+    filterFn: ({ ext_id: extId }) => !isAllowedExtId(extId),
   });
 
   const removeSet = new Set([
@@ -84,7 +100,7 @@ export async function cleanupDisallowedModels(
   logger.info('Cleaning up disallowed contextual models', {
     serverId,
     bankId,
-    disallowedRoles,
+    allowedCount: allowed.size,
     remoteCount: disallowedRemoteModels.length,
     localRefCount: refs.extIds.length,
     total: removeSet.size,
@@ -107,7 +123,7 @@ export async function cleanupDisallowedModels(
   // delete, even if the remote call failed. The remote model is either gone or
   // the user can retry; leaving stale generated data in the graph is the
   // symptom we are fixing.
-  const cleared = await clearLocalModelData(db, serverId, bankId, removeSet, refs, scopeMap);
+  const cleared = await clearLocalModelData(db, serverId, bankId, removeSet, refs);
 
   return {
     success: true,
@@ -117,13 +133,12 @@ export async function cleanupDisallowedModels(
   };
 }
 
-export async function clearLocalModelData(db, serverId, bankId, removeSet, refs, scopeMap) {
-  const byRole = new Map();
-  for (const extId of removeSet) {
-    const role = refs.byExtId?.get(extId)?.role || roleFromExtId(extId, scopeMap);
-    if (!byRole.has(role)) byRole.set(role, new Set());
-    byRole.get(role).add(extId);
-  }
+export async function clearLocalModelData(db, serverId, bankId, removeSet, refs) {
+  const isDiscoveryExtId = (extId) => {
+    // Discovery/seed models are no longer seeded; only treat legacy
+    // `discover-` prefixed ext_ids as discovery artifacts.
+    return typeof extId === 'string' && extId.startsWith('discover-');
+  };
 
   const [nodesResult, edgesResult] = await Promise.all([
     listNodes(db, serverId, bankId, { limit: 10000 }),
@@ -141,18 +156,7 @@ export async function clearLocalModelData(db, serverId, bankId, removeSet, refs,
 
   // 1. Discovery cleanup first, using the original snapshot so ref-stripping
   //    later does not hide the nodes/edges we need to remove.
-  const discoveryRoles = new Set();
-  for (const [role, scope] of scopeMap) {
-    if (scope === 'seed') discoveryRoles.add(role);
-  }
-
-  const discoveryIds = new Set();
-  for (const role of discoveryRoles) {
-    const ids = byRole.get(role);
-    if (ids) {
-      for (const id of ids) discoveryIds.add(id);
-    }
-  }
+  const discoveryIds = new Set([...removeSet].filter(isDiscoveryExtId));
 
   if (discoveryIds.size > 0) {
     for (const edge of edges) {
@@ -171,7 +175,7 @@ export async function clearLocalModelData(db, serverId, bankId, removeSet, refs,
       // Preserve nodes that are seeds for their own discovery model.
       const isOwnSeed = refs.byNodeId.get(node.cgn_id)?.some((extId) => {
         const ref = refs.byExtId?.get(extId);
-        return discoveryRoles.has(ref?.role) && ref?.scope?.seed_id === node.cgn_id;
+        return isDiscoveryExtId(extId) && ref?.scope?.seed_id === node.cgn_id;
       });
       if (isOwnSeed) continue;
 
@@ -192,8 +196,8 @@ export async function clearLocalModelData(db, serverId, bankId, removeSet, refs,
     let changed = nextProperties !== null;
 
     const disallowedRefsOnNode = refs.byNodeId.get(node.cgn_id) || [];
-    changed = clearNodeRoleData(effectiveProperties, scopeMap, node.cgn_id, disallowedRefsOnNode, refs) || changed;
-    changed = clearSeedRoleData(effectiveProperties, scopeMap, node.cgn_id, disallowedRefsOnNode, refs) || changed;
+    changed = clearNodeRoleData(effectiveProperties) || changed;
+    changed = clearSeedRoleData(effectiveProperties, node.cgn_id, disallowedRefsOnNode, isDiscoveryExtId) || changed;
 
     if (changed) {
       cleanupEmptyProvenance(effectiveProperties);
@@ -208,8 +212,9 @@ export async function clearLocalModelData(db, serverId, bankId, removeSet, refs,
     const properties = edge.cge_properties || edge.properties || {};
     const disallowedRefsOnEdge = refs.byEdgeId.get(edge.cge_id) || [];
     const edgeCtxRefsOnEdge = disallowedRefsOnEdge.filter((extId) => {
-      const role = refs.byExtId?.get(extId)?.role || roleFromExtId(extId, scopeMap);
-      return scopeMap.get(role) === 'edge';
+      const ref = refs.byExtId?.get(extId);
+      const scope = ref?.scopeType || ref?.scope || getMentalModelRowByExtId(db, extId)?.mm_derivation_scope;
+      return scope === 'edge' || (typeof extId === 'string' && extId.startsWith('edge-ctx-'));
     });
 
     const nextProperties = stripModelRefsFromProperties(properties, removeSet);
@@ -253,7 +258,7 @@ export async function clearLocalModelData(db, serverId, bankId, removeSet, refs,
   return { nodes: nodesCleared, edges: edgesCleared };
 }
 
-function clearNodeRoleData(properties, _scopeMap, _nodeId, _disallowedRefsOnNode, _refs) {
+function clearNodeRoleData(properties) {
   let changed = false;
 
   // Legacy node-scoped roles used to produce summary and capabilities fields.
@@ -270,18 +275,11 @@ function clearNodeRoleData(properties, _scopeMap, _nodeId, _disallowedRefsOnNode
   return changed;
 }
 
-function clearSeedRoleData(properties, scopeMap, nodeId, disallowedRefsOnNode, refs) {
+function clearSeedRoleData(properties, nodeId, disallowedRefsOnNode, isDiscoveryExtId) {
   let changed = false;
 
   // Clear discovery-only display_name overrides for discovered nodes.
-  const seedRoles = new Set();
-  for (const [role, scope] of scopeMap) {
-    if (scope === 'seed') seedRoles.add(role);
-  }
-  const hasDiscoveryRef = disallowedRefsOnNode.some((extId) => {
-    const role = refs.byExtId?.get(extId)?.role;
-    return seedRoles.has(role);
-  });
+  const hasDiscoveryRef = disallowedRefsOnNode.some((extId) => isDiscoveryExtId(extId));
   if (hasDiscoveryRef) {
     if (properties.display_name !== undefined && nodeId.startsWith('discovered-')) {
       delete properties.display_name;
@@ -301,21 +299,4 @@ function cleanupEmptyProvenance(properties) {
   if (Object.keys(provenance).length === 0) {
     delete properties.provenance;
   }
-}
-
-/**
- * Infer role from the known contextual-graph ext_id prefixes and the
- * configured template_roles table. For remote models where no local ref exists
- * yet, we map legacy model-type prefixes to role IDs; local refs always carry
- * an explicit role.
- */
-function roleFromExtId(extId, scopeMap) {
-  if (typeof extId !== 'string') return 'model';
-  for (const [role, modelType] of Object.entries(ROLE_TO_MODEL_TYPE)) {
-    const prefix = `${modelType}-`;
-    if (extId.startsWith(prefix)) return role;
-  }
-  // Fallback: match any configured role prefix derived from its display name
-  // or role_id is not reliable, so only legacy prefixes are supported here.
-  return 'model';
 }

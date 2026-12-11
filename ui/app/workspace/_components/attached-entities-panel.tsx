@@ -74,13 +74,14 @@ function getEntityModelItems(
   // Attached contextual model refs on the graph node.
   info.contextual_refs.forEach((ref, i) => {
     if (!ref.ext_id) return;
-    const rolePrefix = ref.role.replace(/^sys_/, '').replace(/_/g, '-') + '-';
+    const modelExtId = ref.model_ext_id || ref.ext_id;
+    const rolePrefix = modelExtId.split('-{')[0] + '-';
     const entityId = ref.ext_id.startsWith(rolePrefix) ? ref.ext_id.slice(rolePrefix.length) : ref.ext_id;
     const title = ref.name || resolveName(entityId);
     items.push({
-      key: `ctx-${ref.role}-${ref.ext_id || i}`,
-      scopeLabel: getRoleScopeLabel(ref.role, scopeMap),
-      roleLabel: getRoleLabel(ref.role, labelMap),
+      key: `ctx-${modelExtId}-${ref.ext_id || i}`,
+      scopeLabel: getRoleScopeLabel(modelExtId, scopeMap),
+      roleLabel: getRoleLabel(modelExtId, labelMap),
       title,
       extId: ref.ext_id,
       edgeCount: 0,
@@ -93,8 +94,8 @@ function getEntityModelItems(
     const extId = m.ext_id || String(m.id);
     items.push({
       key: `derived-${m.id || extId}`,
-      scopeLabel: m.template_role ? getRoleScopeLabel(m.template_role, scopeMap) : 'DERIVED',
-      roleLabel: m.template_role ? getRoleLabel(m.template_role, labelMap) : undefined,
+      scopeLabel: m.derivation_scope && m.derivation_scope !== 'none' ? getRoleScopeLabel(m.ext_id || '', scopeMap) : 'DERIVED',
+      roleLabel: m.derivation_scope && m.derivation_scope !== 'none' ? getRoleLabel(m.ext_id || '', labelMap) : undefined,
       title: m.name || extId,
       extId,
       edgeCount: 0,
@@ -108,7 +109,7 @@ function getEntityModelItems(
     items.push({
       key: `plain-${m.id || extId}`,
       scopeLabel: 'PLAIN',
-      roleLabel: m.template_role ? getRoleLabel(m.template_role, labelMap) : undefined,
+      roleLabel: undefined,
       title: m.name || extId,
       extId,
       edgeCount: 0,
@@ -143,7 +144,7 @@ function getEntityModelItems(
       title = targetLabel ? `${sourceLabel} → ${targetLabel}` : sourceLabel;
     }
 
-    const firstRefRole = contexts[0]?.refs[0]?.role;
+    const firstRefModel = contexts[0]?.refs[0]?.model_ext_id;
 
     // Count only physical edges produced by the edge-context model. The
     // undirected skeleton edge that hosts the model ref has cge_type === null
@@ -157,7 +158,7 @@ function getEntityModelItems(
     items.push({
       key: `edge-${extId}`,
       scopeLabel: 'EDGE',
-      roleLabel: firstRefRole ? getRoleLabel(firstRefRole, labelMap) : undefined,
+      roleLabel: firstRefModel ? getRoleLabel(firstRefModel, labelMap) : undefined,
       title,
       extId,
       edgeCount: physicalEdgeIds.size,

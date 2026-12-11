@@ -1,5 +1,3 @@
-import { listEdgeTypes } from '../db/crud/edge-types.js';
-
 /**
  * Build the dynamic edge/relationship vocabulary fragment from the live
  * `edge_types` registry. This is the value that will be injected as the

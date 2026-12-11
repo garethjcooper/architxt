@@ -18,7 +18,7 @@ const logger = createLogger('stage-denoise');
  * @param {Object} services - {} (no external services)
  * @returns {Promise<{stageResult, stageMetrics, stageOutput}>}
  */
-function execute(artifacts, config, data, services) {
+function execute(artifacts, config, _data, _services) {
   const startTime = Date.now();
   
   const markdown = artifacts.markdown;
@@ -282,7 +282,7 @@ function stripNonAscii(text, replacement = '') {
   return text.replace(/[^\x00-\xff]/g, replacement);
 }
 
-function validate(config) {
+function validate(_config) {
   const errors = [];
   return { valid: errors.length === 0, errors };
 }

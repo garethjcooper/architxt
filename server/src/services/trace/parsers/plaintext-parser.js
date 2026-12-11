@@ -1,8 +1,5 @@
 import { BaseTraceParser, buildUnparsedRecord } from './base-parser.js';
 import { compileStartRegex, compileOptionalRegex } from '../regex-compile.js';
-import { createLogger } from '../../../utils/logger.js';
-
-const logger = createLogger('trace-plaintext-parser');
 
 /**
  * Plaintext format engine — row detection only.

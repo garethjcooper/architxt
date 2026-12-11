@@ -12,8 +12,8 @@ import {
   listEdges,
 } from '../src/db/crud/contextual-graph.js';
 import { cleanupDisallowedModels } from '../src/services/contextual-graph/cleanup-disallowed-models.js';
+import { resetKnownRolesCache } from '../src/services/contextual-graph/graph-model-refs.js';
 import { clearCache } from '../src/cache.js';
-
 function createTestDb() {
   clearCache();
   const file = path.join(process.cwd(), `tmp/test-cleanup-disallowed-${Date.now()}-${Math.random().toString(36).slice(2)}.db`);
@@ -87,8 +87,21 @@ test('removes summary and capabilities from nodes when roles are disallowed', as
   cleanupTestDb(db, file);
 });
 
+// Allowed lists are now template mental-model ext_ids (allowed_models).
+// Legacy slug shorthands map to the corresponding system template ext_id.
+const LEGACY_SLUG_TO_EXT_ID = {
+  'entity-summary': 'entity-summary-{entity-id}',
+  'entity-capabilities': 'entity-capabilities-{entity-id}',
+  'edge-ctx': 'edge-ctx-{source-id}|{target-id}',
+  discover: 'discover-{seed-id}',
+};
+
+function toAllowedExtIds(allowedModelTypes) {
+  return (allowedModelTypes || []).map((t) => LEGACY_SLUG_TO_EXT_ID[t] || t);
+}
+
 function makeCleanup(db, serverId, bankId, allowedModelTypes) {
-  return cleanupDisallowedModels(db, serverId, bankId, allowedModelTypes, {
+  return cleanupDisallowedModels(db, serverId, bankId, toAllowedExtIds(allowedModelTypes), {
     deleteFromHindsight,
     listMentalModels,
   });
@@ -309,7 +322,7 @@ test('deletes orphaned Hindsight models that no longer have local refs', async (
 
   // Only entity-summary is allowed, so edge-ctx should be deleted even though
   // it has no local ref in the working graph.
-  const result = await cleanupDisallowedModels(db, serverId, bankId, ['entity-summary'], {
+  const result = await cleanupDisallowedModels(db, serverId, bankId, ['entity-summary-{entity-id}'], {
     deleteFromHindsight: trackDelete,
     listMentalModels: listWithOrphan,
   });
@@ -318,6 +331,95 @@ test('deletes orphaned Hindsight models that no longer have local refs', async (
   assert.deepEqual(deleted, [orphanedExtId], 'should delete disallowed Hindsight models even when they have no local refs');
   assert.equal(result.cleared.nodes, 0);
   assert.equal(result.cleared.edges, 0);
+
+  cleanupTestDb(db, file);
+});
+
+test('keeps derived models of leading-placeholder templates when the template is allowed', async () => {
+  const { db, file, serverId } = createTestDb();
+  const bankId = 'bank-h';
+  const nodeId = 'a-com:COM-002';
+
+  // Node patch whose template ext_id STARTS with a placeholder:
+  // "{entity-id}-Security-Concerns" → derived "a-com:COM-002-Security-Concerns".
+  db.prepare(`
+    INSERT INTO mental_models (mm_ext_id, mm_name, mm_source_query, mm_is_template, mm_derivation_scope)
+    VALUES ('{entity-id}-Security-Concerns', 'Security Concerns {entity-id}', 'q', 'true', 'node')
+  `).run();
+  resetKnownRolesCache();
+
+  upsertNode(db, serverId, bankId, nodeId, ['active', 'grounded'], {
+    display_name: 'COM 002',
+    provenance: {
+      source: 'contextual-graph',
+      model_refs: [
+        { model_ext_id: '{entity-id}-Security-Concerns', ext_id: 'a-com:COM-002-Security-Concerns', scope: { node_id: nodeId }, attached_at: '2026-01-01T00:00:00Z' },
+      ],
+    },
+  });
+
+  const deleted = [];
+  const trackDelete = async (_s, _b, extId) => { deleted.push(extId); return { success: true }; };
+  const listWithNodeModel = async () => ({
+    success: true,
+    mentalModels: [{ id: 'a-com:COM-002-Security-Concerns' }],
+  });
+
+  const result = await cleanupDisallowedModels(db, serverId, bankId, ['{entity-id}-Security-Concerns'], {
+    deleteFromHindsight: trackDelete,
+    listMentalModels: listWithNodeModel,
+  });
+
+  assert.equal(result.success, true);
+  assert.deepEqual(deleted, [], 'leading-placeholder derived model must not be deleted when its template is allowed');
+
+  const nodeResult = getNode(db, serverId, bankId, nodeId);
+  const refs = nodeResult.data.properties?.provenance?.model_refs || [];
+  assert.equal(refs.length, 1, 'local ref must be preserved');
+
+  cleanupTestDb(db, file);
+});
+
+test('still deletes leading-placeholder derived models when their template is NOT allowed', async () => {
+  const { db, file, serverId } = createTestDb();
+  const bankId = 'bank-i';
+  const nodeId = 'a-com:COM-002';
+
+  db.prepare(`
+    INSERT INTO mental_models (mm_ext_id, mm_name, mm_source_query, mm_is_template, mm_derivation_scope)
+    VALUES ('{entity-id}-Security-Concerns', 'Security Concerns {entity-id}', 'q', 'true', 'node')
+  `).run();
+  resetKnownRolesCache();
+
+  upsertNode(db, serverId, bankId, nodeId, ['active', 'grounded'], {
+    display_name: 'COM 002',
+    provenance: {
+      source: 'contextual-graph',
+      model_refs: [
+        { model_ext_id: '{entity-id}-Security-Concerns', ext_id: 'a-com:COM-002-Security-Concerns', scope: { node_id: nodeId }, attached_at: '2026-01-01T00:00:00Z' },
+      ],
+    },
+  });
+
+  const deleted = [];
+  const trackDelete = async (_s, _b, extId) => { deleted.push(extId); return { success: true }; };
+  const listWithNodeModel = async () => ({
+    success: true,
+    mentalModels: [{ id: 'a-com:COM-002-Security-Concerns' }],
+  });
+
+  // Only the seeded edge template is allowed; the node patch is not.
+  const result = await cleanupDisallowedModels(db, serverId, bankId, ['edge-ctx-{source-id}|{target-id}'], {
+    deleteFromHindsight: trackDelete,
+    listMentalModels: listWithNodeModel,
+  });
+
+  assert.equal(result.success, true);
+  assert.deepEqual(deleted, ['a-com:COM-002-Security-Concerns'], 'disallowed leading-placeholder model must still be deleted');
+
+  const nodeResult = getNode(db, serverId, bankId, nodeId);
+  const refs = nodeResult.data.properties?.provenance?.model_refs || [];
+  assert.equal(refs.length, 0, 'local ref must be stripped');
 
   cleanupTestDb(db, file);
 });

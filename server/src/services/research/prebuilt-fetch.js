@@ -33,7 +33,7 @@ export async function fetchPrebuiltMentalModels(db, serverId, bankId, options = 
     return { success: false, error: 'server_id and bank_id are required', code: 'MISSING_PARAMS' };
   }
 
-  const role = options.role || 'sys_entity_summary';
+  const role = options.role || 'entity-summary-{entity-id}';
   const entityIds = Array.isArray(options.entityIds) ? options.entityIds : [];
 
   const discovery = await discoverMentalModelsByRoles(db, serverId, bankId, {

@@ -4,7 +4,6 @@ import { createLogger } from '../utils/logger.js';
 import { 
   handleGetById, 
   handleDeleteById, 
-  sendResponse,
   validateId,
   validateRequiredString,
   validateEnum,

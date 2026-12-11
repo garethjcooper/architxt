@@ -61,7 +61,21 @@ const initializeDatabase = () => {
  * Singleton database instance
  * Imported by routes and services
  */
-export const db = initializeDatabase();
+export let db = initializeDatabase();
+
+/**
+ * Test hook: point the singleton at a scratch database (pass null to restore
+ * the original). Only used by route-level tests.
+ */
+export function setTestDb(testDb) {
+  if (testDb) {
+    setTestDb._original ??= db;
+    db = testDb;
+  } else if (setTestDb._original) {
+    db = setTestDb._original;
+    setTestDb._original = null;
+  }
+}
 
 /**
  * Close database connection

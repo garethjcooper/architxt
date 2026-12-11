@@ -40,7 +40,7 @@ describe('deleteGeneratedModels', () => {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ role: 'sys_entity_summary', ext_id: 'entity-summary-svc:SVC-AAG', attached_at: '2026-08-01' }],
+        model_refs: [{ ext_id: 'entity-summary-svc:SVC-AAG', attached_at: '2026-08-01' }],
         updated_at: '2026-08-01' } });
 
     const deletedRemote = [];
@@ -67,7 +67,7 @@ describe('deleteGeneratedModels', () => {
     const { upsertNode } = await import('../src/db/crud/contextual-graph.js');
     upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAG', ['canonical', 'active'], {
       provenance: {
-        model_refs: [{ role: 'sys_entity_summary', ext_id: 'entity-summary-svc:SVC-AAG' }] } });
+        model_refs: [{ ext_id: 'entity-summary-svc:SVC-AAG' }] } });
 
     const deleteFromHindsight = async () => { throw new Error('should not be called'); };
 
@@ -82,7 +82,7 @@ describe('deleteGeneratedModels', () => {
   it('can delete explicit ext_ids without parsing', async () => {
     const { upsertNode } = await import('../src/db/crud/contextual-graph.js');
     upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAG', ['canonical', 'active'], {
-      provenance: { model_refs: [{ role: 'sys_entity_summary', ext_id: 'entity-summary-svc:SVC-AAG' }] } });
+      provenance: { model_refs: [{ ext_id: 'entity-summary-svc:SVC-AAG' }] } });
 
     const deletedRemote = [];
     const deleteFromHindsight = async (_serverId, _bankId, extId) => {

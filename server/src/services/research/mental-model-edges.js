@@ -61,16 +61,6 @@ function parseMentalModelContent(value) {
   return { nodes, edges };
 }
 
-function normalizeNodeList(raw) {
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(isValidNode);
-}
-
-function normalizeEdgeList(raw) {
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(isValidEdge);
-}
-
 function isValidNode(n) {
   return n && typeof n === 'object' && typeof n.id === 'string' && n.id.length > 0;
 }

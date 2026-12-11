@@ -62,7 +62,7 @@ export function extractFinalOutputs(provenanceLog) {
  * @param {Object} doc - Document row (must include doc_processing_options and trace_profile)
  * @returns {Object} Pipeline definition with stages array
  */
-export function getExtractTracePipelineDefinition(doc = {}) {
+export function getExtractTracePipelineDefinition(_doc = {}) {
   return {
     name: 'extract-trace',
     stages: [
@@ -87,7 +87,7 @@ export function getExtractTracePipelineDefinition(doc = {}) {
  * @param {Object} doc - Document row (must include doc_source_path = repo path)
  * @returns {Object} Pipeline definition with stages array
  */
-export function getExtractRepositoryPipelineDefinition(doc = {}) {
+export function getExtractRepositoryPipelineDefinition(_doc = {}) {
   return {
     name: 'extract-repository',
     stages: [

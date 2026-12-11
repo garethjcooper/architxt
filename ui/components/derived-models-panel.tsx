@@ -6,7 +6,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Settings2, Activity, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { cn } from '@/lib/utils';
+import { cn, formatEntityRef } from '@/lib/utils';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useMultiSelect } from '@/hooks/useMultiSelect';
@@ -217,9 +217,9 @@ export function DerivedModelsPanel({
                     </TableCell>
                     <TableCell
                       className="py-1.5 px-3 text-xs text-foreground-faint truncate"
-                      title={`${entity.entity_id} — ${entity.name}`}
+                      title={`${formatEntityRef(entity)} — ${entity.name}`}
                     >
-                      {entity.entity_id} — {entity.name}
+                      {formatEntityRef(entity)} — {entity.name}
                     </TableCell>
                   </TableRow>
                 );

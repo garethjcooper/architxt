@@ -2,8 +2,7 @@ import { Router } from 'express';
 import { db } from '../db/connection.js';
 import { stmt } from '../cache.js';
 import { createLogger } from '../utils/logger.js';
-import {
-  handleGetById, 
+import { 
   handleDeleteById, 
   handleCrudResult,
   sendResponse,

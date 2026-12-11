@@ -76,12 +76,11 @@ describe('addContext subset options', () => {
       fetchGraph,
       deployBatch,
       node_ids: ['svc:SVC-AAG', 'svc:SVC-AAH'],
-            allowed_model_types: ['entity-summary', 'entity-capabilities', 'edge-ctx'],
+            allowed_models: ['entity-summary-{entity-id}', 'entity-capabilities-{entity-id}', 'edge-ctx-{source-id}|{target-id}'],
       import_skeleton: true });
 
     assert.equal(result.success, true);
-    assert.equal(result.queued.entitySummary, 2, 'only 2 entity-summary specs');
-    assert.equal(result.queued.entityCapabilities, 2, 'only 2 entity-capabilities specs');
+    assert.equal(result.queued.node, 4, 'only 2 nodes × 2 node-scoped models');
     assert.equal(result.queued.edge, 1, 'only 1 edge-ctx spec for the pair inside subset');
     assert.equal(result.queued.discover, 0, 'discovery disabled');
     assert.ok(composed.includes('entity-summary-svc:SVC-AAG'));
@@ -112,13 +111,54 @@ describe('addContext subset options', () => {
       fetchGraph,
       deployBatch,
       import_skeleton: false,
-      allowed_model_types: ['entity-summary', 'entity-capabilities'],
+      allowed_models: ['entity-summary-{entity-id}', 'entity-capabilities-{entity-id}'],
     });
 
     assert.equal(result.success, true);
-    assert.equal(result.queued.entitySummary, 2);
-    assert.equal(result.queued.entityCapabilities, 2);
+    assert.equal(result.queued.node, 4);
     assert.ok(composed.includes('entity-summary-svc:SVC-AAG'));
     assert.ok(composed.includes('entity-summary-svc:SVC-AAH'));
+  });
+
+  it('node-scope template with attachments provisions only for the attached entity', async () => {
+    seedEntities(db, [
+      { type: 'svc', entityId: 'SVC-AAG', name: 'Billing Service' },
+      { type: 'svc', entityId: 'SVC-AAH', name: 'Invoice Service' },
+      { type: 'svc', entityId: 'SVC-AAL', name: 'Payment Service' },
+    ]);
+
+    const { upsertNode } = await import('../src/db/crud/contextual-graph.js');
+    const { createMentalModel, addMentalModelEntity } = await import('../src/db/crud/mental-models.js');
+    for (const id of ['svc:SVC-AAG', 'svc:SVC-AAH', 'svc:SVC-AAL']) {
+      upsertNode(db, serverId, 'Demo-API', id, ['canonical', 'active'], {
+        display_name: id,
+        provenance: { source: 'hindsight' } });
+    }
+
+    const tpl = createMentalModel(db, {
+      mm_ext_id: 'my-node-{entity-id}',
+      mm_name: 'My Node {entity-id}',
+      mm_source_query: 'q {entity-id}',
+      mm_is_template: 'true',
+      mm_derivation_scope: 'node',
+    });
+    const mmId = Number(tpl.data);
+    const entAag = db.prepare("SELECT ent_id FROM entities WHERE ent_entity_id = 'SVC-AAG'").get().ent_id;
+    const attached = addMentalModelEntity(db, mmId, entAag);
+    assert.equal(attached.success, true, attached.error);
+
+    const { composed, deployBatch } = collectDeployBatch();
+    const result = await addContext(db, serverId, 'Demo-API', {
+      fetchGraph: makeFetchGraph({ nodes: [], edges: [] }),
+      deployBatch,
+      import_skeleton: false,
+      allowed_models: ['my-node-{entity-id}'],
+    });
+
+    assert.equal(result.success, true);
+    assert.equal(result.queued.node, 1, 'only the attached entity gets a model');
+    assert.ok(composed.includes('my-node-svc:SVC-AAG'));
+    assert.ok(!composed.includes('my-node-svc:SVC-AAH'));
+    assert.ok(!composed.includes('my-node-svc:SVC-AAL'));
   });
 });

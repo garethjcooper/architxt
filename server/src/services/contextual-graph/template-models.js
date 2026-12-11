@@ -1,20 +1,50 @@
 import { dbExec } from '../../utils/db-helpers.js';
-import { stmt } from '../../cache.js';
-import { getRoleScopeMap, isKnownTemplateRole } from '../../db/crud/template-roles.js';
 import { parseFactTypes } from '../../db/crud/mental-models.js';
 
-export const CONTEXTUAL_GRAPH_ROLES = {
-  entitySummary: 'sys_entity_summary',
-  entityCapabilities: 'sys_entity_capabilities',
-  edge: 'sys_edge_context',
-  discover: 'sys_discovery_context',
+/**
+ * Canonical ext_ids of the seeded system contextual-graph templates
+ * (mirrors CONTEXTUAL_GRAPH_TEMPLATES in db/ensure-schema.js).
+ */
+export const CONTEXTUAL_GRAPH_TEMPLATE_EXT_IDS = {
+  entitySummary: 'entity-summary-{entity-id}',
+  entityCapabilities: 'entity-capabilities-{entity-id}',
+  edge: 'edge-ctx-{source-id}|{target-id}',
 };
 
 /**
- * Fetch a contextual-graph template by role.
+ * Escape a string for safe embedding in a RegExp.
+ */
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * True if `extId` is a derived instance of template ext_id `templateExtId`.
+ *
+ * A template ext_id contains `{placeholder}` tokens (e.g.
+ * `edge-ctx-{source-id}|{target-id}` or `{entity-id}-Billing-Issues`); a
+ * derived instance replaces every placeholder with a value. Matching is done
+ * by turning the template into a regex where each placeholder becomes `.+?`
+ * and everything else is literal, anchored at both ends. This works no matter
+ * where in the id the placeholders sit — including at the very start, where
+ * the old `split('-{')[0] + '-'` prefix hack produced a broken `'-'` prefix.
+ */
+export function templateExtIdMatches(templateExtId, extId) {
+  if (typeof templateExtId !== 'string' || typeof extId !== 'string') return false;
+  if (templateExtId === extId) return true;
+  if (!templateExtId.includes('{')) return false;
+  const pattern = templateExtId
+    .split(/(\{[^}]*\})/)
+    .map((part) => (part.startsWith('{') && part.endsWith('}') ? '(.+?)' : escapeRegExp(part)))
+    .join('');
+  return new RegExp(`^${pattern}$`).test(extId);
+}
+
+/**
+ * Fetch a template mental model by ext_id.
  * Returns the normalized row with tags array, or null if not seeded.
  */
-export function getContextualGraphTemplate(db, role) {
+export function getTemplateByExtId(db, extId) {
   return dbExec(() => {
     const row = db.prepare(`
       SELECT m.*,
@@ -23,13 +53,13 @@ export function getContextualGraphTemplate(db, role) {
          JOIN tags t ON mmt.tag_id = t.tag_id
          WHERE mmt.mm_id = m.mm_id) AS tags
       FROM mental_models m
-      WHERE m.mm_is_template = ? AND m.mm_template_role = ?
+      WHERE m.mm_is_template = ? AND m.mm_ext_id = ?
       LIMIT 1
-    `).get('true', role);
+    `).get('true', extId);
 
     if (!row) return null;
     return normalizeTemplateRow(row);
-  }, 'contextualGraph.template.get');
+  }, 'contextualGraph.template.getByExtId');
 }
 
 /**
@@ -48,22 +78,28 @@ export function substituteTemplateFields(template, values) {
   return text;
 }
 
+function nodeValues(node) {
+  return {
+    '{entity-id}': node.id,
+    '{entity-name}': node.displayName || node.id,
+    '{node-id}': node.id,
+    '{node-name}': node.displayName || node.id,
+    '{seed-id}': node.id,
+    '{seed-name}': node.displayName || node.id,
+  };
+}
+
 /**
  * Derive an entity-summary mental model spec from the system template + graph node.
  */
 export async function deriveEntitySummaryModel(db, node) {
-  const template = getContextualGraphTemplate(db, CONTEXTUAL_GRAPH_ROLES.entitySummary)?.data;
-  if (!template) throw new Error(`Missing contextual graph template: ${CONTEXTUAL_GRAPH_ROLES.entitySummary}`);
+  const template = getTemplateByExtId(db, CONTEXTUAL_GRAPH_TEMPLATE_EXT_IDS.entitySummary)?.data;
+  if (!template) throw new Error(`Missing contextual graph template: ${CONTEXTUAL_GRAPH_TEMPLATE_EXT_IDS.entitySummary}`);
 
-  const values = {
-    '{entity-id}': node.id,
-    '{entity-name}': node.displayName || node.id,
-    '{seed-id}': node.id,
-    '{seed-name}': node.displayName || node.id,
-  };
+  const values = nodeValues(node);
 
   return {
-    role: template.role,
+    model_ext_id: template.ext_id,
     scope: { node_id: node.id },
     ext_id: substituteTemplateFields(template.ext_id, values),
     name: substituteTemplateFields(template.name, values),
@@ -83,18 +119,13 @@ export async function deriveEntitySummaryModel(db, node) {
  * Derive an entity-capabilities mental model spec from a node.
  */
 export async function deriveEntityCapabilitiesModel(db, node) {
-  const template = getContextualGraphTemplate(db, CONTEXTUAL_GRAPH_ROLES.entityCapabilities)?.data;
-  if (!template) throw new Error(`Missing contextual graph template: ${CONTEXTUAL_GRAPH_ROLES.entityCapabilities}`);
+  const template = getTemplateByExtId(db, CONTEXTUAL_GRAPH_TEMPLATE_EXT_IDS.entityCapabilities)?.data;
+  if (!template) throw new Error(`Missing contextual graph template: ${CONTEXTUAL_GRAPH_TEMPLATE_EXT_IDS.entityCapabilities}`);
 
-  const values = {
-    '{entity-id}': node.id,
-    '{entity-name}': node.displayName || node.id,
-    '{seed-id}': node.id,
-    '{seed-name}': node.displayName || node.id,
-  };
+  const values = nodeValues(node);
 
   return {
-    role: template.role,
+    model_ext_id: template.ext_id,
     scope: { node_id: node.id },
     ext_id: substituteTemplateFields(template.ext_id, values),
     name: substituteTemplateFields(template.name, values),
@@ -111,22 +142,20 @@ export async function deriveEntityCapabilitiesModel(db, node) {
 }
 
 /**
- * Derive an edge-ctx mental model spec from the system template + graph edge.
+ * Derive an edge-context mental model spec from a grounded edge pair.
  */
 export async function deriveEdgeContextModel(db, sourceNode, targetNode) {
-  const template = getContextualGraphTemplate(db, CONTEXTUAL_GRAPH_ROLES.edge)?.data;
-  if (!template) throw new Error(`Missing contextual graph template: ${CONTEXTUAL_GRAPH_ROLES.edge}`);
+  const template = getTemplateByExtId(db, CONTEXTUAL_GRAPH_TEMPLATE_EXT_IDS.edge)?.data;
+  if (!template) throw new Error(`Missing contextual graph template: ${CONTEXTUAL_GRAPH_TEMPLATE_EXT_IDS.edge}`);
 
-  const values = {
-    '{source-id}': sourceNode.id,
-    '{source-name}': sourceNode.displayName || sourceNode.id,
-    '{target-id}': targetNode.id,
-    '{target-name}': targetNode.displayName || targetNode.id,
-  };
+  const values = SCOPE_VALUES.edge(sourceNode, targetNode);
 
   return {
-    role: template.role,
-    scope: { source_id: sourceNode.id, target_id: targetNode.id },
+    model_ext_id: template.ext_id,
+    scope: {
+      source_id: sourceNode.id,
+      target_id: targetNode.id,
+    },
     ext_id: substituteTemplateFields(template.ext_id, values),
     name: substituteTemplateFields(template.name, values),
     source_query: substituteTemplateFields(template.source_query, values),
@@ -142,52 +171,15 @@ export async function deriveEdgeContextModel(db, sourceNode, targetNode) {
 }
 
 /**
- * Derive a discover-ctx mental model spec from the system template + seed node.
- */
-export async function deriveDiscoverContextModel(db, seedNode, neighbors = []) {
-  const template = getContextualGraphTemplate(db, CONTEXTUAL_GRAPH_ROLES.discover)?.data;
-  if (!template) throw new Error(`Missing contextual graph template: ${CONTEXTUAL_GRAPH_ROLES.discover}`);
-
-  const values = {
-    '{entity-id}': seedNode.id,
-    '{seed-id}': seedNode.id,
-    '{seed-name}': seedNode.displayName || seedNode.id,
-    '{entity-name}': seedNode.displayName || seedNode.id,
-  };
-
-  return {
-    role: template.role,
-    scope: { seed_id: seedNode.id },
-    ext_id: substituteTemplateFields(template.ext_id, values),
-    name: substituteTemplateFields(template.name, values),
-    source_query: substituteTemplateFields(template.source_query, values),
-    max_tokens: template.max_tokens,
-    budget: template.budget,
-    fact_types: template.fact_types,
-    refresh_mode: template.refresh_mode,
-    refresh_after_consolidation: template.refresh_after_consolidation,
-    exclude_all_mental_models: template.exclude_all_mental_models,
-    exclude_mental_model_list: template.exclude_mental_model_list,
-    tags_match_mode: template.tags_match_mode,
-    // Pass neighbors to the deploy layer so it can include them in the prompt topic.
-    neighbor_ids: neighbors.map((n) => (typeof n === 'string' ? n : n.id)),
-  };
-}
-
-
-/**
- * Derive a contextual mental-model spec for any configured role.
+ * Derive a contextual mental-model spec for any template model.
  *
  * @param {Object} db
- * @param {string} role - template role id
+ * @param {Object} template - mental model row (uses mm_ext_id / mm_derivation_scope)
  * @param {'node'|'edge'|'seed'} scopeType
  * @param {Record<string, string>} values - placeholder substitutions
  * @returns {Object} spec compatible with deployMentalModelBatch
  */
-export async function deriveContextualModelSpec(db, role, scopeType, values) {
-  const template = getContextualGraphTemplate(db, role)?.data;
-  if (!template) throw new Error(`Missing contextual graph template: ${role}`);
-
+export async function deriveContextualModelSpec(db, template, scopeType, values) {
   const scope =
     scopeType === 'edge'
       ? { source_id: values['{source-id}'], target_id: values['{target-id}'] }
@@ -196,19 +188,20 @@ export async function deriveContextualModelSpec(db, role, scopeType, values) {
         : { node_id: values['{node-id}'] };
 
   return {
-    role: template.role,
+    model_ext_id: template.mm_ext_id,
     scope,
-    ext_id: substituteTemplateFields(template.ext_id, values),
-    name: substituteTemplateFields(template.name, values),
-    source_query: substituteTemplateFields(template.source_query, values),
-    max_tokens: template.max_tokens,
-    budget: template.budget,
-    fact_types: template.fact_types,
-    refresh_mode: template.refresh_mode,
-    refresh_after_consolidation: template.refresh_after_consolidation,
-    exclude_all_mental_models: template.exclude_all_mental_models,
-    exclude_mental_model_list: template.exclude_mental_model_list,
-    tags_match_mode: template.tags_match_mode,
+    scopeType,
+    ext_id: substituteTemplateFields(template.mm_ext_id, values),
+    name: substituteTemplateFields(template.mm_name, values),
+    source_query: substituteTemplateFields(template.mm_source_query, values),
+    max_tokens: template.mm_max_tokens,
+    budget: template.mm_budget,
+    fact_types: parseFactTypes(template.mm_fact_types),
+    refresh_mode: template.mm_refresh_mode,
+    refresh_after_consolidation: template.mm_refresh_after_consolidation === 'true',
+    exclude_all_mental_models: template.mm_exclude_all_mental_models === 'true',
+    exclude_mental_model_list: template.mm_exclude_mental_model_list,
+    tags_match_mode: template.mm_tags_match_mode,
     neighbor_ids: scopeType === 'seed' ? (values.neighbor_ids || []).map((n) => (typeof n === 'string' ? n : n.id)) : undefined,
   };
 }
@@ -245,7 +238,7 @@ function normalizeTemplateRow(row) {
     ext_id: row.mm_ext_id,
     name: row.mm_name,
     source_query: row.mm_source_query,
-    role: row.mm_template_role,
+    derivation_scope: row.mm_derivation_scope || 'none',
     is_template: row.mm_is_template === 'true',
     max_tokens: row.mm_max_tokens,
     budget: row.mm_budget,

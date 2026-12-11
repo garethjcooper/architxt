@@ -11,7 +11,6 @@ export const VALID_MODES = new Set([
   'sys_entity_summary',
   'sys_entity_capabilities',
   'sys_edge_context',
-  'sys_discovery_context',
   'sys_patch',
 ]);
 
@@ -25,32 +24,21 @@ export function getTemplateByName(db, name) {
   return stmt(db, 'SELECT * FROM prompt_templates WHERE pt_name = ?').get(name);
 }
 
-const MAX_DERIVED_AUTHORING_RULES = 1600;
-
 /**
  * Extract the per-section authoring rules from the shared prompt fragments so
  * the MCP caller-facing envelope text surfaces the SAME rules the LLM is
- * prompted with — one source of truth, no hand-copied drift.
+ * prompted with — one source of truth, no hand-copied drift. Served in full:
+ * the fragments are a few KB each, far below MCP client truncation limits.
  *
- * Returns { tables: string, diagrams: string } — the bullet blocks that define
- * each item's required fields, trimmed at a bullet boundary to a
- * caller-friendly size.
+ * Returns { tables: string, diagrams: string } — the full bullet blocks that
+ * define each item's required fields.
  */
 export function extractSectionAuthoringRules() {
   const tableRules = loadFragment('output-format-table-contextual.md');
   const diagramRules = loadFragment('output-format-diagram-contextual.md');
   const pick = (text, startMarker) => {
     const start = text.indexOf(startMarker);
-    if (start === -1) return text.slice(0, MAX_DERIVED_AUTHORING_RULES);
-    const end = text.indexOf('\nExample', start);
-    let block = (end === -1 ? text.slice(start) : text.slice(start, end)).trimEnd();
-    if (block.length > MAX_DERIVED_AUTHORING_RULES) {
-      // cut at the last bullet or section heading within the cap
-      const sliced = block.slice(0, MAX_DERIVED_AUTHORING_RULES);
-      const cut = Math.max(sliced.lastIndexOf('\n- '), sliced.lastIndexOf('\nRules:'), sliced.lastIndexOf('\n### '));
-      block = (cut > 0 ? sliced.slice(0, cut) : sliced).trimEnd();
-    }
-    return block;
+    return start === -1 ? text : text.slice(start).trimEnd();
   };
   return {
     tables: pick(tableRules, 'For each `tables[]` item:'),
@@ -200,18 +188,7 @@ function countForSection(activeSection, sectionFocus) {
   return `${count} ${unit}`;
 }
 
-function formatNodeExamples({ include, exclude }) {
-  const lines = [];
-  if (include?.length) {
-    lines.push('Include as nodes:', ...include.map((e) => `- ${e}`));
-  }
-  if (exclude?.length) {
-    lines.push('Do NOT include as nodes:', ...exclude.map((e) => `- ${e}`));
-  }
-  return lines.join('\n');
-}
-
-const DIAGRAM_TYPE_TO_FRAGMENT = {
+export const DIAGRAM_TYPE_TO_FRAGMENT = {
   flowchart: 'output-format-diagram-flowchart.md',
   sequenceDiagram: 'output-format-diagram-sequence.md',
   classDiagram: 'output-format-diagram-class.md',
@@ -426,7 +403,7 @@ function formatSectionInstructions({ active, empty, sectionFocus }) {
     lines.push('Do not answer the topic in narrative prose. Set `narrative` to an empty string and express all findings through the structured output sections above.');
     lines.push('');
   } else {
-    lines.push('Narrative is active: you may use it for concise human-readable prose, but only for bullets listed under `ARCHITXT_NARRATIVE_FOCUS`. Graph, table, and diagram bullets produce their own structured sections; do not create extra narrative entries summarising them.');
+    lines.push('Narrative is active: you may use it for concise human-readable prose, but only for the bullets listed under `### Narrative` in the output directives below. Graph, table, and diagram bullets produce their own structured sections; do not create extra narrative entries summarising them.');
     lines.push('');
   }
   return lines.join('\n');
@@ -696,8 +673,9 @@ function computeEffectiveFocus(parsedSectionFocus, merged) {
  * Compose a full prompt for a derived mental model.
  *
  * @param {object} db
- * @param {string} templateName - value from mental_models.mm_template_role for
- *   contextual-graph system templates, or mental_models.mm_returns for all others.
+ * @param {string} templateName - prompt_templates.pt_name for the model's prompt
+ *   template (contextual-graph system templates use their seeded system name;
+ *   all others use mental_models.mm_returns, falling back to 'generic').
  * @param {string} topic - rendered mm_source_query after single-brace substitution
  * @param {Record<string, string>} [focusVariables] - Optional per-section focus variables
  *   (ARCHITXT_GRAPH_FOCUS, ARCHITXT_TABLE_FOCUS, ARCHITXT_DIAGRAM_FOCUS, ARCHITXT_NARRATIVE_FOCUS).
@@ -750,6 +728,42 @@ export async function composeMentalModelPrompt(db, templateName, topic, focusVar
 }
 
 /**
+ * Resolve the prompt template row for a mental model item.
+ *
+ * Contextual-graph system templates are looked up by the mental model's
+ * ext_id (stored in the prompt-templates legacy name column seeded from the
+ * system role id); all other models fall back to `returns` and then generic.
+ *
+ * @param {object} db
+ * @param {object} item - { model_ext_id?, role?, returns?, source_query }
+ * @param {Map<string, object>} templatesByName - preloaded prompt_templates rows
+ * @param {object|null} genericTemplate - fallback prompt template
+ * @returns {object|null} { template, lookupKey }
+ */
+function resolvePromptTemplate(db, item, templatesByName, genericTemplate) {
+  const keys = [item.model_ext_id, item.role, item.returns].filter(Boolean);
+  for (const key of keys) {
+    const template = templatesByName.get(key);
+    if (template) return { template, lookupKey: key };
+  }
+  // Legacy mapping: system template ext_ids never matched a prompt_templates
+  // name, so the seeded prompt rows use the old system role id. Try the known
+  // role id for a template ext_id.
+  const TEMPLATE_EXT_ID_TO_ROLE = {
+    'entity-summary-{entity-id}': 'sys_entity_summary',
+    'entity-capabilities-{entity-id}': 'sys_entity_capabilities',
+    'edge-ctx-{source-id}|{target-id}': 'sys_edge_context',
+  };
+  const roleForExtId = item.model_ext_id ? TEMPLATE_EXT_ID_TO_ROLE[item.model_ext_id] : null;
+  if (roleForExtId) {
+    const template = templatesByName.get(roleForExtId);
+    if (template) return { template, lookupKey: roleForExtId };
+  }
+  if (genericTemplate) return { template: genericTemplate, lookupKey: keys[0] || 'generic' };
+  return null;
+}
+
+/**
  * Compose many mental-model prompts in one pass.
  *
  * This avoids rebuilding the entity catalog and re-looking-up templates for
@@ -757,7 +771,7 @@ export async function composeMentalModelPrompt(db, templateName, topic, focusVar
  * derived mental models.
  *
  * @param {object} db
- * @param {Array<{returns: string, source_query: string, role?: string, template_role?: string}>} items
+ * @param {Array<{returns: string, source_query: string, model_ext_id?: string, role?: string}>} items
  * @returns {Promise<Array<{composed_query: string|null, compose_error?: string}>>}
  */
 export async function composeMentalModelPromptBatch(db, items) {
@@ -768,7 +782,19 @@ export async function composeMentalModelPromptBatch(db, items) {
   const templatesByName = new Map();
 
   // Pre-load every unique template so we don't query per row.
-  const uniqueNames = new Set(items.map((i) => i.role || i.template_role || i.returns).filter(Boolean));
+  const uniqueNames = new Set();
+  const TEMPLATE_EXT_ID_TO_ROLE = {
+    'entity-summary-{entity-id}': 'sys_entity_summary',
+    'entity-capabilities-{entity-id}': 'sys_entity_capabilities',
+    'edge-ctx-{source-id}|{target-id}': 'sys_edge_context',
+  };
+  for (const item of items) {
+    for (const key of [item.model_ext_id, item.role, item.returns]) {
+      if (key) uniqueNames.add(key);
+    }
+    const roleForExtId = item.model_ext_id ? TEMPLATE_EXT_ID_TO_ROLE[item.model_ext_id] : null;
+    if (roleForExtId) uniqueNames.add(roleForExtId);
+  }
   for (const name of uniqueNames) {
     const template = getTemplateByName(db, name);
     if (template) templatesByName.set(name, template);
@@ -779,15 +805,13 @@ export async function composeMentalModelPromptBatch(db, items) {
 
   const results = [];
   for (const item of items) {
-    const lookupKey = item.role || item.template_role || item.returns;
-    let template = templatesByName.get(lookupKey);
-    if (!template && genericTemplate) {
-      template = genericTemplate;
-    }
-    if (!template) {
+    const resolved = resolvePromptTemplate(db, item, templatesByName, genericTemplate);
+    if (!resolved) {
+      const lookupKey = item.model_ext_id || item.role || item.returns;
       results.push({ composed_query: null, compose_error: `Prompt template not found: ${lookupKey}` });
       continue;
     }
+    const { template, lookupKey } = resolved;
 
     try {
       const { topic: parsedTopic, focusVariables: parsedFocus, sectionFocus } = buildFocusFromDirectives(item.source_query);

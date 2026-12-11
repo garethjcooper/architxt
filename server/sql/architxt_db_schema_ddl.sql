@@ -13,6 +13,7 @@ CREATE TABLE bank_settings (
   retain_extraction_mode TEXT NOT NULL DEFAULT 'verbose',
   retain_chunk_size INTEGER NOT NULL DEFAULT 2000 CHECK (retain_chunk_size > 0),
   entities_allow_free_form INTEGER NOT NULL DEFAULT 0 CHECK (entities_allow_free_form IN (0, 1)),
+  default_observation_scopes TEXT NOT NULL DEFAULT 'per_tag' CHECK (default_observation_scopes IN ('per_tag', 'combined', 'all_combinations', 'shared')),
   bs_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
   bs_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
@@ -351,7 +352,7 @@ CREATE TABLE mental_models (
   mm_exclude_mental_model_list TEXT,
   mm_tags_match_mode TEXT DEFAULT 'all_strict',
   mm_is_template TEXT DEFAULT 'false',
-  mm_template_role TEXT,
+  mm_derivation_scope TEXT DEFAULT 'none' CHECK (mm_derivation_scope IN ('node', 'edge', 'none')),
   mm_max_tokens INTEGER DEFAULT 2048,
   mm_budget TEXT DEFAULT 'mid' CHECK (mm_budget IN ('low', 'mid', 'high')),
   mm_fact_types TEXT,
@@ -388,25 +389,24 @@ CREATE TABLE mental_model_entities (
   FOREIGN KEY (mm_id) REFERENCES mental_models(mm_id) ON DELETE CASCADE
 );
 
--- ============================================================================
--- TEMPLATE ROLES — derivation scope and display label for mental-model templates
--- ============================================================================
-
-CREATE TABLE template_roles (
-  tr_role_id TEXT PRIMARY KEY,
-  tr_display_name TEXT NOT NULL,
-  tr_derivation_scope TEXT NOT NULL,
-  tr_sort_order INTEGER,
-  tr_created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  tr_updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+-- Exact (from, to) entity pairs that filter edge-scope template expansion.
+-- No rows = the template expands to all graph edges; rows = only these pairs.
+CREATE TABLE mental_model_edge_entities (
+  mm_id INTEGER NOT NULL,
+  from_ent_id INTEGER NOT NULL,
+  to_ent_id INTEGER NOT NULL,
+  mm_ee_refresh_mode TEXT,
+  mm_ee_refresh_after_consolidation TEXT,
+  mm_ee_exclude_all_mental_models TEXT,
+  mm_ee_max_tokens INTEGER DEFAULT 2048,
+  mm_ee_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  mm_ee_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  PRIMARY KEY (mm_id, from_ent_id, to_ent_id),
+  FOREIGN KEY (from_ent_id) REFERENCES entities(ent_id) ON DELETE CASCADE,
+  FOREIGN KEY (to_ent_id) REFERENCES entities(ent_id) ON DELETE CASCADE,
+  FOREIGN KEY (mm_id) REFERENCES mental_models(mm_id) ON DELETE CASCADE
 );
 
-INSERT INTO template_roles (tr_role_id, tr_display_name, tr_derivation_scope, tr_sort_order) VALUES
-('sys_entity_summary', 'Entity summary', 'node', 1),
-('sys_entity_capabilities', 'Entity capabilities', 'node', 2),
-('sys_edge_context', 'Edge context', 'edge', 3),
-('sys_discovery_context', 'Discovery', 'seed', 4),
-('user_entity_derived', 'User entity derived', 'node', 5);
 
 -- ============================================================================
 -- ARCHITXT MASTER BANK SETTINGS (seed default for single-row bank_settings)

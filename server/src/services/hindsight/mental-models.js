@@ -7,7 +7,6 @@
 
 import { createLogger } from '../../utils/logger.js';
 import { getServerConfig } from './config.js';
-import { getOperation } from './memories.js';
 import { createPendingOperation, findByOperationId } from '../../db/crud/pending-operations.js';
 import { db } from '../../db/connection.js';
 
@@ -267,6 +266,110 @@ export async function listAllMentalModels(serverId, bankId, options = {}) {
 
   logger.warn('Hindsight listAllMentalModels hit safety cap', { serverId, bankId, maxPages, fetched: allModels.length });
   return { success: true, mentalModels: allModels, total: allModels.length };
+}
+
+const VALID_TAGS_MATCH_MODES = new Set(['any', 'all', 'any_strict', 'all_strict', 'exact']);
+export const SEARCH_MENTAL_MODELS_MAX_LIMIT = 50;
+
+/**
+ * Build the query string for the mental-model search endpoint.
+ * Pure helper (exported for tests) — no fetch, no server config.
+ *
+ * @param {Object} options
+ * @param {string} options.q - Search query (required, min length 1)
+ * @param {number} [options.limit] - Max results; clamped to 1..50 (upstream trims >50, 422 below 1)
+ * @param {string[]} [options.tags] - Only return mental models carrying these tags
+ * @param {string} [options.tags_match] - any|all|any_strict|all_strict|exact (default 'any')
+ * @param {string} [options.tagGroups] - JSON-encoded compound tag filter, passed through verbatim
+ * @returns {{ok: true, params: URLSearchParams} | {ok: false, error: string}}
+ */
+export function buildMentalModelSearchParams(options = {}) {
+  const q = typeof options.q === 'string' ? options.q.trim() : '';
+  if (!q) return { ok: false, error: 'q is required and must be a non-empty string' };
+
+  const params = new URLSearchParams();
+  params.set('q', q);
+
+  let limit = Number(options.limit);
+  if (!Number.isFinite(limit)) limit = 10;
+  limit = Math.min(Math.max(Math.trunc(limit), 1), SEARCH_MENTAL_MODELS_MAX_LIMIT);
+  params.set('limit', String(limit));
+
+  if (options.tags !== undefined && options.tags !== null) {
+    if (!Array.isArray(options.tags) || options.tags.some((t) => typeof t !== 'string' || t === '')) {
+      return { ok: false, error: 'tags must be an array of non-empty strings' };
+    }
+    for (const tag of options.tags) params.append('tags', tag);
+  }
+
+  const tagsMatch = options.tags_match ?? 'any';
+  if (!VALID_TAGS_MATCH_MODES.has(tagsMatch)) {
+    return { ok: false, error: `tags_match must be one of ${[...VALID_TAGS_MATCH_MODES].join('|')}, got '${tagsMatch}'` };
+  }
+  params.set('tags_match', tagsMatch);
+
+  if (options.tag_groups !== undefined && options.tag_groups !== null && options.tag_groups !== '') {
+    if (typeof options.tag_groups !== 'string') return { ok: false, error: 'tag_groups must be a JSON-encoded string' };
+    params.set('tag_groups', options.tag_groups);
+  }
+
+  return { ok: true, params };
+}
+
+/**
+ * Hybrid search over a bank's mental models (Hindsight 1.3.2+) -
+ * GET {server_url}/v1/default/banks/{bank_id}/mental-models/search?q=...&limit=...&tags=...&tags_match=...&tag_groups=...
+ *
+ * BM25 + vector, RRF-fused, no reranker. Returns ranked hits:
+ * { results: [{ id, name, source_query, snippet, score, updated_at }], total }.
+ *
+ * @param {number} serverId - Server ID from servers table
+ * @param {string} bankId - Bank identifier
+ * @param {Object} options - See buildMentalModelSearchParams
+ * @param {number} [options.timeoutMs] - Fetch timeout in milliseconds (default 30000)
+ * @returns {Promise<{success: boolean, results?: Array, total?: number, error?: string}>}
+ */
+export async function searchMentalModels(serverId, bankId, options = {}) {
+  const configResult = await getServerConfig(serverId);
+  if (!configResult.success) return configResult;
+  if (!bankId) return { success: false, error: 'bankId is required' };
+
+  const built = buildMentalModelSearchParams(options);
+  if (!built.ok) return { success: false, error: built.error };
+
+  const { serviceUrl } = configResult.config;
+  const url = `${serviceUrl}/v1/default/banks/${encodeURIComponent(bankId)}/mental-models/search?${built.params.toString()}`;
+
+  try {
+    const response = await fetchWithTimeout(url, {
+      method: 'GET',
+      headers: buildHeaders(configResult.config),
+    }, options.timeoutMs);
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      logger.error('Hindsight searchMentalModels failed', { serverId, bankId, status: response.status, error: errorText });
+      return { success: false, error: `HTTP ${response.status}: ${errorText}` };
+    }
+
+    const body = await response.json();
+
+    // Contract (openapi 1.3.2): { results: MentalModelSearchResult[], total: number }
+    if (!body || typeof body !== 'object' || !Array.isArray(body.results) || typeof body.total !== 'number') {
+      logger.error('Unexpected Hindsight searchMentalModels response', {
+        serverId, bankId, url,
+        keys: body ? Object.keys(body) : null,
+        type: typeof body,
+      });
+      return { success: false, error: `Unexpected response: expected { results: MentalModelSearchResult[], total: number }, got ${typeof body}` };
+    }
+
+    logger.info('Hindsight searchMentalModels OK', { serverId, bankId, url, count: body.results.length, total: body.total });
+    return { success: true, results: body.results, total: body.total };
+  } catch (error) {
+    logger.error('Hindsight searchMentalModels error', { serverId, bankId, error: error.message });
+    return { success: false, error: error.message };
+  }
 }
 
 /**

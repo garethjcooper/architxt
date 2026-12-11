@@ -559,6 +559,10 @@ architxt/
 │   ├── next.config.ts      ← Static export config (output: 'export')
 │   ├── app/                ← Next.js App Router pages
 │   │   ├── page.tsx        ← Dashboard / landing
+│   │   ├── views/          ← Saved graph views (entities panel, canvas, detail panel)
+│   │   ├── workspace/      ← Per-entity workspace sessions and curated pages
+│   │   ├── contextual-graph/manager/ ← Context Graph page (graph, patches, models, jobs)
+│   │   ├── models/         ← Mental model management
 │   │   ├── documents/      ← Document list, upload, review
 │   │   ├── contexts/       ← Document grouping contexts
 │   │   ├── tags/           ← Tag management
@@ -566,7 +570,10 @@ architxt/
 │   │   ├── entities/       ← Entity (named-thing) management
 │   │   ├── servers/        ← Hindsight server configuration
 │   │   ├── hindsight/      ← Hindsight sync dashboard
+│   │   ├── trace-profiles/ ← Trace processing profiles
+│   │   ├── monitoring/     ← Daemon/API observability (+ MCP call trace child)
 │   │   └── settings/       ← Application settings
+│   ├── app/components/     ← App shell (left nav, server/bank selectors)
 │   ├── components/         ← Reusable dialogs, panels, buttons
 │   ├── lib/
 │   │   └── api/client.ts   ← Typed HTTP client for all backend APIs
@@ -687,7 +694,7 @@ Templates that return a graph must produce a single JSON object with this exact 
       "type": "calls",
       "label": "short human-readable phrase (max 4 words)",
       "detail": "the full description of the edge context. Limit to 2 sentences",
-      "source_fact_ids": ["fact-uuid-1"]
+      "evidence": ["fact-uuid-1"]
     }
   ]
 }
@@ -697,7 +704,7 @@ Templates that return a graph must produce a single JSON object with this exact 
 - `type` must be from the allowed set for the dimension.
 - `label` is the short text shown on the graph.
 - `detail` is the full description shown in the inspector / detail view.
-- `source_fact_ids` references the facts that justify the relationship.
+- `evidence` references the facts that justify the relationship.
 
 For `interface-found`, use the `found:*` edge types and prefix discovered external entity ids with `found:`, e.g. `found:external-system-name`.
 
@@ -834,8 +841,17 @@ All endpoints are under `/api/v1/`:
 - `/tags` — Tag definitions
 - `/metadata` — Metadata definitions
 - `/entities` / `/entities/types` — Entity extraction config
+- `/mentalmodels` — Mental model CRUD, derivation, Hindsight push/preview
 - `/servers` — Hindsight server connections
+- `/bank-settings` — Per-bank Hindsight settings
+- `/directives` — Hindsight directives
 - `/hindsight` — Sync operations (diff, push, pull, compare)
+- `/contextual-graph` — Context Graph nodes/edges, sync jobs, export
+- `/views` / `/view-groups` — Saved graph views and their groups
+- `/trace-profiles` — Trace processing profiles
+- `/monitoring` / `/mcp-trace` — Observability data
+- `/research` — Research queries (recall, reflect, prebuilt)
+- `/mcp` — MCP server endpoint for agent tool access
 - `/config` — Runtime configuration discovery
 
 ---
@@ -886,6 +902,6 @@ npm run build
 
 ## License
 
-Copyright 2025 Gareth Cooper
+Copyright 2026 Gareth Cooper
 
 Licensed under the MIT License. See [LICENSE](./LICENSE) for full terms.

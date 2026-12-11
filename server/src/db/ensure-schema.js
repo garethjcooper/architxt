@@ -1,9 +1,7 @@
-import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
-import { stmt } from '../cache.js';
 import { createLogger } from '../utils/logger.js';
 import { createFtsIndex } from '../services/search/full-text.js';
 import { resetSeedData } from './ensure-seed.js';
@@ -51,7 +49,7 @@ function ensureMissingTables(db) {
       mm_exclude_mental_model_list TEXT,
       mm_tags_match_mode TEXT DEFAULT 'all_strict',
       mm_is_template TEXT DEFAULT 'false',
-      mm_template_role TEXT,
+      mm_derivation_scope TEXT DEFAULT 'none' CHECK (mm_derivation_scope IN ('node', 'edge', 'none')),
       mm_max_tokens INTEGER DEFAULT 2048,
       mm_budget TEXT DEFAULT 'mid' CHECK (mm_budget IN ('low', 'mid', 'high')),
       mm_fact_types TEXT,
@@ -89,6 +87,26 @@ function ensureMissingTables(db) {
         mm_ent_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
         PRIMARY KEY (ent_id, mm_id),
         FOREIGN KEY (ent_id) REFERENCES entities(ent_id) ON DELETE CASCADE,
+        FOREIGN KEY (mm_id) REFERENCES mental_models(mm_id) ON DELETE CASCADE
+      )`
+    },
+    {
+      // Exact (from, to) entity pairs that filter edge-scope template expansion.
+      // No rows = the template expands to all graph edges; rows = only these pairs.
+      name: 'mental_model_edge_entities',
+      ddl: `CREATE TABLE IF NOT EXISTS mental_model_edge_entities (
+        mm_id INTEGER NOT NULL,
+        from_ent_id INTEGER NOT NULL,
+        to_ent_id INTEGER NOT NULL,
+        mm_ee_refresh_mode TEXT,
+        mm_ee_refresh_after_consolidation TEXT,
+        mm_ee_exclude_all_mental_models TEXT,
+        mm_ee_max_tokens INTEGER DEFAULT 2048,
+        mm_ee_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+        mm_ee_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+        PRIMARY KEY (mm_id, from_ent_id, to_ent_id),
+        FOREIGN KEY (from_ent_id) REFERENCES entities(ent_id) ON DELETE CASCADE,
+        FOREIGN KEY (to_ent_id) REFERENCES entities(ent_id) ON DELETE CASCADE,
         FOREIGN KEY (mm_id) REFERENCES mental_models(mm_id) ON DELETE CASCADE
       )`
     },
@@ -246,17 +264,6 @@ function ensureMissingTables(db) {
       )`
     },
     {
-      name: 'template_roles',
-      ddl: `CREATE TABLE IF NOT EXISTS template_roles (
-        tr_role_id TEXT PRIMARY KEY,
-        tr_display_name TEXT NOT NULL,
-        tr_derivation_scope TEXT NOT NULL,
-        tr_sort_order INTEGER,
-        tr_created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        tr_updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-      )`
-    },
-    {
       name: 'bank_settings',
       ddl: `CREATE TABLE IF NOT EXISTS bank_settings (
         bs_id INTEGER PRIMARY KEY CHECK (bs_id = 1),
@@ -267,6 +274,7 @@ function ensureMissingTables(db) {
         retain_extraction_mode TEXT NOT NULL DEFAULT 'verbose',
         retain_chunk_size INTEGER NOT NULL DEFAULT 2000 CHECK (retain_chunk_size > 0),
         entities_allow_free_form INTEGER NOT NULL DEFAULT 0 CHECK (entities_allow_free_form IN (0, 1)),
+        default_observation_scopes TEXT NOT NULL DEFAULT 'per_tag' CHECK (default_observation_scopes IN ('per_tag', 'combined', 'all_combinations', 'shared')),
         bs_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
         bs_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
       )`
@@ -433,15 +441,6 @@ const BUILTIN_TEMPLATES = [
     description: 'System template: directed interactions between two specific contextual-graph nodes.',
     body: `Answer the topic below.\n\n## Topic\n\n{{ARCHITXT_TOPIC}}\n\n{{ARCHITXT_EDGE_VOCABULARY}}\n\n## Source material\n\n{{ARCHITXT_CORPUS}}`,
     fragments: '["contextual-patch.md","section-focus.md","entity-id-format.md","provenance-rules.md"]',
-    variables: '["ARCHITXT_TOPIC","ARCHITXT_NARRATIVE_FOCUS","ARCHITXT_GRAPH_FOCUS","ARCHITXT_TABLE_FOCUS","ARCHITXT_EDGE_VOCABULARY"]',
-    examplesHeuristic: null,
-  },
-  {
-    name: 'sys_discovery_context',
-    mode: 'sys_discovery_context',
-    description: 'System template: suggest new contextual-graph nodes and edges around a seed node.',
-    body: `Answer the topic below.\n\n## Topic\n\n{{ARCHITXT_TOPIC}}\n\n{{ARCHITXT_EDGE_VOCABULARY}}\n\n## Source material\n\n{{ARCHITXT_CORPUS}}`,
-    fragments: '["contextual-patch.md","section-focus.md","node-discovery-policy-known.md","entity-id-format.md","provenance-rules.md"]',
     variables: '["ARCHITXT_TOPIC","ARCHITXT_NARRATIVE_FOCUS","ARCHITXT_GRAPH_FOCUS","ARCHITXT_TABLE_FOCUS","ARCHITXT_EDGE_VOCABULARY"]',
     examplesHeuristic: null,
   },
@@ -628,6 +627,20 @@ function ensureBankSettingsDefaults(db) {
     }
   }
 
+  // Migration: add default_observation_scopes column if missing.
+  const hasScopesColumn = columnInfo.some((col) => col.name === 'default_observation_scopes');
+  if (!hasScopesColumn) {
+    try {
+      db.prepare(`
+        ALTER TABLE bank_settings
+        ADD COLUMN default_observation_scopes TEXT NOT NULL DEFAULT 'per_tag' CHECK (default_observation_scopes IN ('per_tag', 'combined', 'all_combinations', 'shared'))
+      `).run();
+      logger.info('Added default_observation_scopes column to bank_settings');
+    } catch (err) {
+      logger.error('Failed to add default_observation_scopes column', { error: err.message });
+    }
+  }
+
   const DEFAULT_RETAIN_MISSION = `Extract every discrete architectural fact from this IT component design as a separate, atomic statement. Do not combine multiple facts into one. Do not summarize broadly.
 
 For each specific, singular piece of information, capture exactly one of the following:
@@ -757,70 +770,229 @@ Always consider the following when formulating your response:
 }
 
 /**
- * Seed system template roles for contextual-graph mental models.
- * Idempotent: inserts missing roles and updates labels/scopes/sort order when
- * rows already exist. User-created roles are never modified.
+ * v056: drop the legacy mm_template_role column and template_roles table.
+ *
+ * mm_derivation_scope was backfilled on every row in an earlier migration, so
+ * the role column is now dead weight. Recreate mental_models without the column
+ * (SQLite has no DROP COLUMN on older builds), preserving junction rows, then
+ * drop template_roles and its partial unique index. Idempotent.
  */
-function ensureTemplateRoles(db) {
-  const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'template_roles'").get();
-  if (!tableExists) return 0;
+function dropLegacyTemplateRoleArtifacts(db) {
+  const mmExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='mental_models'").get();
+  if (!mmExists) return 0;
 
-  const roles = [
-    { role_id: 'sys_entity_summary', display_name: 'Entity summary', derivation_scope: 'node', sort_order: 1 },
-    { role_id: 'sys_entity_capabilities', display_name: 'Entity capabilities', derivation_scope: 'node', sort_order: 2 },
-    { role_id: 'sys_edge_context', display_name: 'Edge context', derivation_scope: 'edge', sort_order: 3 },
-    { role_id: 'sys_discovery_context', display_name: 'Discovery', derivation_scope: 'seed', sort_order: 4 },
-    { role_id: 'user_entity_derived', display_name: 'User entity derived', derivation_scope: 'node', sort_order: 5 },
-  ];
+  let changed = 0;
 
-  const upsert = db.prepare(`
-    INSERT INTO template_roles (tr_role_id, tr_display_name, tr_derivation_scope, tr_sort_order)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT(tr_role_id) DO UPDATE SET
-      tr_display_name = excluded.tr_display_name,
-      tr_derivation_scope = excluded.tr_derivation_scope,
-      tr_sort_order = excluded.tr_sort_order
-  `);
+  const cols = new Set(db.prepare('PRAGMA table_info(mental_models)').all().map((r) => r.name));
+  if (cols.has('mm_template_role')) {
+    logger.warn('v056 migration: dropping mm_template_role column from mental_models');
+    db.pragma('foreign_keys = OFF');
+    try {
+      db.exec('DROP TABLE IF EXISTS _temp_mm_tags');
+      db.exec('CREATE TABLE _temp_mm_tags AS SELECT * FROM mental_model_tags');
+      db.exec('DROP TABLE IF EXISTS _temp_mm_entities');
+      db.exec('CREATE TABLE _temp_mm_entities AS SELECT * FROM mental_model_entities');
+      db.exec('DROP INDEX IF EXISTS idx_mental_models_template_role_unique');
 
-  let seeded = 0;
-  for (const r of roles) {
-    const result = upsert.run(r.role_id, r.display_name, r.derivation_scope, r.sort_order);
-    if (result.changes > 0) seeded++;
+      const keepCols = [
+        'mm_id', 'mm_ext_id', 'mm_name', 'mm_source_query', 'mm_refresh_after_consolidation',
+        'mm_refresh_mode', 'mm_exclude_all_mental_models', 'mm_exclude_mental_model_list',
+        'mm_tags_match_mode', 'mm_is_template', 'mm_derivation_scope', 'mm_max_tokens',
+        'mm_budget', 'mm_fact_types', 'mm_viewp_description', 'mm_viewp_meta',
+        'mm_dimension', 'mm_returns', 'mm_concatenation', 'mm_created_at', 'mm_updated_at',
+      ].filter((c) => cols.has(c));
+      const colList = keepCols.join(', ');
+
+      db.exec(`CREATE TABLE mental_models_new (
+        mm_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        mm_ext_id TEXT NOT NULL UNIQUE,
+        mm_name TEXT,
+        mm_source_query TEXT,
+        mm_refresh_after_consolidation TEXT DEFAULT 'false',
+        mm_refresh_mode TEXT DEFAULT 'full',
+        mm_exclude_all_mental_models TEXT DEFAULT 'false',
+        mm_exclude_mental_model_list TEXT,
+        mm_tags_match_mode TEXT DEFAULT 'all_strict',
+        mm_is_template TEXT DEFAULT 'false',
+        mm_derivation_scope TEXT DEFAULT 'none' CHECK (mm_derivation_scope IN ('node', 'edge', 'none')),
+        mm_max_tokens INTEGER DEFAULT 2048,
+        mm_budget TEXT DEFAULT 'mid' CHECK (mm_budget IN ('low', 'mid', 'high')),
+        mm_fact_types TEXT,
+        mm_viewp_description TEXT,
+        mm_viewp_meta JSON,
+        mm_dimension TEXT,
+        mm_returns TEXT,
+        mm_concatenation TEXT,
+        mm_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+        mm_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+      )`);
+      db.exec(`INSERT INTO mental_models_new (${colList}) SELECT ${colList} FROM mental_models`);
+      db.exec('DROP TABLE mental_models');
+      db.exec('ALTER TABLE mental_models_new RENAME TO mental_models');
+
+      db.exec(`INSERT INTO mental_model_tags (tag_id, mm_id, mm_tag_created_at, mm_tag_updated_at)
+               SELECT tag_id, mm_id, mm_tag_created_at, mm_tag_updated_at FROM _temp_mm_tags`);
+      db.exec('DROP TABLE _temp_mm_tags');
+      db.exec(`INSERT INTO mental_model_entities (ent_id, mm_id, mm_ent_refresh_mode, mm_ent_refresh_after_consolidation, mm_ent_exclude_all_mental_models, mm_ent_max_tokens, mm_ent_created_at, mm_ent_updated_at)
+               SELECT ent_id, mm_id, mm_ent_refresh_mode, mm_ent_refresh_after_consolidation, mm_ent_exclude_all_mental_models, mm_ent_max_tokens, mm_ent_created_at, mm_ent_updated_at FROM _temp_mm_entities`);
+      db.exec('DROP TABLE _temp_mm_entities');
+
+      const fkCheck = db.pragma('foreign_key_check');
+      if (fkCheck && fkCheck.length > 0) {
+        logger.warn('Foreign key check found issues after dropping mm_template_role', { issues: fkCheck });
+      }
+      changed = 1;
+      logger.info('v056 migration: mental_models recreated without mm_template_role');
+    } finally {
+      db.pragma('foreign_keys = ON');
+    }
   }
 
-  if (seeded > 0) {
-    logger.info('Ensured template roles', { seeded, roles: roles.map((r) => r.role_id) });
+  const trExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='template_roles'").get();
+  if (trExists) {
+    logger.warn('v056 migration: dropping template_roles table');
+    db.exec('DROP TABLE IF EXISTS template_roles');
+    changed += 1;
   }
-  return seeded;
+
+  return changed;
 }
 
 /**
- * Backfill legacy template_roles rows that were created before the timestamp
- * columns existed. Uses the migration epoch for rows that still carry the
- * placeholder default value.
+ * v056: backfill model_ext_id (and strip the legacy role field) on every
+ * provenance.model_refs[] entry stored in contextual_graph_nodes / _edges.
+ *
+ * Legacy refs carry `role` (a sys_* role id or custom role slug). We map the
+ * four system role ids to their template ext_ids and prefix-match custom
+ * roles against template ext_ids; refs that cannot be resolved keep their
+ * ext_id (prefix matching in graph-model-refs still recognizes them) but lose
+ * the role field. Idempotent: entries that already carry model_ext_id and no
+ * role are left untouched.
  */
-function backfillTemplateRoleTimestamps(db) {
-  const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='template_roles'").get();
-  if (!tableExists) return 0;
+function backfillModelRefsModelExtId(db) {
+  const ROLE_TO_TEMPLATE_EXT_ID = {
+    sys_entity_summary: 'entity-summary-{entity-id}',
+    sys_entity_capabilities: 'entity-capabilities-{entity-id}',
+    sys_edge_context: 'edge-ctx-{source-id}|{target-id}',
+    sys_discovery_context: 'discover-{seed-id}',
+  };
 
-  const cols = new Set(db.prepare("PRAGMA table_info(template_roles)").all().map((r) => r.name));
-  if (!cols.has('tr_created_at') || !cols.has('tr_updated_at')) return 0;
+  let changed = 0;
 
-  const result = db.prepare(`
-    UPDATE template_roles
-    SET tr_created_at = CURRENT_TIMESTAMP, tr_updated_at = CURRENT_TIMESTAMP
-    WHERE tr_created_at = '1970-01-01T00:00:00Z' OR tr_updated_at = '1970-01-01T00:00:00Z'
-  `).run();
-  if (result.changes > 0) {
-    logger.info(`Backfilled ${result.changes} template role timestamp(s)`);
+  const rewriteTable = (table, idCol, propsCol) => {
+    let rows;
+    try {
+      rows = db.prepare(`SELECT ${idCol} AS id, ${propsCol} AS props FROM ${table}`).all();
+    } catch {
+      return;
+    }
+    const update = db.prepare(`UPDATE ${table} SET ${propsCol} = ? WHERE ${idCol} = ?`);
+    for (const row of rows) {
+      let props;
+      try {
+        props = typeof row.props === 'string' ? JSON.parse(row.props) : row.props;
+      } catch {
+        continue;
+      }
+      const refs = props?.provenance?.model_refs;
+      if (!Array.isArray(refs)) continue;
+
+      let touched = false;
+      const nextRefs = refs.map((ref) => {
+        if (!ref || typeof ref !== 'object') return ref;
+        if (ref.model_ext_id && !('role' in ref)) return ref;
+        touched = true;
+        let modelExtId = ref.model_ext_id || null;
+        if (!modelExtId && ref.role) {
+          modelExtId = ROLE_TO_TEMPLATE_EXT_ID[ref.role] || null;
+          if (!modelExtId && Array.isArray(refs)) {
+            // Custom legacy role: match by ext_id prefix against template rows.
+            try {
+              const templateRows = db
+                .prepare(`SELECT mm_ext_id FROM mental_models WHERE mm_is_template = 'true' AND mm_ext_id IS NOT NULL`)
+                .all();
+              const hit = templateRows.find((t) =>
+                String(ref.ext_id || '').startsWith(`${ref.role}-`) && t.mm_ext_id.startsWith(`${ref.role}-`));
+              if (hit) modelExtId = hit.mm_ext_id;
+            } catch { /* ignore */ }
+          }
+        }
+        const { role: _role, ...rest } = ref;
+        return { ...rest, model_ext_id: modelExtId };
+      });
+
+      if (!touched) continue;
+      props.provenance.model_refs = nextRefs;
+      update.run(JSON.stringify(props), row.id);
+      changed++;
+    }
+  };
+
+  rewriteTable('contextual_graph_nodes', 'cgn_id', 'cgn_properties');
+  rewriteTable('contextual_graph_edges', 'cge_id', 'cge_properties');
+  return changed;
+}
+
+/**
+ * Backfill mm_derivation_scope on mental_models from the legacy
+ * mm_template_role via the template_roles scope map. Idempotent: rows that
+ * already carry a non-default scope are never touched. Runs only while the
+ * legacy columns still exist (before dropLegacyTemplateRoleArtifacts).
+ */
+function backfillMentalModelDerivationScope(db) {
+  const cols = new Set(db.prepare('PRAGMA table_info(mental_models)').all().map((r) => r.name));
+  if (!cols.has('mm_derivation_scope') || !cols.has('mm_template_role')) return 0;
+
+  let roleScope = new Map();
+  const trExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='template_roles'").get();
+  if (trExists) {
+    roleScope = new Map(
+      db.prepare('SELECT tr_role_id, tr_derivation_scope FROM template_roles').all()
+        .map((r) => [r.tr_role_id, r.tr_derivation_scope]),
+    );
   }
-  return result.changes;
+
+  const rows = db.prepare(`
+    SELECT mm_id, mm_template_role, mm_derivation_scope FROM mental_models
+    WHERE mm_derivation_scope IS NULL OR mm_derivation_scope = 'none' OR mm_derivation_scope = ''
+  `).all();
+
+  const update = db.prepare('UPDATE mental_models SET mm_derivation_scope = ? WHERE mm_id = ?');
+  let changed = 0;
+  for (const row of rows) {
+    const role = row.mm_template_role;
+    if (!role || !roleScope.has(role)) continue;
+    const scope = roleScope.get(role);
+    const next = scope === 'seed' ? 'none' : scope;
+    if (next !== (row.mm_derivation_scope || 'none')) {
+      update.run(next, row.mm_id);
+      changed++;
+    }
+  }
+
+  // System contextual-graph template rows keep their scope even without a role row.
+  for (const t of CONTEXTUAL_GRAPH_TEMPLATES) {
+    const scope = t.role === 'sys_edge_context' ? 'edge'
+      : t.role === 'sys_discovery_context' ? 'none'
+      : 'node';
+    const result = db.prepare(`
+      UPDATE mental_models SET mm_derivation_scope = ?
+      WHERE mm_is_template = 'true' AND mm_template_role = ? AND mm_ext_id = ?
+        AND (mm_derivation_scope IS NULL OR mm_derivation_scope = '' OR mm_derivation_scope = 'none' AND ? != 'none')
+    `).run(scope, t.role, t.extId, scope);
+    changed += result.changes;
+  }
+
+  if (changed > 0) {
+    logger.info(`Backfilled mm_derivation_scope on ${changed} mental model(s)`);
+  }
+  return changed;
 }
 
 /**
  * System-owned contextual-graph mental-model templates.
  *
- * These rows are identified by mm_template_role, not by tags. They are never
+ * These rows are identified by their canonical ext_id. They are never
  * derived from mental_model_entities; add-context renders instances from the
  * working graph and pushes them directly to Hindsight.
  */
@@ -830,10 +1002,12 @@ export const CONTEXTUAL_GRAPH_TEMPLATES = [
     name: 'Entity summary: {entity-name}',
     role: 'sys_entity_summary',
     description: 'Summary of a single entity: core role, responsibilities, and relationships to other components. Answers "what is X and what does it do".',
-    sourceQuery: `[[{entity-name} ({entity-id})]].
+    sourceQuery: `{entity-name} ({entity-id}).
 #narrative
 #narrative-name Summary {entity-name} ({entity-id})
-Describe its core architectural role, responsibilities, and relationships to other components.
+Describe the core architectural role.
+
+Limit to maximum of 12 sentences overall, concentrating on the most prominent aspects.
 #end`,
     maxTokens: 8192,
     refreshMode: 'delta',
@@ -846,7 +1020,7 @@ Describe its core architectural role, responsibilities, and relationships to oth
     name: 'Entity capabilities: {entity-name}',
     role: 'sys_entity_capabilities',
     description: 'Structured table of an entity\'s major architectural capabilities with responsibility, purpose, business-capability mapping. Answers "what can X do".',
-    sourceQuery: `[[{entity-name} ({entity-id})]].
+    sourceQuery: `{entity-name} ({entity-id}).
 #table
 #table-name Capabilities {entity-name} ({entity-id})
 Return the major architectural capabilities of the entity in a table with columns: name, responsibility, purpose, business_capability_mapping, evidence.
@@ -870,27 +1044,23 @@ List its major capabilities, each with its purpose, responsibility, business cap
     role: 'sys_edge_context',
     description: 'Table of every identified relationship between an entity pair, with type, label, detail, protocol, format, frequency, auth, encryption, and evidence. Answers "how does A connect/integrate with B".',
     sourceQuery: `#table
-#table-name Edge Context [[{source-name} ({source-id})]] - [[{target-name} ({target-id})]]
+#table-name Edge Context {source-name} ({source-id}) - {target-name} ({target-id})
 
-List every distinct relationship and interaction between [[{source-name} ({source-id})]] and [[{target-name} ({target-id})]].
+List every distinct relationship and interaction between {source-id} and {target-id} — and ONLY between these two entities.
 
 ## Definitions
-- Compositions
-    - shared: this means that both systems in scope both interact or are related to the same 'to' or 'from'.
-    - indirect: this means that both systems in scope both interact or are related by way of an intermediary entity.
-    - direct: this means that both systems interact or are related directly
+- direct: the two systems in scope interact or are related directly.
 
 ## Rules
 - from/to values must be the full known canonical id.
 - Direction is implicit: each type is expressed from the from id toward the to id.
-- Where there are multiple objects, types or calls are made along the same route, list individually. This could be multiple separate files or processes using the same relationship or interaction route.
+- BOTH from and to must be exactly the two scoped ids: one end must be {source-id} and the other must be {target-id} (either order). Do NOT emit rows where either endpoint is any other entity — no intermediaries, no shared third systems, no neighbouring entities. Rows with any other endpoint will be rejected and discarded.
+- Where there are multiple objects, types or calls are made along the same direct route between the two scoped entities, list individually. This could be multiple separate files or processes using the same relationship or interaction route.
 - Constraints, risks, requirements, comments or shared context should be appended to the detail field - these do NOT result in an individual row.
-- For relationships or interactions which follow the shared composition definition, individual rows must be generated which uses one of the target systems ([[{source-name} ({source-id})]] or [[{target-name} ({target-id})]]) in the 'to'/'from' and the shared system in either the 'to' or 'from'.
-- For relationships or interactions which follow the indirect composition definition, split into its atomic flows so each leg or step of the indirect relationship is captured as an individual row. e.g. sys-a (indirect via sys-x) sys-b would be two rows, sys-a -> sys-x and sys-x -> sys-b.
 - For unknown, unspecified or empty data use "-".
 
 ## Column Definition
-- from / to: source and target ids. Use the exact ids provided in the topic; do not invent new ids for endpoints that were already supplied. Do not invent or use non-entity ids such as inferred or derived names - only existing, known ids should be present. Either 'from' or 'to' MUST be either [[{source-name} ({source-id})]] or [[{target-name} ({target-id})]]. If either 'from' or 'to' are not known then omit that row.
+- from / to: source and target ids. Use the exact ids provided in the topic; do not invent new ids for endpoints that were already supplied. Do not invent or use non-entity ids such as inferred or derived names - only existing, known ids should be present. The pair MUST be {source-id} and {target-id} in either order; if a finding involves any other entity, omit that row entirely.
 - type: picked from the valid Edge Type list.
 - label: short phrase, max 5 words. Do not include or use entity names or ids - this should be a short concise description of the flow. Do NOT use entity names, interfaces or other known names in this field.
 - detail: readable description of the flow, 2-6 complete sentences when the source material supports it.
@@ -901,18 +1071,6 @@ List every distinct relationship and interaction between [[{source-name} ({sourc
 - encryption: encryption in transit/rest, signing, or hashing if supported by the source material (e.g., TLS 1.3, AES-256-GCM at rest, GPG signed). Use "-" if unknown or unsupported.
 - evidence ids
 #end`,
-    maxTokens: 8192,
-    refreshMode: 'delta',
-    refreshAfterConsolidation: 'false',
-    excludeAllMentalModels: 'true',
-    tagsMatchMode: 'any',
-  },
-  {
-    extId: 'discover-{seed-id}',
-    name: 'Discover around {seed-name}',
-    role: 'sys_discovery_context',
-    description: 'Graph of candidate related components adjacent to a seed entity, with hypothesized edges — for discovery, not confirmed facts. Answers "what else relates to X".',
-    sourceQuery: 'Seed entity: {seed-id} ({seed-name}).\n#graph\n#graph-name Discovery {seed-id} ({seed-name})\nSuggest candidate related components, systems, or entities that interact with or are adjacent to this seed, and describe how they connect. Candidates should use the same node id as the seed for any known neighbor; only use a bare lowercase slug for genuinely new candidates.\n#end',
     maxTokens: 8192,
     refreshMode: 'delta',
     refreshAfterConsolidation: 'false',
@@ -950,50 +1108,38 @@ function ensureContextualGraphTemplates(db) {
   const ptTableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'prompt_templates'").get();
   if (!mmTableExists || !ptTableExists) return 0;
 
-  const existing = db.prepare('SELECT mm_ext_id, mm_template_role FROM mental_models WHERE mm_is_template = ?').all('true');
-  const existingRoles = new Set(existing.map((r) => r.mm_template_role));
-
-  // Delete stale contextual-graph template rows whose role is one of ours but
-  // whose ext_id no longer matches the canonical shape. This prevents old
-  // deployed templates (e.g. discover-*-{batch}) from shadowing the new ones.
+  // Delete stale contextual-graph template rows whose ext_id no longer matches
+  // the canonical shape. This prevents old deployed templates (e.g.
+  // discover-*-{batch}) from shadowing the new ones.
   let deleted = 0;
   const deleteStale = db.prepare(`
     DELETE FROM mental_models
-    WHERE mm_is_template = ?
-      AND mm_template_role = ?
+    WHERE mm_is_template = 'true'
+      AND mm_ext_id LIKE ?
       AND mm_ext_id != ?
   `);
+  const stalePrefixFor = (t) => t.extId.replace(/\{[^}]+\}/g, '%');
   for (const t of CONTEXTUAL_GRAPH_TEMPLATES) {
-    const result = deleteStale.run('true', t.role, t.extId);
+    const result = deleteStale.run(stalePrefixFor(t), t.extId);
     deleted += result.changes;
-  }
-
-  // Delete deprecated contextual-graph roles that are no longer canonical
-  // (e.g. sys_entity_context was replaced by sys_entity_summary).
-  const deprecatedRoles = ['sys_entity_context'];
-  if (deprecatedRoles.length > 0) {
-    const deleteDeprecated = db.prepare(`
-      DELETE FROM mental_models
-      WHERE mm_is_template = ?
-        AND mm_template_role IN (${deprecatedRoles.map(() => '?').join(',')})
-    `);
-    const deprecatedResult = deleteDeprecated.run('true', ...deprecatedRoles);
-    deleted += deprecatedResult.changes;
   }
 
   let seeded = 0;
   const insertIfMissing = db.prepare(`
-    INSERT OR IGNORE INTO mental_models (mm_ext_id, mm_name, mm_source_query, mm_is_template, mm_template_role, mm_max_tokens, mm_budget, mm_fact_types, mm_refresh_mode, mm_refresh_after_consolidation, mm_exclude_all_mental_models, mm_tags_match_mode, mm_viewp_description)
+    INSERT OR IGNORE INTO mental_models (mm_ext_id, mm_name, mm_source_query, mm_is_template, mm_derivation_scope, mm_max_tokens, mm_budget, mm_fact_types, mm_refresh_mode, mm_refresh_after_consolidation, mm_exclude_all_mental_models, mm_tags_match_mode, mm_viewp_description)
     VALUES (?, ?, ?, 'true', ?, ?, 'mid', '["observation"]', ?, ?, ?, ?, ?)
   `);
 
   for (const t of CONTEXTUAL_GRAPH_TEMPLATES) {
     try {
+      const scope = t.role === 'sys_edge_context' ? 'edge'
+        : t.role === 'sys_discovery_context' ? 'none'
+        : 'node';
       const result = insertIfMissing.run(
         t.extId,
         t.name,
         t.sourceQuery,
-        t.role,
+        scope,
         t.maxTokens,
         t.refreshMode,
         t.refreshAfterConsolidation,
@@ -1024,15 +1170,18 @@ function ensureContextualGraphTemplates(db) {
         mm_refresh_after_consolidation = ?,
         mm_exclude_all_mental_models = ?,
         mm_tags_match_mode = ?,
+        mm_derivation_scope = ?,
         mm_viewp_description = CASE WHEN mm_viewp_description IS NULL OR mm_viewp_description = '' THEN ? ELSE mm_viewp_description END
     WHERE mm_is_template = ?
-      AND mm_template_role = ?
       AND mm_ext_id = ?
       AND (mm_source_query != ? OR mm_viewp_description IS NULL OR mm_viewp_description = '' OR mm_fact_types IS NULL)
   `);
 
   for (const t of CONTEXTUAL_GRAPH_TEMPLATES) {
     try {
+      const scope = t.role === 'sys_edge_context' ? 'edge'
+        : t.role === 'sys_discovery_context' ? 'none'
+        : 'node';
       const result = updateCanonical.run(
         t.sourceQuery,
         t.name,
@@ -1041,9 +1190,9 @@ function ensureContextualGraphTemplates(db) {
         t.refreshAfterConsolidation,
         t.excludeAllMentalModels,
         t.tagsMatchMode,
+        scope,
         t.description ?? null,
         'true',
-        t.role,
         t.extId,
         t.sourceQuery,
       );
@@ -1165,7 +1314,7 @@ function removeMentalModelCheckConstraints(db) {
       mm_exclude_mental_model_list TEXT,
       mm_tags_match_mode TEXT DEFAULT 'all_strict',
       mm_is_template TEXT DEFAULT 'false',
-      mm_template_role TEXT,
+      mm_derivation_scope TEXT DEFAULT 'none' CHECK (mm_derivation_scope IN ('node', 'edge', 'none')),
       mm_max_tokens INTEGER DEFAULT 2048,
       mm_budget TEXT DEFAULT 'mid' CHECK (mm_budget IN ('low', 'mid', 'high')),
       mm_fact_types TEXT,
@@ -1177,7 +1326,7 @@ function removeMentalModelCheckConstraints(db) {
       mm_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
       mm_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
     )`,
-    columns: ['mm_id', 'mm_ext_id', 'mm_name', 'mm_source_query', 'mm_refresh_after_consolidation', 'mm_refresh_mode', 'mm_exclude_all_mental_models', 'mm_exclude_mental_model_list', 'mm_tags_match_mode', 'mm_is_template', 'mm_template_role', 'mm_max_tokens', 'mm_budget', 'mm_fact_types', 'mm_viewp_description', 'mm_viewp_meta', 'mm_dimension', 'mm_returns', 'mm_concatenation', 'mm_created_at', 'mm_updated_at']
+    columns: ['mm_id', 'mm_ext_id', 'mm_name', 'mm_source_query', 'mm_refresh_after_consolidation', 'mm_refresh_mode', 'mm_exclude_all_mental_models', 'mm_exclude_mental_model_list', 'mm_tags_match_mode', 'mm_is_template', 'mm_max_tokens', 'mm_budget', 'mm_fact_types', 'mm_viewp_description', 'mm_viewp_meta', 'mm_dimension', 'mm_returns', 'mm_concatenation', 'mm_created_at', 'mm_updated_at']
   };
 
   const mentalModelEntitiesInfo = {
@@ -1289,6 +1438,9 @@ function removeMentalModelCheckConstraints(db) {
  * constraint is incorrect. We recreate the table without it, then rely on a
  * partial unique index (created by ensureTemplateRoleUniqueIndex) to keep
  * system/user role-based template roles unique at the database level.
+ *
+ * Superseded by dropLegacyTemplateRoleArtifacts, which removes the column
+ * entirely. Kept as a no-op guard so very old databases migrate cleanly.
  */
 function removeMentalModelTemplateRoleUnique(db) {
   const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='mental_models'").get();
@@ -1310,6 +1462,16 @@ function removeMentalModelTemplateRoleUnique(db) {
     db.exec(`DROP TABLE IF EXISTS _temp_mm_entities`);
     db.exec(`CREATE TABLE _temp_mm_entities AS SELECT * FROM mental_model_entities`);
 
+    const cols = new Set(db.prepare('PRAGMA table_info(mental_models)').all().map((r) => r.name));
+    const keepCols = [
+      'mm_id', 'mm_ext_id', 'mm_name', 'mm_source_query', 'mm_refresh_after_consolidation',
+      'mm_refresh_mode', 'mm_exclude_all_mental_models', 'mm_exclude_mental_model_list',
+      'mm_tags_match_mode', 'mm_is_template', 'mm_template_role', 'mm_derivation_scope', 'mm_max_tokens',
+      'mm_budget', 'mm_fact_types', 'mm_viewp_description', 'mm_viewp_meta',
+      'mm_dimension', 'mm_returns', 'mm_concatenation', 'mm_created_at', 'mm_updated_at',
+    ].filter((c) => cols.has(c));
+    const colList = keepCols.join(', ');
+
     db.exec(`CREATE TABLE mental_models_new (
       mm_id INTEGER PRIMARY KEY AUTOINCREMENT,
       mm_ext_id TEXT NOT NULL UNIQUE,
@@ -1322,7 +1484,10 @@ function removeMentalModelTemplateRoleUnique(db) {
       mm_tags_match_mode TEXT DEFAULT 'all_strict',
       mm_is_template TEXT DEFAULT 'false',
       mm_template_role TEXT,
+      mm_derivation_scope TEXT DEFAULT 'none',
       mm_max_tokens INTEGER DEFAULT 2048,
+      mm_budget TEXT DEFAULT 'mid',
+      mm_fact_types TEXT,
       mm_viewp_description TEXT,
       mm_viewp_meta JSON,
       mm_dimension TEXT,
@@ -1331,21 +1496,7 @@ function removeMentalModelTemplateRoleUnique(db) {
       mm_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
       mm_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
     )`);
-
-    db.exec(`INSERT INTO mental_models_new (
-      mm_id, mm_ext_id, mm_name, mm_source_query, mm_refresh_after_consolidation,
-      mm_refresh_mode, mm_exclude_all_mental_models, mm_exclude_mental_model_list,
-      mm_tags_match_mode, mm_is_template, mm_template_role, mm_max_tokens,
-      mm_viewp_description, mm_viewp_meta, mm_dimension, mm_returns,
-      mm_concatenation, mm_created_at, mm_updated_at
-    ) SELECT
-      mm_id, mm_ext_id, mm_name, mm_source_query, mm_refresh_after_consolidation,
-      mm_refresh_mode, mm_exclude_all_mental_models, mm_exclude_mental_model_list,
-      mm_tags_match_mode, mm_is_template, mm_template_role, mm_max_tokens,
-      mm_viewp_description, mm_viewp_meta, mm_dimension,
-      CASE mm_returns WHEN 'json' THEN 'generic' WHEN 'narrative' THEN 'generic' WHEN 'graph-known' THEN 'generic' WHEN 'graph-discovery' THEN 'generic' WHEN 'graph-discovered-only' THEN 'generic' WHEN 'narrative-graph-known' THEN 'generic' WHEN 'narrative-graph-discovery' THEN 'generic' WHEN 'narrative-graph-discovered-only' THEN 'generic' ELSE mm_returns END AS mm_returns,
-      mm_concatenation, mm_created_at, mm_updated_at
-    FROM mental_models`);
+    db.exec(`INSERT INTO mental_models_new (${colList}) SELECT ${colList} FROM mental_models`);
 
     db.exec(`DROP TABLE mental_models`);
     db.exec(`ALTER TABLE mental_models_new RENAME TO mental_models`);
@@ -1795,8 +1946,8 @@ function ensureMissingColumns(db) {
           ddl: "ALTER TABLE mental_models ADD COLUMN mm_concatenation TEXT DEFAULT 'compile' CHECK (mm_concatenation IN ('merge', 'compile'))"
         },
         {
-          name: 'mm_template_role',
-          ddl: 'ALTER TABLE mental_models ADD COLUMN mm_template_role TEXT'
+          name: 'mm_derivation_scope',
+          ddl: "ALTER TABLE mental_models ADD COLUMN mm_derivation_scope TEXT DEFAULT 'none' CHECK (mm_derivation_scope IN ('node', 'edge', 'none'))"
         },
         {
           name: 'mm_budget',
@@ -1873,19 +2024,6 @@ function ensureMissingColumns(db) {
         {
           name: 'cgj_updated_at',
           ddl: 'ALTER TABLE contextual_graph_jobs ADD COLUMN cgj_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL'
-        }
-      ]
-    },
-    {
-      table: 'template_roles',
-      columns: [
-        {
-          name: 'tr_created_at',
-          ddl: "ALTER TABLE template_roles ADD COLUMN tr_created_at DATETIME NOT NULL DEFAULT '1970-01-01T00:00:00Z'"
-        },
-        {
-          name: 'tr_updated_at',
-          ddl: "ALTER TABLE template_roles ADD COLUMN tr_updated_at DATETIME NOT NULL DEFAULT '1970-01-01T00:00:00Z'"
         }
       ]
     },
@@ -2325,66 +2463,72 @@ function ensureContextualGraphIndexes(db) {
 }
 
 /**
- * Ensure mental_models.mm_template_role is unique for non-null values, except
- * for the unlimited 'user_entity_derived' role which may be assigned to many
- * mental models (one per User derived entity type).
- *
- * SQLite treats multiple NULLs as distinct, so plain (Generic/no-role) models
- * are not affected. Before adding the index, any duplicate non-null roles other
- * than 'user_entity_derived' are resolved by keeping the lowest mm_id for each
- * role and clearing the role on the rest. This allows existing dev/test
- * databases that accidentally shared a legacy role to migrate cleanly.
+ * Legacy partial unique index on mental_models.mm_template_role. The column is
+ * dropped by dropLegacyTemplateRoleArtifacts; this only removes the index if
+ * it somehow still exists.
  */
 function ensureTemplateRoleUniqueIndex(db) {
-  const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'mental_models'").get();
-  if (!tableExists) return false;
-
-  const existing = db.prepare("SELECT name, sql FROM sqlite_master WHERE type='index' AND name = 'idx_mental_models_template_role_unique'").get();
-  const isPartial = existing && existing.sql && /WHERE\s+mm_template_role\s*!=?\s*['"]user_entity_derived['"]/i.test(existing.sql);
-  if (isPartial) return false;
-
-  // Drop the old non-partial unique index if present so we can recreate it with
-  // the unlimited-role exception. Column-level UNIQUE constraints created by
-  // earlier schema versions are also backed by an index, but dropping by name
-  // only removes the explicit index; SQLite will still enforce the column
-  // constraint via its auto-generated index. Those are removed by recreating
-  // the table in removeMentalModelCheckConstraints when CHECK constraints
-  // still exist, or by the dedicated removeMentalModelTemplateRoleUnique
-  // migration below.
-  if (existing) {
-    db.exec('DROP INDEX IF EXISTS idx_mental_models_template_role_unique');
-    logger.info('Dropped old non-partial unique index on mental_models.mm_template_role');
-  }
-
-  const duplicates = db.prepare(`
-    SELECT mm_template_role, GROUP_CONCAT(mm_id) AS ids, GROUP_CONCAT(mm_ext_id) AS ext_ids
-    FROM mental_models
-    WHERE mm_template_role IS NOT NULL
-      AND mm_template_role != 'user_entity_derived'
-    GROUP BY mm_template_role
-    HAVING COUNT(*) > 1
-  `).all();
-  if (duplicates.length > 0) {
-    const cleared = db.prepare(`
-      UPDATE mental_models
-      SET mm_template_role = NULL,
-          mm_updated_at = CURRENT_TIMESTAMP
-      WHERE mm_id NOT IN (
-        SELECT MIN(mm_id)
-        FROM mental_models
-        WHERE mm_template_role IS NOT NULL
-          AND mm_template_role != 'user_entity_derived'
-        GROUP BY mm_template_role
-      )
-      AND mm_template_role IS NOT NULL
-      AND mm_template_role != 'user_entity_derived'
-    `).run();
-    logger.warn(`Cleared duplicate mm_template_role values from ${cleared.changes} mental model row(s) to prepare unique index: ${duplicates.map((d) => `${d.mm_template_role} (ids ${d.ids})`).join('; ')}`);
-  }
-
-  db.exec("CREATE UNIQUE INDEX idx_mental_models_template_role_unique ON mental_models(mm_template_role) WHERE mm_template_role != 'user_entity_derived'");
-  logger.info('Created partial unique index on mental_models.mm_template_role (excludes user_entity_derived)');
+  const existing = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name = 'idx_mental_models_template_role_unique'").get();
+  if (!existing) return false;
+  db.exec('DROP INDEX IF EXISTS idx_mental_models_template_role_unique');
+  logger.info('Dropped legacy idx_mental_models_template_role_unique index');
   return true;
+}
+
+/**
+ * v056: remove the 'architxt-tags' system metadata preset.
+ *
+ * The tag list is fully derived from document_tags (synced via its own
+ * diff flag and PATCH path), so carrying it as document metadata made a
+ * pure tag change surface as metadata divergence — forcing a full retain
+ * instead of the lightweight tags-only PATCH. Remove all document links
+ * first, then the metadata row itself when no links remain.
+ * Idempotent: safe to run on fresh and existing databases.
+ *
+ * @returns {number} number of document links removed
+ */
+function removeArchitxtTagsPreset(db) {
+  const table = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'metadata'`).get();
+  if (!table) return 0; // legacy fixtures / pre-metadata schemas
+  const row = db.prepare(`SELECT meta_id FROM metadata WHERE meta_key = 'architxt-tags' AND meta_generated_by = 'system' LIMIT 1`).get();
+  if (!row) return 0;
+  const metaId = row.meta_id;
+  const links = db.prepare('DELETE FROM document_metadata WHERE meta_id = ?').run(metaId);
+  const remaining = db.prepare('SELECT COUNT(*) AS c FROM document_metadata WHERE meta_id = ?').get(metaId).c;
+  if (remaining === 0) {
+    db.prepare('DELETE FROM metadata WHERE meta_id = ?').run(metaId);
+    logger.info(`v056 migration: removed architxt-tags system preset (meta_id ${metaId}) and ${links.changes} document link(s)`);
+  } else {
+    logger.warn(`v056 migration: removed ${links.changes} architxt-tags link(s) but kept metadata row ${metaId} (${remaining} links remain)`);
+  }
+  return links.changes;
+}
+
+/**
+ * Remove the Discovery/seed seed artifacts from existing databases.
+ *
+ * The seed-driven discovery template (`discover-{seed-id}`) and its built-in
+ * prompt template (`sys_discovery_context`) are no longer seeded; this drops
+ * any rows left over from older versions so they stop surfacing as system
+ * templates. Provenance refs pointing at the removed template stop resolving
+ * automatically (template lookups key off the mental_models table).
+ */
+function removeDiscoverySeedArtifacts(db) {
+  let removed = 0;
+  const mmTableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'mental_models'").get();
+  if (mmTableExists) {
+    const del = db.prepare(`DELETE FROM mental_models WHERE mm_ext_id = 'discover-{seed-id}' OR mm_ext_id LIKE 'discover-%'`);
+    removed += del.run().changes;
+  }
+  const ptTableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'prompt_templates'").get();
+  if (ptTableExists) {
+    const delPt = db.prepare(`DELETE FROM prompt_templates WHERE pt_name = 'sys_discovery_context'`);
+    removed += delPt.run().changes;
+  }
+  if (removed > 0) {
+    logger.info(`Removed ${removed} discovery/seed seed artifact(s)`);
+  }
+  return removed;
 }
 
 export function ensureSchema(db) {
@@ -2396,7 +2540,6 @@ export function ensureSchema(db) {
     const templatesSeeded = ensureBuiltinPromptTemplates(db);
     const added = ensureMissingColumns(db);
     const defaultViewGroupsSeeded = ensureDefaultViewGroups(db);
-    backfillTemplateRoleTimestamps(db);
     const removed = removeMentalModelCheckConstraints(db);
     const templateRoleUniqueRemoved = removeMentalModelTemplateRoleUnique(db);
     const promptTemplateFixed = removePromptTemplateModeCheck(db);
@@ -2406,25 +2549,30 @@ export function ensureSchema(db) {
     const nullableDocId = ensurePendingOpsNullableDocId(db);
     const researchFkFixed = ensureResearchSessionsServerFk(db);
     const sourceTypeExtended = extendDocumentsSourceTypeCheck(db);
-    const tagsCheckExtended = extendTagsGeneratedByCheck(db);
-    const systemTagsSeeded = ensureSystemSourceTags(db);
+    extendTagsGeneratedByCheck(db);
+    ensureSystemSourceTags(db);
     const ftsCreated = ensureDocumentsFts(db);
     const normalized = normalizeEntityMatchInheritance(db);
     const cgIndexes = ensureContextualGraphIndexes(db);
     const cgTemplates = ensureContextualGraphTemplates(db);
-    const templateRolesSeeded = ensureTemplateRoles(db);
+    const scopeBackfilled = backfillMentalModelDerivationScope(db);
+    void scopeBackfilled; // counted implicitly via the migration log line below
+    const modelRefsBackfilled = backfillModelRefsModelExtId(db);
     const templateRoleUniqueIndex = ensureTemplateRoleUniqueIndex(db);
+    const legacyRoleDropped = dropLegacyTemplateRoleArtifacts(db);
     const bankSettingsSeeded = ensureBankSettingsDefaults(db);
     const standardEdgeTypesSeeded = ensureStandardEdgeTypes(db);
     const standardEntityTypesSeeded = ensureStandardEntityTypes(db);
     const idPlaceholderMigrated = migrateLegacyIdPlaceholder(db);
     const droppedResearchArtifacts = dropDormantResearchArtifactTables(db);
-    if (created > 0 || added > 0 || removed > 0 || templateRoleUniqueRemoved > 0 || promptTemplateFixed > 0 || relaxed > 0 || nullableDocId > 0 || researchFkFixed > 0 || sourceTypeExtended > 0 || ftsCreated || normalized > 0 || templatesSeeded > 0 || cgIndexes > 0 || cgSchemaFixed > 0 || cgTemplates > 0 || mmReturnsMigrated > 0 || curatedPagesMigrated > 0 || templateRolesSeeded > 0 || templateRoleUniqueIndex || bankSettingsSeeded > 0 || standardEdgeTypesSeeded > 0 || standardEntityTypesSeeded > 0 || idPlaceholderMigrated > 0 || droppedResearchArtifacts > 0 || defaultViewGroupsSeeded > 0) {
-      logger.info(`Additive migration complete — ${created} new table(s), ${templatesSeeded} prompt template(s) seeded, ${cgTemplates} contextual-graph template(s), ${added} new column(s), ${removed} CHECK constraint(s) removed, ${templateRoleUniqueRemoved} mm_template_role UNIQUE constraint(s) removed, ${promptTemplateFixed} prompt template CHECK(s) removed, ${relaxed} FK action(s) relaxed, ${nullableDocId} pending_ops nullable fix, ${researchFkFixed} research_sessions FK fix, ${sourceTypeExtended} doc_source_type CHECK extension(s), FTS table created: ${ftsCreated}, entity inheritance normalizations: ${normalized}, contextual-graph tables recreated: ${cgSchemaFixed}, contextual-graph indexes created: ${cgIndexes}, mental model returns migrated: ${mmReturnsMigrated}, curated-page envelope migrations: ${curatedPagesMigrated}, template roles seeded: ${templateRolesSeeded}, template role unique index: ${templateRoleUniqueIndex}, bank settings seeded: ${bankSettingsSeeded}, standard edge types seeded: ${standardEdgeTypesSeeded}, standard entity types seeded: ${standardEntityTypesSeeded}, id placeholder migrated: ${idPlaceholderMigrated}, dormant research artifact tables dropped: ${droppedResearchArtifacts}`);
+    const architxtTagsPresetRemoved = removeArchitxtTagsPreset(db);
+    const discoverySeedRemoved = removeDiscoverySeedArtifacts(db);
+    if (created > 0 || added > 0 || removed > 0 || templateRoleUniqueRemoved > 0 || promptTemplateFixed > 0 || relaxed > 0 || nullableDocId > 0 || researchFkFixed > 0 || sourceTypeExtended > 0 || ftsCreated || normalized > 0 || templatesSeeded > 0 || cgIndexes > 0 || cgSchemaFixed > 0 || cgTemplates > 0 || mmReturnsMigrated > 0 || curatedPagesMigrated > 0 || legacyRoleDropped > 0 || modelRefsBackfilled > 0 || templateRoleUniqueIndex || bankSettingsSeeded > 0 || standardEdgeTypesSeeded > 0 || standardEntityTypesSeeded > 0 || idPlaceholderMigrated > 0 || droppedResearchArtifacts > 0 || defaultViewGroupsSeeded > 0 || architxtTagsPresetRemoved > 0 || discoverySeedRemoved > 0) {
+      logger.info(`Additive migration complete — ${created} new table(s), ${templatesSeeded} prompt template(s) seeded, ${cgTemplates} contextual-graph template(s), ${added} new column(s), ${removed} CHECK constraint(s) removed, ${templateRoleUniqueRemoved} mm_template_role UNIQUE constraint(s) removed, ${promptTemplateFixed} prompt template CHECK(s) removed, ${relaxed} FK action(s) relaxed, ${nullableDocId} pending_ops nullable fix, ${researchFkFixed} research_sessions FK fix, ${sourceTypeExtended} doc_source_type CHECK extension(s), FTS table created: ${ftsCreated}, entity inheritance normalizations: ${normalized}, contextual-graph tables recreated: ${cgSchemaFixed}, contextual-graph indexes created: ${cgIndexes}, mental model returns migrated: ${mmReturnsMigrated}, curated-page envelope migrations: ${curatedPagesMigrated}, legacy template-role artifacts dropped: ${legacyRoleDropped}, model_refs backfilled: ${modelRefsBackfilled}, template role unique index: ${templateRoleUniqueIndex}, bank settings seeded: ${bankSettingsSeeded}, standard edge types seeded: ${standardEdgeTypesSeeded}, standard entity types seeded: ${standardEntityTypesSeeded}, id placeholder migrated: ${idPlaceholderMigrated}, dormant research artifact tables dropped: ${droppedResearchArtifacts}, architxt-tags preset links removed: ${architxtTagsPresetRemoved}, discovery seed artifacts removed: ${discoverySeedRemoved}`);
     } else {
       logger.info('Database schema already present — no missing tables or columns');
     }
-    return created > 0 || added > 0 || removed > 0 || templateRoleUniqueRemoved > 0 || promptTemplateFixed > 0 || relaxed > 0 || nullableDocId > 0 || researchFkFixed > 0 || sourceTypeExtended > 0 || ftsCreated || normalized > 0 || templatesSeeded > 0 || cgIndexes > 0 || cgSchemaFixed > 0 || cgTemplates > 0 || mmReturnsMigrated > 0 || curatedPagesMigrated > 0 || templateRolesSeeded > 0 || templateRoleUniqueIndex || bankSettingsSeeded > 0 || standardEdgeTypesSeeded > 0 || standardEntityTypesSeeded > 0 || idPlaceholderMigrated > 0 || droppedResearchArtifacts > 0 || defaultViewGroupsSeeded > 0;
+    return created > 0 || added > 0 || removed > 0 || templateRoleUniqueRemoved > 0 || promptTemplateFixed > 0 || relaxed > 0 || nullableDocId > 0 || researchFkFixed > 0 || sourceTypeExtended > 0 || ftsCreated || normalized > 0 || templatesSeeded > 0 || cgIndexes > 0 || cgSchemaFixed > 0 || cgTemplates > 0 || mmReturnsMigrated > 0 || curatedPagesMigrated > 0 || legacyRoleDropped > 0 || modelRefsBackfilled > 0 || templateRoleUniqueIndex || bankSettingsSeeded > 0 || standardEdgeTypesSeeded > 0 || standardEntityTypesSeeded > 0 || idPlaceholderMigrated > 0 || droppedResearchArtifacts > 0 || defaultViewGroupsSeeded > 0 || architxtTagsPresetRemoved > 0 || discoverySeedRemoved > 0;
   }
 
   if (!fs.existsSync(schemaPath)) {
@@ -2444,8 +2592,8 @@ export function ensureSchema(db) {
 
   db.exec(cleaned);
   logger.info('Schema applied successfully');
-  const templatesSeeded = ensureBuiltinPromptTemplates(db);
-  const cgTemplates = ensureContextualGraphTemplates(db);
+  ensureBuiltinPromptTemplates(db);
+  ensureContextualGraphTemplates(db);
   ensureStandardEdgeTypes(db);
   ensureStandardEntityTypes(db);
   extendTagsGeneratedByCheck(db);

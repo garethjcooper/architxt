@@ -11,24 +11,12 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import type { MentalModel } from '@/lib/types/index';
 import { AqlEditor, type EntityLike as AqlEntityLike, type EdgeLike as AqlEdgeLike } from '@/components/aql-editor';
-import {
-  getRoleTemplateRule,
-  getRoleTemplateInstructions,
-  extractRoleTemplatePrefix,
-  buildRoleTemplateValue,
-  validateRoleBasedTemplate,
-} from '@/lib/validation/contextual-template';
-
-const USER_ENTITY_DERIVED_ROLE = 'user_entity_derived';
-const USER_ENTITY_DERIVED_LABEL = 'User entity derived';
-
 
 const inputClass = "!rounded-lg !border !border-border-strong !bg-transparent !text-foreground-default !placeholder:text-foreground-subtle focus:!border-focus-ring focus:!ring-2 focus:!ring-focus-ring-subtle";
 
 interface ModelFormProps {
   initial?: MentalModel | null;
   mode: 'create' | 'edit';
-  templateRoles?: { value: string; label: string; derivation_scope: string }[];
   availableEntities?: AqlEntityLike[];
   availableEdges?: AqlEdgeLike[];
   onSubmit: (data: {
@@ -44,7 +32,7 @@ interface ModelFormProps {
     fact_types: string[];
     tags_match_mode: 'all_strict' | 'any_strict' | 'all' | 'any' | 'exact';
     is_template: boolean;
-    template_role?: string;
+    derivation_scope?: 'node' | 'edge' | 'none';
     viewp_description?: string | null;
   }) => Promise<void>;
   onCancel: () => void;
@@ -63,7 +51,7 @@ function validateMaxTokens(value: string): { valid: true; value: number } | { va
   return { valid: true, value: n };
 }
 
-export function ModelForm({ initial, mode, templateRoles, availableEntities = [], availableEdges = [], onSubmit, onCancel, submitLabel }: ModelFormProps) {
+export function ModelForm({ initial, mode, availableEntities = [], availableEdges = [], onSubmit, onCancel, submitLabel }: ModelFormProps) {
   const isSystemTemplate = initial?.is_system_template ?? false;
 
   const [sourceQuery, setSourceQuery] = useState(initial?.source_query ?? '');
@@ -78,107 +66,42 @@ export function ModelForm({ initial, mode, templateRoles, availableEntities = []
   const [factTypes, setFactTypes] = useState<string[]>(initial?.fact_types ?? ['observation']);
   const [tagsMatchMode, setTagsMatchMode] = useState<'all_strict' | 'any_strict' | 'all' | 'any' | 'exact'>(initial?.tags_match_mode ?? 'all_strict');
   const [isTemplate, setIsTemplate] = useState(initial?.is_template ?? false);
-  const [templateRole, setTemplateRole] = useState(initial?.template_role || '');
+  // Scope lives on the model itself; templates with a scope derive per-entity.
+  const [derivationScope, setDerivationScope] = useState<'node' | 'edge' | 'none'>(
+    () => initial?.derivation_scope ?? 'none',
+  );
   const [submitting, setSubmitting] = useState(false);
 
-  // Reserved system roles cannot be minted manually; hide them from the create dropdown.
-  const availableRoles = useMemo(() => {
-    if (mode === 'edit') return templateRoles ?? [];
-    return (templateRoles ?? []).filter((r) => !r.value.startsWith('sys_'));
-  }, [templateRoles, mode]);
+  const effectiveIsTemplate = isTemplate;
+  const scope = derivationScope !== 'none' ? derivationScope : null;
 
-  const selectedRole = useMemo(
-    () => availableRoles.find((r) => r.value === templateRole) ?? null,
-    [availableRoles, templateRole]
-  );
-
-  const roleScope = selectedRole?.derivation_scope ?? null;
-  const roleRule = roleScope ? getRoleTemplateRule(roleScope) : null;
-
-  // For role-based templates the user edits a prefix and the mandatory tail is appended.
   const [rawExtId, setRawExtId] = useState(initial?.ext_id ?? '');
   const [rawName, setRawName] = useState(initial?.name ?? '');
-  const [extIdPrefix, setExtIdPrefix] = useState('');
-  const [namePrefix, setNamePrefix] = useState('');
 
-  useEffect(() => {
-    if (!roleScope) {
-      setExtIdPrefix('');
-      setNamePrefix('');
-      return;
-    }
-    const nextExtPrefix = extractRoleTemplatePrefix(roleScope, 'extId', initial?.ext_id ?? '') ?? '';
-    const nextNamePrefix = extractRoleTemplatePrefix(roleScope, 'name', initial?.name ?? '') ?? '';
-    setExtIdPrefix(nextExtPrefix);
-    setNamePrefix(nextNamePrefix);
-  }, [roleScope, initial?.ext_id, initial?.name]);
-
-  const effectiveExtId = useMemo(() => {
-    if (!roleScope || !roleRule) return rawExtId;
-    return buildRoleTemplateValue(roleScope, 'extId', extIdPrefix) ?? roleRule.extIdTail;
-  }, [roleScope, roleRule, extIdPrefix, rawExtId]);
-
-  const effectiveName = useMemo(() => {
-    if (!roleScope || !roleRule) return rawName;
-    return buildRoleTemplateValue(roleScope, 'name', namePrefix) ?? roleRule.nameTail;
-  }, [roleScope, roleRule, namePrefix, rawName]);
-
-  const effectiveIsTemplate = isTemplate || !!templateRole;
-  const roleControlsTemplate = !!templateRole;
+  const effectiveExtId = rawExtId;
+  const effectiveName = rawName;
 
   const genericTemplateValidation = useMemo(() => {
     if (!effectiveIsTemplate) return null;
     if (isSystemTemplate) return null;
-    if (roleRule) return null; // role-based validation takes over
     if (!/\{entity-(id|name|type)|node-(id|name)|source-(id|name)|target-(id|name)|seed-(id|name)|batch\}/.test(`${effectiveExtId}${effectiveName}`)) {
       return "Template mode requires a supported placeholder in Template Id (External ID) or Name. Supported: {entity-id}, {entity-name}, {entity-type}, {node-id}, {node-name}, {source-id}, {source-name}, {target-id}, {target-name}, {seed-id}, {seed-name}, {batch}.";
     }
     return null;
-  }, [effectiveIsTemplate, isSystemTemplate, roleRule, effectiveExtId, effectiveName]);
-
-  const roleTemplateValidation = useMemo(() => {
-    if (!roleScope) return null;
-    return validateRoleBasedTemplate(roleScope, {
-      extId: effectiveExtId,
-      name: effectiveName,
-      sourceQuery,
-    });
-  }, [roleScope, effectiveExtId, effectiveName, sourceQuery]);
-
-  const roleRequirementHint = useMemo(() => {
-    if (!selectedRole) return null;
-    return `Role "${selectedRole.label}" (${selectedRole.derivation_scope}) requires Entity Template mode.`;
-  }, [selectedRole]);
-
-  const roleInstructions = useMemo(() => {
-    if (!roleScope) return null;
-    return getRoleTemplateInstructions(roleScope);
-  }, [roleScope]);
+  }, [effectiveIsTemplate, isSystemTemplate, effectiveExtId, effectiveName]);
 
   const handleIsTemplateChange = (v: boolean) => {
-    if (isSystemTemplate || roleControlsTemplate) return;
+    if (isSystemTemplate) return;
     setIsTemplate(v);
-    if (v && !templateRole) {
-      const exists = availableRoles.find((r) => r.value === USER_ENTITY_DERIVED_ROLE);
-      if (exists) {
-        setTemplateRole(USER_ENTITY_DERIVED_ROLE);
-      }
-    }
     if (!v) {
-      setTemplateRole('');
+      setDerivationScope('none');
     }
   };
 
-  const handleTemplateRoleChange = (value: string) => {
-    setTemplateRole(value);
-    if (value && !isTemplate) {
-      setIsTemplate(true);
-    }
-    if (!value && isTemplate) {
-      // Switching to Generic/no-role turns off Entity Template mode by default.
-      // The user can re-enable it intentionally if they want a generic template.
-      setIsTemplate(false);
-    }
+  const handleScopeChange = (value: string) => {
+    const next = value as 'node' | 'edge' | 'none';
+    setDerivationScope(next);
+    if (next !== 'none' && !isTemplate) setIsTemplate(true);
   };
 
   const canSubmit =
@@ -186,7 +109,6 @@ export function ModelForm({ initial, mode, templateRoles, availableEntities = []
     effectiveName.trim() !== '' &&
     sourceQuery.trim() !== '' &&
     !genericTemplateValidation &&
-    !(roleTemplateValidation && !roleTemplateValidation.valid) &&
     !maxTokensError;
 
   // Collect all form-level validation messages for the top banner.
@@ -197,11 +119,8 @@ export function ModelForm({ initial, mode, templateRoles, availableEntities = []
     if (!sourceQuery.trim()) items.push('Source query is required.');
     if (maxTokensError) items.push(maxTokensError);
     if (genericTemplateValidation) items.push(genericTemplateValidation);
-    if (roleTemplateValidation && !roleTemplateValidation.valid) {
-      items.push(...roleTemplateValidation.errors);
-    }
     return items;
-  }, [effectiveExtId, effectiveName, sourceQuery, maxTokensError, genericTemplateValidation, roleTemplateValidation]);
+  }, [effectiveExtId, effectiveName, sourceQuery, maxTokensError, genericTemplateValidation]);
 
   const hasFormValidationErrors = formValidationItems.length > 0;
 
@@ -221,10 +140,6 @@ export function ModelForm({ initial, mode, templateRoles, availableEntities = []
       toast.error(genericTemplateValidation);
       return;
     }
-    if (roleTemplateValidation && !roleTemplateValidation.valid) {
-      toast.error(roleTemplateValidation.errors.join(' '));
-      return;
-    }
     try {
       setSubmitting(true);
       await onSubmit({
@@ -240,7 +155,7 @@ export function ModelForm({ initial, mode, templateRoles, availableEntities = []
         fact_types: factTypes,
         tags_match_mode: tagsMatchMode,
         is_template: effectiveIsTemplate,
-        template_role: templateRole === USER_ENTITY_DERIVED_ROLE ? templateRole : templateRole || undefined,
+        derivation_scope: effectiveIsTemplate ? derivationScope : 'none',
         viewp_description: description.trim() || null,
       });
     } catch (err) {
@@ -263,29 +178,7 @@ export function ModelForm({ initial, mode, templateRoles, availableEntities = []
             )}
           </div>
           <p className="text-[10px] text-foreground-subtle">Derive one mental model per related entity</p>
-          {roleInstructions ? (
-            <div
-              className={cn(
-                'rounded-md border p-3 text-xs mt-2',
-                hasFormValidationErrors
-                  ? 'border-destructive-border bg-destructive-bg text-destructive-fg'
-                  : 'border-badge-caution-bd bg-badge-caution-bg/50 text-badge-caution-fg'
-              )}
-            >
-              <p className="font-medium">
-                {hasFormValidationErrors ? 'Validation required' : `${selectedRole?.label} format requirements`}
-              </p>
-              <ul className="mt-1 list-disc list-inside space-y-0.5">
-                {hasFormValidationErrors ? (
-                  formValidationItems.map((item, idx) => (
-                    <li key={idx}>{item}</li>
-                  ))
-                ) : (
-                  <li>{roleInstructions}</li>
-                )}
-              </ul>
-            </div>
-          ) : hasFormValidationErrors ? (
+          {hasFormValidationErrors ? (
             <div className="rounded-md border border-destructive-border bg-destructive-bg p-3 text-xs text-destructive-fg mt-2">
               <p className="font-medium">Validation required</p>
               <ul className="mt-1 list-disc list-inside space-y-0.5">
@@ -295,74 +188,39 @@ export function ModelForm({ initial, mode, templateRoles, availableEntities = []
               </ul>
             </div>
           ) : null}
-          {!genericTemplateValidation && !roleScope && isTemplate && (
-            <p className="text-[10px] text-foreground-subtle mt-0.5">Generic templates also require a placeholder.</p>
+          {!genericTemplateValidation && isTemplate && (
+            <p className="text-[10px] text-foreground-subtle mt-0.5">Templates also require a placeholder.</p>
           )}
         </div>
         <Switch
           checked={effectiveIsTemplate}
           onCheckedChange={(v) => handleIsTemplateChange(!!v)}
-          disabled={isSystemTemplate || roleControlsTemplate}
+          disabled={isSystemTemplate}
         />
       </div>
 
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-2">
           <Label htmlFor="mm-ext-id" className="text-xs uppercase text-foreground-subtle font-medium">External ID *</Label>
-          {roleRule ? (
-            <div className="flex items-stretch rounded-lg overflow-hidden border border-border-strong focus-within:border-focus-ring focus-within:ring-2 focus-within:ring-focus-ring-subtle">
-              <Input
-                id="mm-ext-id"
-                value={extIdPrefix}
-                onChange={(e) => setExtIdPrefix(e.target.value)}
-                placeholder="prefix"
-                className="!rounded-none !border-0 !bg-transparent !text-foreground-default !placeholder:text-foreground-subtle flex-1 min-w-0"
-                
-              />
-              <span className="inline-flex items-center px-3 bg-surface-card text-foreground-faint text-xs font-mono whitespace-nowrap border-l border-border-default">
-                {roleRule.extIdTail}
-              </span>
-            </div>
-          ) : (
-            <Input
-              id="mm-ext-id"
-              value={effectiveExtId}
-              onChange={(e) => setRawExtId(e.target.value)}
-              placeholder="e.g. mental-model-001"
-              className={inputClass}
-              
-            />
-          )}
+          <Input
+            id="mm-ext-id"
+            value={effectiveExtId}
+            onChange={(e) => setRawExtId(e.target.value)}
+            placeholder="e.g. mental-model-001"
+            className={inputClass}
+          />
           <p className="text-[10px] text-foreground-subtle font-mono">{effectiveExtId}</p>
         </div>
         <div className="space-y-2">
           <Label htmlFor="mm-name" className="text-xs uppercase text-foreground-subtle font-medium">Name *</Label>
-          {roleRule ? (
-            <div className="flex items-stretch rounded-lg overflow-hidden border border-border-strong focus-within:border-focus-ring focus-within:ring-2 focus-within:ring-focus-ring-subtle">
-              <Input
-                id="mm-name"
-                value={namePrefix}
-                onChange={(e) => setNamePrefix(e.target.value)}
-                placeholder="prefix"
-                disabled={isSystemTemplate}
-                className="!rounded-none !border-0 !bg-transparent !text-foreground-default !placeholder:text-foreground-subtle flex-1 min-w-0"
-                
-              />
-              <span className="inline-flex items-center px-3 bg-surface-card text-foreground-faint text-xs whitespace-nowrap border-l border-border-default">
-                {roleRule.nameTail}
-              </span>
-            </div>
-          ) : (
-            <Input
-              id="mm-name"
-              value={effectiveName}
-              disabled={isSystemTemplate}
-              onChange={(e) => setRawName(e.target.value)}
-              placeholder="Display name"
-              className={inputClass}
-              
-            />
-          )}
+          <Input
+            id="mm-name"
+            value={effectiveName}
+            disabled={isSystemTemplate}
+            onChange={(e) => setRawName(e.target.value)}
+            placeholder="Display name"
+            className={inputClass}
+          />
           <p className="text-[10px] text-foreground-subtle">{effectiveName}</p>
         </div>
       </div>
@@ -399,23 +257,20 @@ export function ModelForm({ initial, mode, templateRoles, availableEntities = []
 
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-2">
-          <Label htmlFor="mm-template-role" className="text-xs uppercase text-foreground-subtle font-medium">Template Role</Label>
+          <Label htmlFor="mm-derivation-scope" className="text-xs uppercase text-foreground-subtle font-medium">Derivation Scope</Label>
           <select
-          id="mm-template-role"
-          value={templateRole}
+          id="mm-derivation-scope"
+          value={derivationScope}
           disabled={mode === 'edit' || isSystemTemplate}
-          onChange={(e) => handleTemplateRoleChange(e.target.value)}
+          onChange={(e) => handleScopeChange(e.target.value)}
           className="w-full h-10 rounded-lg border border-border-strong bg-surface-card px-3 text-sm text-foreground-default focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle focus:ring-focus-ring-subtle outline-none disabled:opacity-50"
           >
-          <option value="">Generic / no role</option>
-          {availableRoles?.map((role) => (
-            <option key={role.value} value={role.value}>
-              {role.label} ({role.derivation_scope})
-            </option>
-          ))}
+          <option value="none">None</option>
+          <option value="node">Node</option>
+          <option value="edge">Edge</option>
           </select>
           <p className="text-[10px] text-foreground-subtle">
-          {mode === 'edit' ? 'Role is immutable after creation.' : 'Assigns derivation scope and contextual behavior. Reserved system roles are hidden because they cannot be created manually.'}
+          {mode === 'edit' ? 'Scope is immutable after creation.' : 'Where this template\'s patches attach in the contextual graph: a node ref, an undirected edge, or none.'}
           </p>
         </div>
         <div className="space-y-2">

@@ -1,7 +1,4 @@
-import { createLogger } from '../../../utils/logger.js';
 import { compileOptionalRegex } from '../regex-compile.js';
-
-const logger = createLogger('trace-delimited-normaliser');
 
 /**
  * Normalise a delimited source text so that multi-line logical records become

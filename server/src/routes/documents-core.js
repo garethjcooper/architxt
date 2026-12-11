@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import multer from 'multer';
 import { createUploadMiddleware } from '../utils/upload.js';
 import path from 'path';
 import fs from 'fs';
@@ -15,7 +14,6 @@ import {
 } from '../utils/file-helpers.js';
 import {
   handleGetById,
-  handleDeleteById,
   handleCrudResult,
   validateId,
   sendResponse,
@@ -29,13 +27,9 @@ import {
   listDocuments,
   updateDocument,
   batchUpdateDocumentContext,
-  batchUpdateDocumentTimestamp,
   batchUpdateDocumentConfig,
-  getDocumentsForDiff,
-  getAllDocumentContexts,
   getDocumentProcessing
 } from '../db/crud/documents.js';
-import { stmt } from '../cache.js';
 import {
   batchUpdateDocumentTags
 } from '../db/crud/document-tags.js';
@@ -49,13 +43,6 @@ const router = Router();
 
 // Allow tests to inject a request-scoped DB via app.locals.db
 const getDb = (req) => req.app.locals.db || db;
-
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: config.storage?.max_file_size || 100 * 1024 * 1024
-  }
-});
 
 const uploadMiddleware = createUploadMiddleware('file');
 

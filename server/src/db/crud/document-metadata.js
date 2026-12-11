@@ -28,15 +28,8 @@ const DOCUMENT_FIELD_EXPANDERS = {
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   },
-  'architxt-tags': (doc, db) => {
-    const sql = `
-      SELECT t.tag_name FROM document_tags dt
-      JOIN tags t ON dt.tag_id = t.tag_id
-      WHERE dt.doc_id = ?
-    `;
-    const rows = stmt(db, sql).all(doc.doc_id);
-    return rows.map(r => r.tag_name).join(', ') || null;
-  },
+  // 'architxt-tags' expander removed (v056): the tag list lives in
+  // document_tags and is synced via its own diff flag/PATCH path.
   'architxt-entities': (doc, db) => {
     if (!doc.doc_content) return null;
     // Active format: v2-single → [[MatchedText (EntityId)]]
@@ -183,7 +176,7 @@ export const addDocumentMetadata = (db, docId, metaId) => dbExec(() => {
   const dId = requireInt('doc_id', docId);
   const mId = requireInt('meta_id', metaId);
   const sql = `INSERT INTO ${TABLE} (doc_id, meta_id) VALUES (?, ?)`;
-  const result = stmt(db, sql).run(dId, mId);
+  stmt(db, sql).run(dId, mId);
   return { doc_id: dId, meta_id: mId };
 }, 'document_metadata.add');
 

@@ -73,7 +73,7 @@ export async function deployMentalModel(db, serverId, bankId, spec, composed) {
       };
       const divergence = buildMentalModelDivergence(archCandidate, hindCandidate);
       if (!hasDivergence(divergence)) {
-        logger.info('Skipping unchanged contextual mental model', { extId: spec.ext_id, role: spec.role });
+        logger.info('Skipping unchanged contextual mental model', { extId: spec.ext_id, model_ext_id: spec.model_ext_id });
         return { success: true, model_id: spec.ext_id, skipped: true, divergence };
       }
     }
@@ -115,7 +115,7 @@ export async function deployMentalModelBatch(db, serverId, bankId, specs) {
   const failed = [];
   const unchanged = [];
 
-  const composeInputs = specs.map((spec) => ({ role: spec.role, source_query: spec.source_query }));
+  const composeInputs = specs.map((spec) => ({ model_ext_id: spec.model_ext_id, source_query: spec.source_query }));
   const composedResults = await composeMentalModelPromptBatch(db, composeInputs);
 
   for (let i = 0; i < specs.length; i += 1) {

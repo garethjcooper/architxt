@@ -18,6 +18,7 @@ When you run **Diff** with the **Bank Settings** object type, architxt reads the
 | **Retain Extraction Mode** | The extraction mode strings differ. Allowed values are `concise`, `verbose`, `custom`, `verbatim`, and `chunks`. |
 | **Retain Chunk Size** | The chunk sizes, in tokens, are not equal. |
 | **Entities Allow Free Form** | One side allows free-form entity labels and the other does not. |
+| **Default Observation Scopes** | The scope strings differ. Allowed values are `per_tag`, `combined`, `all_combinations`, and `shared`; Hindsight treats an unset value as `combined`. |
 | **Disposition** | Any of the three disposition traits (empathy, literalism, skepticism) differ. |
 
 The diff result contains a single row with `ext_id: 'bank-settings'`:
@@ -33,7 +34,7 @@ In the UI:
 
 1. Select the **Bank Settings** row.
 2. Click **Push**.
-3. architxt sends the master settings to Hindsight as a bank-config update, including retain mission, observations mission, reflect mission, extraction mode, chunk size, free-form entities flag, and the three disposition values.
+3. architxt sends the master settings to Hindsight as a bank-config update, including retain mission, observations mission, reflect mission, extraction mode, chunk size, free-form entities flag, default observation scopes, and the three disposition values.
 
 :::tip[Push affects the whole bank]
 Bank settings are global. Pushing them changes how the bank retains, observes, and reflects for every subsequent operation.
@@ -66,6 +67,7 @@ Bank settings map to the Hindsight bank config fields described in the [memory b
 | Retain Extraction Mode | `retain_extraction_mode` | One of `concise`, `verbose`, `custom`, `verbatim`, `chunks`. |
 | Retain Chunk Size | `retain_chunk_size` | Integer token budget. |
 | Entities Allow Free Form | `entities_allow_free_form` | Boolean. |
+| Default Observation Scopes | `default_observation_scopes` | One of `per_tag`, `combined`, `all_combinations`, `shared`; architxt defaults to `per_tag`. |
 | Disposition | `disposition_empathy`, `disposition_literalism`, `disposition_skepticism` | Three integer traits, typically 1–5. |
 
 ## Typical workflows
@@ -79,4 +81,4 @@ Bank settings map to the Hindsight bank config fields described in the [memory b
 
 ## Summary
 
-Bank Settings sync is a single-object comparison between architxt's master configuration and a Hindsight bank's config. It checks missions, extraction mode, chunk size, free-form entities, and disposition. Push sends the master settings to the bank; pull copies the bank's settings back into the architxt master.
+Bank Settings sync is a single-object comparison between architxt's master configuration and a Hindsight bank's config. It checks missions, extraction mode, chunk size, free-form entities, observation scopes, and disposition. Push sends the master settings to the bank; pull copies the bank's settings back into the architxt master.

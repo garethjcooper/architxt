@@ -58,7 +58,7 @@ function seedGraphEdge(db, serverId, bankId, id, sourceId, targetId, type, prope
 function seedMentalModel(db, data) {
   const result = db.prepare(`
     INSERT INTO mental_models (
-      mm_ext_id, mm_name, mm_source_query, mm_is_template, mm_template_role,
+      mm_ext_id, mm_name, mm_source_query, mm_is_template, mm_derivation_scope,
       mm_dimension, mm_returns, mm_refresh_mode, mm_refresh_after_consolidation,
       mm_exclude_all_mental_models, mm_max_tokens, mm_tags_match_mode
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -67,7 +67,7 @@ function seedMentalModel(db, data) {
     data.name,
     data.source_query ?? `Query ${data.name}`,
     data.is_template ? 'true' : 'false',
-    data.template_role || null,
+    data.derivation_scope || 'none',
     data.dimension || null,
     data.returns || null,
     data.refresh_mode || 'full',
@@ -158,18 +158,21 @@ describe('POST /api/v1/entities/info', () => {
       provenance: {
         model_refs: [
           {
-            role: 'sys_entity_summary',
+            role: 'entity-summary-{entity-id}',
+            model_ext_id: 'entity-summary-{entity-id}',
             ext_id: 'entity-summary-svc:SVC-AAG',
             scope: 'node',
             attached_at: '2026-01-01T00:00:00Z',
           },
           {
-            role: 'sys_entity_capabilities',
+            role: 'entity-capabilities-{entity-id}',
+            model_ext_id: 'entity-capabilities-{entity-id}',
             ext_id: 'entity-capabilities-svc:SVC-AAG',
             scope: 'node',
           },
           {
-            role: 'software_tech_stack',
+            role: 'software-stack-{entity-id}',
+            model_ext_id: 'software-stack-{entity-id}',
             ext_id: 'software-tech-stack-svc:SVC-AAG',
             scope: { node_id: 'svc:SVC-AAG' },
             attached_at: '2026-01-01T00:00:00Z',
@@ -178,10 +181,14 @@ describe('POST /api/v1/entities/info', () => {
       },
     });
 
-    db.prepare(`
-      INSERT INTO template_roles (tr_role_id, tr_display_name, tr_derivation_scope, tr_sort_order)
-      VALUES (?, ?, ?, ?)
-    `).run('software_tech_stack', 'Software Tech Stack', 'node', 20);
+    // The custom software-stack template must exist with a node scope to count
+    // as a known contextual template.
+    seedMentalModel(db, {
+      ext_id: 'software-stack-{entity-id}',
+      name: 'Software stack {entity-name}',
+      is_template: true,
+      derivation_scope: 'node',
+    });
 
     const res = await makeRequest(app, {
       server_id: serverId,
@@ -196,9 +203,9 @@ describe('POST /api/v1/entities/info', () => {
     assert.equal(info.catalog.name, 'Payment Service');
     assert.equal(info.catalog.type_name, 'Service');
     assert.equal(info.contextual_refs.length, 3);
-    assert.equal(info.contextual_refs[0].role, 'sys_entity_summary');
+    assert.equal(info.contextual_refs[0].model_ext_id, 'entity-summary-{entity-id}');
     assert.equal(info.contextual_refs[0].ext_id, 'entity-summary-svc:SVC-AAG');
-    assert.equal(info.contextual_refs[2].role, 'software_tech_stack');
+    assert.equal(info.contextual_refs[2].model_ext_id, 'software-stack-{entity-id}');
     assert.equal(info.contextual_refs[2].ext_id, 'software-tech-stack-svc:SVC-AAG');
   });
 
@@ -213,7 +220,7 @@ describe('POST /api/v1/entities/info', () => {
       ext_id: 'user-template-risk-{entity-id}',
       name: 'Risk profile: {entity-name}',
       is_template: true,
-      template_role: 'user_entity_derived',
+      derivation_scope: 'node',
       dimension: 'risk',
       returns: 'narrative',
       source_query: 'Risk profile for {entity-id}',
@@ -244,7 +251,7 @@ describe('POST /api/v1/entities/info', () => {
     assert.equal(res.status, 200);
     const info = res.body.entities['svc:SVC-AAG'];
     assert.equal(info.derived_models.length, 1);
-    assert.equal(info.derived_models[0].template_role, 'user_entity_derived');
+    assert.equal(info.derived_models[0].template_ext_id, 'user-template-risk-{entity-id}');
     assert.equal(info.derived_models[0].ext_id, 'user-template-risk-SVC-AAG');
     assert.equal(info.derived_models[0].name, 'Risk profile: Payment Service');
     assert.equal(info.derived_models[0].meta.derived_from.template_id, userTemplateId);
@@ -256,7 +263,7 @@ describe('POST /api/v1/entities/info', () => {
     assert.equal(info.plain_models[0].returns, 'table');
 
     // System template linked directly to the entity must not appear in derived_models.
-    assert.ok(!info.derived_models.some((m) => m.template_role.startsWith('sys_')));
+    assert.ok(!info.derived_models.some((m) => m.template_ext_id?.includes('{entity-id}') && ['entity-summary-{entity-id}', 'entity-capabilities-{entity-id}', 'edge-ctx-{source-id}|{target-id}', 'discover-{seed-id}'].includes(m.template_ext_id)));
     // Plain and derived models share the same top-level schema.
     const derivedKeys = Object.keys(info.derived_models[0]).sort();
     const plainKeys = Object.keys(info.plain_models[0]).sort();
@@ -272,7 +279,7 @@ describe('POST /api/v1/entities/info', () => {
       ext_id: 'user-entity-derived-{entity-id}',
       name: 'Derived test {entity-name}',
       is_template: true,
-      template_role: 'user_entity_derived',
+      derivation_scope: 'node',
       returns: 'narrative',
       source_query: 'Tell me about {entity-id}',
     });
@@ -292,27 +299,22 @@ describe('POST /api/v1/entities/info', () => {
     assert.equal(res.status, 200);
     const info = res.body.entities['svc:SVC-AAG'];
     assert.equal(info.derived_models.length, 1);
-    assert.equal(info.derived_models[0].template_role, 'user_entity_derived');
+    assert.equal(info.derived_models[0].template_ext_id, 'user-entity-derived-{entity-id}');
     assert.equal(info.derived_models[0].ext_id, 'user-entity-derived-SVC-AAG');
   });
 
-  it('hides contextual template-role derived models when the role is not attached to the graph node', async () => {
+  it('surfaces custom-scope template derived models, hides system templates', async () => {
     const app = makeApp({ db });
     const typeId = seedEntityType(db, 'Service', 'SVC');
     const entId = seedEntity(db, typeId, 'SVC-AAG', 'Payment Service');
 
-    db.prepare(`
-      INSERT INTO template_roles (tr_role_id, tr_display_name, tr_derivation_scope, tr_sort_order)
-      VALUES (?, ?, ?, ?)
-    `).run('software_tech_stack', 'Software Tech Stack', 'node', 20);
-
     const templateId = seedMentalModel(db, {
-      ext_id: 'software-stack-{entity-id}',
-      name: 'Software stack {entity-name}',
+      ext_id: 'custom-hide-me-{entity-id}',
+      name: 'Hide me {entity-name}',
       is_template: true,
-      template_role: 'software_tech_stack',
-      returns: 'table',
-      source_query: 'Software stack for {entity-id}',
+      derivation_scope: 'node',
+      returns: 'narrative',
+      source_query: 'Summary for {entity-id}',
     });
     seedMentalModelEntity(db, templateId, entId);
 
@@ -330,7 +332,9 @@ describe('POST /api/v1/entities/info', () => {
 
     assert.equal(res.status, 200);
     const info = res.body.entities['svc:SVC-AAG'];
-    assert.equal(info.derived_models.length, 0);
+    // Custom node-scope template is surfaced (it is not a system template).
+    assert.equal(info.derived_models.length, 1);
+    assert.equal(info.derived_models[0].template_ext_id, 'custom-hide-me-{entity-id}');
   });
 
   it('returns edge contexts between any two requested entities', async () => {
@@ -354,7 +358,8 @@ describe('POST /api/v1/entities/info', () => {
       provenance: {
         model_refs: [
           {
-            role: 'sys_edge_context',
+            role: 'edge-ctx-{source-id}|{target-id}',
+            model_ext_id: 'edge-ctx-{source-id}|{target-id}',
             ext_id: 'edge-ctx-svc:SVC-AAG|app:APP-001',
             scope: { source_id: 'svc:SVC-AAG', target_id: 'app:APP-001' },
           },
@@ -400,7 +405,8 @@ describe('POST /api/v1/entities/info', () => {
       provenance: {
         model_refs: [
           {
-            role: 'sys_edge_context',
+            role: 'edge-ctx-{source-id}|{target-id}',
+            model_ext_id: 'edge-ctx-{source-id}|{target-id}',
             ext_id: 'edge-ctx-svc:SVC-AAG|app:APP-001',
             scope: { source_id: 'svc:SVC-AAG', target_id: 'app:APP-001' },
           },

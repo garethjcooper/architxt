@@ -10,8 +10,8 @@ describe('graph-model-refs', () => {
     const properties = {
       provenance: {
         model_refs: [
-          { role: 'sys_entity_summary', ext_id: 'entity-summary-svc:SVC-AAG', attached_at: '2026-08-01' },
-          { role: 'sys_edge_context', ext_id: 'edge-ctx-svc:SVC-AAG|svc:SVC-AAH', attached_at: '2026-08-02' },
+          { ext_id: 'entity-summary-svc:SVC-AAG', attached_at: '2026-08-01' },
+          { ext_id: 'edge-ctx-svc:SVC-AAG|svc:SVC-AAH', attached_at: '2026-08-02' },
         ] } };
 
     const refs = extractRefsFromProperties(properties);
@@ -21,15 +21,15 @@ describe('graph-model-refs', () => {
     ]);
   });
 
-  it('filters by exact role', () => {
+  it('filters by exact model_ext_id', () => {
     const properties = {
       provenance: {
         model_refs: [
-          { role: 'sys_entity_summary', ext_id: 'entity-summary-svc:SVC-AAG' },
-          { role: 'sys_edge_context', ext_id: 'edge-ctx-svc:SVC-AAG|svc:SVC-AAH' },
+          { model_ext_id: 'entity-summary-{entity-id}', ext_id: 'entity-summary-svc:SVC-AAG' },
+          { model_ext_id: 'edge-ctx-{source-id}|{target-id}', ext_id: 'edge-ctx-svc:SVC-AAG|svc:SVC-AAH' },
         ] } };
 
-    assert.deepEqual(extractRefsFromProperties(properties, { role: 'sys_edge_context' }), [
+    assert.deepEqual(extractRefsFromProperties(properties, { model_ext_id: 'edge-ctx-{source-id}|{target-id}' }), [
       'edge-ctx-svc:SVC-AAG|svc:SVC-AAH',
     ]);
   });
@@ -37,11 +37,11 @@ describe('graph-model-refs', () => {
   it('extracts model refs from a graph object', () => {
     const graph = {
       nodes: [
-        { id: 'svc:SVC-AAG', properties: { provenance: { model_refs: [{ role: 'sys_entity_summary', ext_id: 'entity-summary-svc:SVC-AAG' }] } } },
-        { cgn_id: 'svc:SVC-AAH', cgn_properties: { provenance: { model_refs: [{ role: 'sys_entity_capabilities', ext_id: 'entity-capabilities-svc:SVC-AAH' }] } } },
+        { id: 'svc:SVC-AAG', properties: { provenance: { model_refs: [{ ext_id: 'entity-summary-svc:SVC-AAG' }] } } },
+        { cgn_id: 'svc:SVC-AAH', cgn_properties: { provenance: { model_refs: [{ ext_id: 'entity-capabilities-svc:SVC-AAH' }] } } },
       ],
       edges: [
-        { id: 'edge-1', properties: { provenance: { model_refs: [{ role: 'sys_edge_context', ext_id: 'edge-ctx-pair' }] } } },
+        { id: 'edge-1', properties: { provenance: { model_refs: [{ ext_id: 'edge-ctx-pair' }] } } },
       ] };
 
     const { extIds, byNodeId, byEdgeId } = extractModelRefs(graph);
@@ -57,13 +57,13 @@ describe('graph-model-refs', () => {
       provenance: {
         source: 'contextual-graph',
         model_refs: [
-          { role: 'sys_entity_summary', ext_id: 'entity-summary-svc:SVC-AAG' },
-          { role: 'sys_edge_context', ext_id: 'edge-ctx-pair' },
+          { ext_id: 'entity-summary-svc:SVC-AAG' },
+          { ext_id: 'edge-ctx-pair' },
         ],
         updated_at: '2026-08-01' } };
 
     const next = stripModelRefsFromProperties(properties, new Set(['entity-summary-svc:SVC-AAG']));
-    assert.deepEqual(next.provenance.model_refs, [{ role: 'sys_edge_context', ext_id: 'edge-ctx-pair' }]);
+    assert.deepEqual(next.provenance.model_refs, [{ ext_id: 'edge-ctx-pair' }]);
     assert.equal(next.provenance.source, 'contextual-graph');
     assert.equal(next.provenance.updated_at, '2026-08-01');
   });
@@ -71,7 +71,7 @@ describe('graph-model-refs', () => {
   it('removes empty provenance block when all refs are stripped', () => {
     const properties = {
       provenance: {
-        model_refs: [{ role: 'sys_entity_summary', ext_id: 'entity-summary-svc:SVC-AAG' }] } };
+        model_refs: [{ ext_id: 'entity-summary-svc:SVC-AAG' }] } };
 
     const next = stripModelRefsFromProperties(properties, new Set(['entity-summary-svc:SVC-AAG']));
     assert.equal(next.provenance, undefined);

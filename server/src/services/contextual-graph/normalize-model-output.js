@@ -21,46 +21,6 @@ export function contentHash(text) {
 }
 
 /**
- * Extract the first balanced JSON object from a string.
- * Returns null if no balanced object is found.
- */
-function extractFirstJson(text) {
-  const startMatch = text.match(/[\\{\\[]/);
-  if (!startMatch) return null;
-  const start = startMatch.index;
-  const stack = [];
-  let inString = false;
-  let escape = false;
-  for (let i = start; i < text.length; i += 1) {
-    const ch = text[i];
-    if (escape) {
-      escape = false;
-      continue;
-    }
-    if (ch === '\\\\') {
-      escape = true;
-      continue;
-    }
-    if (ch === '"') {
-      inString = !inString;
-      continue;
-    }
-    if (inString) continue;
-    if (ch === '{' || ch === '[') {
-      stack.push(ch);
-    } else if (ch === '}' || ch === ']') {
-      const open = stack.pop();
-      if (!open) return null;
-      if ((open === '{' && ch !== '}') || (open === '[' && ch !== ']')) return null;
-      if (stack.length === 0) {
-        return text.slice(start, i + 1);
-      }
-    }
-  }
-  return null;
-}
-
-/**
  * Find the first substring that looks like a JSON object/array and actually parses.
  * Handles narrative text before the real envelope and skips brace pairs that are not JSON.
  */
@@ -448,7 +408,7 @@ export function normalizeModelOutput(raw) {
   }
 
   let parsed = null;
-  let jsonText = null;
+  let _jsonText = null;
 
   const preprocessed = preprocessModelText(rawString);
 
@@ -462,14 +422,12 @@ export function normalizeModelOutput(raw) {
     const unescapedJsonText = unescapeStringifiedJson(preprocessedJsonText || sanitizeJsonText(preprocessed));
     try {
       parsed = JSON.parse(unescapedJsonText);
-      jsonText = unescapedJsonText;
     } catch {
       // 3. Last fallback: find the first balanced JSON object that actually parses.
       const extracted = extractValidJson(unescapeStringifiedJson(sanitizeJsonText(preprocessed)));
       if (extracted) {
         try {
           parsed = JSON.parse(extracted);
-          jsonText = extracted;
         } catch (err) {
           errors.push(`Failed to parse extracted JSON: ${err.message}`);
         }

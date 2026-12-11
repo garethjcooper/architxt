@@ -10,7 +10,7 @@ import { CreateEntityDialog } from './create-entity-dialog';
 import { ConfirmDialog } from './confirm-dialog';
 import { ResizeHandle } from '@/app/workspace/_components/panel-layout';
 import { colorForType } from '@/lib/graph/render-utils';
-import { cn } from '@/lib/utils';
+import { cn, formatEntityRef } from '@/lib/utils';
 import { toast } from 'sonner';
 import { ChevronDown, ChevronRight, Loader2, Plus, RefreshCw, Search, X } from 'lucide-react';
 
@@ -471,7 +471,7 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
                   filteredHelperEntities.map((entity) => {
                     const expanded = helperExpandedIds.has(entity.entity_id);
                     const aliases = entity.aliases ?? [];
-                    const typeLine = `${entity.type_name}:${entity.entity_id}`;
+                    const typeLine = formatEntityRef(entity);
                     return (
                       <div
                         key={entity.entity_id}
@@ -566,7 +566,7 @@ export function EntityHistogramDialog({ isOpen, documentIds, onClose }: EntityHi
         title="Add alias"
         description={
           aliasConfirmEntity && selectedValue
-            ? `Add "${selectedValue}" as an alias of ${aliasConfirmEntity.name} (${aliasConfirmEntity.type_name}:${aliasConfirmEntity.entity_id})?`
+            ? `Add "${selectedValue}" as an alias of ${aliasConfirmEntity.name} (${formatEntityRef(aliasConfirmEntity)})?`
             : ''
         }
         confirmLabel={aliasAdding ? 'Adding…' : 'Add Alias'}

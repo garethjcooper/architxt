@@ -10,7 +10,6 @@
 -- ============================================================================
 
 INSERT OR IGNORE INTO metadata (meta_key, meta_value, meta_generated_by) VALUES
-  ('architxt-tags',                   '{tags}',                  'system'),
   ('architxt-entity-match-pattern',   '{entity-match-pattern}',  'system'),
   ('architxt-entities',               '{entities}',              'system'),
   ('architxt-document-size',          '{document-size}',         'system'),

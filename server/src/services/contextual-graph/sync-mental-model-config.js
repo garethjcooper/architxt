@@ -4,7 +4,7 @@ import { composeMentalModelPromptBatch } from '../../prompts/template-service.js
 import { buildMentalModelDivergence, hasDivergence } from '../../services/mental-model-divergence.js';
 import { UNIFIED_RESPONSE_SCHEMA } from '../../services/contextual-graph/unified-response-schema.js';
 import { createLogger } from '../../utils/logger.js';
-import { getContextualGraphTemplate } from './template-models.js';
+import { getTemplateByExtId } from './template-models.js';
 import { extractModelRefsFromDb } from './refresh-patches.js';
 import { deriveSpecsForRefs } from './specs.js';
 
@@ -119,17 +119,17 @@ export async function syncContextualMentalModelConfig(db, serverId, bankId, opti
     stats.skippedNoSpec = refs.size - desired.length;
 
     // Compose all desired prompts in one batch to avoid repeated template/entity
-    // catalog lookups. The batch helper keys templates by role.
-    const composeInputs = desired.map(({ spec }) => ({ role: spec.role, source_query: spec.source_query }));
+    // catalog lookups. The batch helper keys templates by model_ext_id.
+    const composeInputs = desired.map(({ spec }) => ({ model_ext_id: spec.model_ext_id, source_query: spec.source_query }));
     const composedResults = await composeMentalModelPromptBatch(db, composeInputs);
 
     async function syncOne(entry, composed) {
       const { extId, spec } = entry;
-      const role = spec.role;
+      const modelExtId = spec.model_ext_id;
       stats.checked += 1;
 
-      const template = getContextualGraphTemplate(db, role);
-      if (!template?.data) {
+      const template = modelExtId ? getTemplateByExtId(db, modelExtId) : null;
+      if (!template) {
         stats.skippedNoTemplate += 1;
         return;
       }
@@ -148,7 +148,7 @@ export async function syncContextualMentalModelConfig(db, serverId, bankId, opti
 
         logger.debug('Checked contextual mental model config', {
           extId,
-          role,
+          modelExtId,
           shouldPush,
           divergence,
           archResponseSchema: archCandidate.response_schema,
@@ -176,7 +176,7 @@ export async function syncContextualMentalModelConfig(db, serverId, bankId, opti
 
         stats.updated += 1;
         updatedExtIds.push(extId);
-        logger.info('Pushed contextual mental model config update', { extId, role, status: pushResult.status, operationId: pushResult.operationId });
+        logger.info('Pushed contextual mental model config update', { extId, modelExtId, status: pushResult.status, operationId: pushResult.operationId });
       } catch (err) {
         stats.failed += 1;
         stats.errors.push({ extId, error: err.message });

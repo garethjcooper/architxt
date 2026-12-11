@@ -11,7 +11,7 @@ The **Contextual data** panel in the Workspace brings every mental model related
 The panel lists entities that have at least one attached mental model. Each row is an entity; expanding the row reveals the models attached to it. The same entity can appear because it has:
 
 - A **plain** mental model stored directly on the entity in architxt.
-- A **derived** mental model produced by a template role applied to the entity's catalog record.
+- A **derived** mental model produced by a template applied to the entity's catalog record.
 - A **contextual** mental model generated from the contextual graph node.
 - An **edge-context** model that explains relationships between this entity and others.
 
@@ -27,9 +27,8 @@ Each attached model shows a scope badge that tells you how it is attached:
 | **DERIVED** | A template-derived mental model from the entity's catalog record. |
 | **NODE** | A contextual mental model generated for this graph node. |
 | **EDGE** | An edge-context model describing a relationship to another entity. |
-| **SEED** | A discovery/seed contextual model around this entity. |
 
-The badge tells you how the model was produced; the role label next to it tells you what kind of model it is — for example, summary, capabilities, edge context, or a custom template role.
+The badge tells you how the model was produced; the template label next to it tells you what kind of model it is — for example, summary, capabilities, edge context, or a custom template.
 
 ## Filtering and search
 
@@ -37,8 +36,8 @@ The panel header contains controls that help you find the right model quickly wh
 
 | Control | Purpose |
 |---|---|
-| **ALL / NODES / EDGES** | Scope filter. **ALL** shows every attached model. **NODES** limits the list to entity-level models (plain, derived, and node/seed scopes). **EDGES** shows only edge-context models that describe a relationship. |
-| **Search box** | Freetext filter across entity names, entity IDs, scope badges, role labels, and model titles. Typing multiple words performs an AND search, so `acme products` only keeps rows that contain both words somewhere in their visible fields. |
+| **ALL / NODES / EDGES** | Scope filter. **ALL** shows every attached model. **NODES** limits the list to entity-level models (plain, derived, and node scopes). **EDGES** shows only edge-context models that describe a relationship. |
+| **Search box** | Freetext filter across entity names, entity IDs, scope badges, template labels, and model titles. Typing multiple words performs an AND search, so `acme products` only keeps rows that contain both words somewhere in their visible fields. |
 | **Counter** | Shows the total number of items in scope and how many match the current filter, for example `12 (4)`. |
 
 The search applies to every item in the panel, including models inside collapsed entities. If an entity has no matching models under the current filter, it is hidden entirely.
@@ -75,18 +74,18 @@ The Contextual data panel is the only place where all of these are brought toget
 
 Consider an entity labeled **Acme Corp**.
 
-| Model | Scope | Role | How you see it |
+| Model | Scope | Template | How you see it |
 |---|---|---|---|
 | `Acme Corp summary` | DERIVED | `sys_entity_summary` | From the catalog-derived models. |
 | `Acme Corp capabilities` | NODE | `sys_entity_capabilities` | From the contextual graph node. |
 | `Acme Corp → Products division` | EDGE | `sys_edge_context` | From a graph relationship. |
-| `Acme Corp strategy` | PLAIN | Custom template role | Created directly in architxt. |
+| `Acme Corp strategy` | PLAIN | Custom template | Created directly in architxt. |
 
 All four rows appear when you expand **Acme Corp** in the Contextual data panel, even though they came from different sources.
 
 ## Relationship to other surfaces
 
-- **Context Graph → Mental Models tab** shows every contextual/role-based model for the bank at once. The Contextual data panel filters that same information to a single entity and mixes in plain and derived models. That tab now also supports scope filters (**All / Empty / Failed**) and search, which mirrors the filtering behavior in the Contextual data panel.
+- **Context Graph → Mental Models tab** shows every contextual/template-derived model for the bank at once. The Contextual data panel filters that same information to a single entity and mixes in plain and derived models. That tab now also supports scope filters (**All / Empty / Failed**) and search, which mirrors the filtering behavior in the Contextual data panel.
 - **Mental Models (main page)** is where you create and edit plain and derived models; their content flows here.
 - **Workspace → Preview / View tabs** is where you land when you click or open a model from this panel.
 - **Curated pages** let you copy content from previewed models into a composed page.

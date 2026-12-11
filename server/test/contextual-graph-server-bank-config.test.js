@@ -5,40 +5,48 @@ import { resolveRestrictions, DEFAULT_AUTO_RESTRICTIONS } from '../src/services/
 test('resolveRestrictions', async (t) => {
   await t.test('auto bank without deploy restriction deploys nothing by default', () => {
     const result = resolveRestrictions({ mode: 'auto', restriction: {} });
-    assert.deepEqual(result.deploy.allowed_model_types, []);
+    assert.deepEqual(result.deploy.allowed_models, []);
     assert.equal(result.deploy.max_models_per_run, DEFAULT_AUTO_RESTRICTIONS.deploy.max_models_per_run);
   });
 
-  await t.test('auto bank with explicit empty allowed_model_types deploys nothing', () => {
+  await t.test('auto bank with explicit empty allowed_models deploys nothing', () => {
     const result = resolveRestrictions({
       mode: 'auto',
-      restriction: { deploy: { allowed_model_types: [] } },
+      restriction: { deploy: { allowed_models: [] } },
     });
-    assert.deepEqual(result.deploy.allowed_model_types, []);
+    assert.deepEqual(result.deploy.allowed_models, []);
     assert.equal(result.deploy.max_models_per_run, DEFAULT_AUTO_RESTRICTIONS.deploy.max_models_per_run);
   });
 
-  await t.test('auto bank with explicit allowed_model_types deploys only those types', () => {
+  await t.test('auto bank with explicit allowed_models deploys only those models', () => {
     const result = resolveRestrictions({
       mode: 'auto',
-      restriction: { deploy: { allowed_model_types: ['discover'] } },
+      restriction: { deploy: { allowed_models: ['entity-summary-{entity-id}'] } },
     });
-    assert.deepEqual(result.deploy.allowed_model_types, ['discover']);
+    assert.deepEqual(result.deploy.allowed_models, ['entity-summary-{entity-id}']);
   });
 
   await t.test('manual bank without restriction gets empty restrictions', () => {
     const result = resolveRestrictions({ mode: 'manual', restriction: {} });
-    assert.deepEqual(result.deploy.allowed_model_types, undefined);
+    assert.deepEqual(result.deploy.allowed_models, undefined);
     assert.deepEqual(result.import, {});
     assert.deepEqual(result.deploy, {});
   });
 
-  await t.test('manual bank with explicit allowed_model_types deploys only those types', () => {
+  await t.test('manual bank with explicit allowed_models deploys only those models', () => {
     const result = resolveRestrictions({
       mode: 'manual',
-      restriction: { deploy: { allowed_model_types: ['entity-summary'] } },
+      restriction: { deploy: { allowed_models: ['entity-summary-{entity-id}'] } },
     });
-    assert.deepEqual(result.deploy.allowed_model_types, ['entity-summary']);
+    assert.deepEqual(result.deploy.allowed_models, ['entity-summary-{entity-id}']);
+  });
+
+  await t.test('legacy allowed_model_types is normalized to allowed_models', () => {
+    const result = resolveRestrictions({
+      mode: 'manual',
+      restriction: { deploy: { allowed_model_types: ['sys_entity_summary'] } },
+    });
+    assert.deepEqual(result.deploy.allowed_models, ['sys_entity_summary']);
   });
 
   await t.test('import restrictions merge over defaults', () => {

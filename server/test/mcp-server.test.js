@@ -2,6 +2,8 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { mcpHandler, mcpManageHandler, createQueryMcpServer, createManageMcpServer } from '../src/mcp/server.js';
+import { MERMAID_DIAGRAM_TYPES } from '@architxt/aql';
+import { loadFragment } from '../src/prompts/fragment-loader.js';
 import { db } from '../src/db/connection.js';
 import { upsertNode, upsertEdge } from '../src/db/crud/contextual-graph.js';
 
@@ -9,6 +11,8 @@ import { upsertNode, upsertEdge } from '../src/db/crud/contextual-graph.js';
 let stubHindsight;
 let stubPort;
 let stubServerId;
+let lastSearchQ = null;
+let lastSearchLimit = null;
 before(async () => {
   stubHindsight = http.createServer((req, res) => {
     let body = '';
@@ -23,6 +27,36 @@ before(async () => {
           ],
           source_facts: { 'mem-aaa': { id: 'mem-aaa', text: 'SHOULD-NOT-APPEAR fact text', document_id: 'doc-1' } },
         }));
+        return;
+      }
+      if (req.url.includes('/mental-models/search')) {
+        const url = new URL(req.url, 'http://stub');
+        lastSearchQ = url.searchParams.get('q');
+        lastSearchLimit = url.searchParams.get('limit');
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          total: 2,
+          results: [
+            { id: 'mm-refund-policy', name: 'Refund Policy', source_query: 'What is the refund policy?', snippet: 'Refunds are issued within 30 days…', score: 0.91, updated_at: '2026-12-10T00:00:00Z' },
+            { id: 'mm-logistics', name: 'Acme Logistics account', source_query: null, snippet: 'Shipping via Acme…', score: 0.42, updated_at: null },
+          ],
+        }));
+        return;
+      }
+      const mmMatch = req.url.match(/\/mental-models\/([^/?]+)/);
+      if (mmMatch) {
+        const extId = decodeURIComponent(mmMatch[1]);
+        const known = {
+          'mm-refund-policy': { id: extId, name: 'Refund Policy', source_query: 'What is the refund policy?', tags: ['policy'], created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-10T00:00:00Z' },
+          'mm-logistics': { id: extId, name: 'Acme Logistics account', source_query: null, tags: [], created_at: '2026-12-02T00:00:00Z', updated_at: null },
+        };
+        if (known[extId]) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(known[extId]));
+        } else {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'not found' }));
+        }
         return;
       }
       res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -87,7 +121,7 @@ describe('MCP stateless endpoints', () => {
     assert.equal(res.status, 200);
     const body = await res.json();
     const names = body.result.tools.map((t) => t.name).sort();
-    assert.deepEqual(names, ['add_curated_section', 'arrange_view', 'ask', 'create_session', 'delete_curated_section', 'delete_session', 'delete_view', 'delete_view_group', 'find_paths', 'get_chunk', 'get_context_artifact', 'get_entity_graph', 'get_memory', 'get_operation', 'list_banks', 'list_context_artifacts', 'list_edge_types', 'list_entity_types', 'list_operations', 'list_servers', 'list_sessions', 'list_synthesis_templates', 'list_view_groups', 'resolve_memory_evidence', 'save_curated_page', 'save_view', 'save_view_group', 'search_edges', 'search_entities', 'update_session', 'update_view', 'update_view_group']);
+    assert.deepEqual(names, ['add_curated_section', 'arrange_view', 'ask', 'ask_initial', 'common_links', 'create_session', 'delete_curated_section', 'delete_session', 'delete_view', 'delete_view_group', 'find_paths', 'get_chunk', 'get_context_artifact', 'get_entity_graph', 'get_memory', 'get_operation', 'graph_stats', 'list_banks', 'list_context_artifacts', 'list_edge_types', 'list_entities', 'list_entity_types', 'list_operations', 'list_servers', 'list_sessions', 'list_synthesis_templates', 'list_view_groups', 'resolve_memory_evidence', 'save_curated_page', 'save_view', 'save_view_group', 'search_content', 'search_edges', 'search_entities', 'update_session', 'update_view', 'update_view_group']);
   });
 
   it('manage endpoint lists only health + list_documents (hard split)', async () => {
@@ -112,11 +146,12 @@ describe('MCP stateless endpoints', () => {
   it('list_synthesis_templates returns template catalog with source queries', async () => {
     const body = await callTool('list_synthesis_templates');
     const payload = JSON.parse(body.result.content[0].text);
-    assert.ok(payload.count >= 4);
+    assert.ok(payload.count >= 3);
     assert.ok(Array.isArray(payload.templates));
     const roles = payload.templates.map((t) => t.role);
-    assert.ok(roles.includes('sys_entity_summary'));
-    assert.ok(roles.includes('sys_entity_capabilities'));
+    assert.ok(roles.includes('entity-summary-{entity-id}'));
+    assert.ok(roles.includes('entity-capabilities-{entity-id}'));
+    assert.ok(!roles.some((r) => String(r).startsWith('discover-')), 'discovery template is no longer seeded');
     const first = payload.templates[0];
     assert.ok(first.source_query && first.source_query.includes('#'));
     assert.ok('ext_id_pattern' in first && 'max_tokens' in first);
@@ -147,7 +182,7 @@ describe('MCP stateless endpoints', () => {
     upsertNode(db, 1, 'test-scope', 'sys:AAA-001', ['System'], { display_name: 'Alpha' });
     upsertNode(db, 1, 'test-scope', 'sys:BBB-001', ['System'], { display_name: 'Beta' });
     upsertEdge(db, 1, 'test-scope', 'e-aaa-bbb', 'sys:AAA-001', 'sys:BBB-001', 'sends', {
-      provenance: { source: 'contextual-graph', model_refs: [{ role: 'sys_edge_context', ext_id: 'edge-ctx-sys:AAA-001|sys:BBB-001', scope: { edge_id: 'e-aaa-bbb' } }] },
+      provenance: { source: 'contextual-graph', model_refs: [{ model_ext_id: 'edge-ctx-{source-id}|{target-id}', model_ext_id: 'edge-ctx-{source-id}|{target-id}', ext_id: 'edge-ctx-sys:AAA-001|sys:BBB-001', scope: { edge_id: 'e-aaa-bbb' } }] },
     });
     const { createMentalModel } = await import('../src/db/crud/mental-models.js');
     createMentalModel(db, { mm_ext_id: 'entity-summary-sys:AAA-001', mm_name: 'Summary Alpha', mm_is_template: 'false' });
@@ -283,6 +318,37 @@ describe('MCP stateless endpoints', () => {
     assert.ok(Array.isArray(payload.entities));
   });
 
+  it('list_entities enumerates nodes with entity_type filter, query filter, and paging', async () => {
+    upsertNode(db, 1, 'test-list-entities', 'a-svc:SVC-AAA', ['a-svc'], { display_name: 'Billing API', aliases: ['billing'] });
+    upsertNode(db, 1, 'test-list-entities', 'a-svc:SVC-BBB', ['a-svc'], { display_name: 'Ledger API' });
+    upsertNode(db, 1, 'test-list-entities', 'a-com:COM-CCC', ['a-com'], { display_name: 'AcmeCore' });
+
+    // no filters: all three, with total for paging
+    let body = await callTool('list_entities', { server_id: 1, bank_id: 'test-list-entities' });
+    let payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.total, 3);
+    assert.equal(payload.count, 3);
+
+    // entity_type filter
+    body = await callTool('list_entities', { entity_type: 'a-svc', server_id: 1, bank_id: 'test-list-entities' });
+    payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.total, 2);
+    assert.ok(payload.entities.every((e) => e.labels.includes('a-svc')));
+
+    // query filter matches aliases (OR tokens)
+    body = await callTool('list_entities', { query: 'billing', server_id: 1, bank_id: 'test-list-entities' });
+    payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.total, 1);
+    assert.equal(payload.entities[0].id, 'a-svc:SVC-AAA');
+
+    // paging: limit 1 + offset 1 returns second page of the unfiltered set
+    body = await callTool('list_entities', { limit: 1, offset: 1, server_id: 1, bank_id: 'test-list-entities' });
+    payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.count, 1);
+    assert.equal(payload.total, 3);
+    assert.equal(payload.offset, 1);
+  });
+
   it('search_entities matches any query token (OR) incl. aliases, case-insensitive', async () => {
     // Seed two nodes under a test bank on the seeded server (id 1): one with
     // an alias, one only by label.
@@ -326,7 +392,7 @@ describe('MCP stateless endpoints', () => {
     assert.equal(payload.matched_types, undefined);
   });
 
-  it('search_entities true zero-hit carries a concept-question hint steering to shallow ask, not deep', async () => {
+  it('search_entities true zero-hit carries a concept-question hint steering to ask_initial, not deep ask', async () => {
     const body = await callTool('search_entities', { query: 'service element', server_id: 1, bank_id: 'test-type-fallback' });
     const payload = JSON.parse(body.result.content[0].text);
     // 'service element' matches the a-svc type description → typed fallback, not the concept hint
@@ -335,8 +401,26 @@ describe('MCP stateless endpoints', () => {
     const payload2 = JSON.parse(body2.result.content[0].text);
     assert.equal(payload2.count, 0);
     assert.equal(payload2.matched_types, undefined);
-    assert.match(payload2.hint ?? '', /shallow/);
+    assert.match(payload2.hint ?? '', /ask_initial/);
     assert.match(payload2.hint ?? '', /concept/);
+  });
+
+  it('ask_initial returns a trimmed memory probe (table + aligned memories) from recall', async () => {
+    const body = await callTool('ask_initial', { question: 'what do we store about acmecore?', server_id: stubServerId, bank_id: 'main' });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.equal(body.result.isError, undefined);
+    assert.equal(payload.row_count, 2);
+    assert.deepEqual(payload.memories.map((m) => m.id), ['mem-aaa', 'mem-bbb']);
+    assert.ok(typeof payload.table === 'string' && payload.table.includes('full summary text'));
+    assert.match(payload.read_via_hint, /get_memory/);
+    assert.match(payload.note, /discovery probe/);
+    // pinned small: source-facts section must NOT be in the probe table
+    assert.ok(!payload.table.includes('fact text'));
+  });
+
+  it('ask_initial surfaces upstream errors as tool errors', async () => {
+    const body = await callTool('ask_initial', { question: 'x', server_id: 999999, bank_id: 'x' });
+    assert.equal(body.result.isError, true);
   });
 
   it('search_edges matches edge label/type/endpoint by OR tokens, case-insensitive', async () => {
@@ -384,7 +468,7 @@ describe('MCP stateless endpoints', () => {
     upsertEdge(db, 1, 'test-edge-search', 'e-3', 'sys:PAY-001', 'sys:WEB-003', 'syncs', {
       label: 'Sync webhook receipts',
       evidence: ['mem-1'],
-      provenance: { model_refs: [{ role: 'sys_edge_context', ext_id: 'edge-ctx-e-3', content_hash: 'h', attached_at: '2026-01-01' }] },
+      provenance: { model_refs: [{ model_ext_id: 'edge-ctx-{source-id}|{target-id}', model_ext_id: 'edge-ctx-{source-id}|{target-id}', ext_id: 'edge-ctx-e-3', content_hash: 'h', attached_at: '2026-01-01' }] },
     });
     body = await callTool('search_edges', { query: 'receipts', server_id: 1, bank_id: 'test-edge-search', detail: 'full' });
     payload = JSON.parse(body.result.content[0].text);
@@ -396,13 +480,13 @@ describe('MCP stateless endpoints', () => {
   it('get_entity_graph trims node/edge properties (no bulk provenance, no edge detail prose; keeps enriched synthesis pointers + evidence)', async () => {
     upsertNode(db, 1, 'test-trim', 'sys:TRM-001', ['System'], {
       display_name: 'Trim Me', aliases: ['trimmer'],
-      provenance: { source: 'hindsight', model_refs: [{ role: 'sys_entity_summary', ext_id: 'entity-summary-sys:TRM-001', content_hash: 'abc', attached_at: '2026-01-01' }] },
+      provenance: { source: 'hindsight', model_refs: [{ model_ext_id: 'entity-summary-{entity-id}', model_ext_id: 'entity-summary-{entity-id}', ext_id: 'entity-summary-sys:TRM-001', content_hash: 'abc', attached_at: '2026-01-01' }] },
       internal_bulk: 'should-not-appear',
     });
     upsertNode(db, 1, 'test-trim', 'sys:TRM-002', ['System'], { display_name: 'Target' });
     upsertEdge(db, 1, 'test-trim', 'e-trm', 'sys:TRM-001', 'sys:TRM-002', 'sends', {
       label: 'flow label', protocol: 'HTTPS', detail: 'LONG PROSE SHOULD BE DROPPED ' + 'x'.repeat(500),
-      evidence: ['mem-1'], provenance: { source: 'contextual-graph', model_refs: [{ role: 'sys_edge_context', ext_id: 'edge-ctx-sys:TRM-001|sys:TRM-002', content_hash: 'zzz' }] },
+      evidence: ['mem-1'], provenance: { source: 'contextual-graph', model_refs: [{ model_ext_id: 'edge-ctx-{source-id}|{target-id}', model_ext_id: 'edge-ctx-{source-id}|{target-id}', ext_id: 'edge-ctx-sys:TRM-001|sys:TRM-002', content_hash: 'zzz' }] },
     });
     const body = await callTool('get_entity_graph', { entity: 'trim me', server_id: 1, bank_id: 'test-trim', depth: 1, detail: 'with_graph', limit: 10 });
     const text = body.result.content[0].text;
@@ -410,7 +494,7 @@ describe('MCP stateless endpoints', () => {
     assert.ok(p.count >= 1);
     const node = p.nodes.find((n) => n.id === 'sys:TRM-001');
     assert.deepEqual(node.properties.synthesis.map((s) => s.ext_id), ['entity-summary-sys:TRM-001']);
-    assert.equal(node.properties.synthesis[0].role, 'sys_entity_summary');
+    assert.equal(node.properties.synthesis[0].model_ext_id, 'entity-summary-{entity-id}');
     assert.ok(node.properties.synthesis[0].description, 'synthesis pointer carries template description');
     assert.ok(!('provenance' in node.properties));
     assert.ok(!('internal_bulk' in node.properties));
@@ -421,7 +505,7 @@ describe('MCP stateless endpoints', () => {
     assert.equal(edge.properties.protocol, 'HTTPS');
     assert.deepEqual(edge.properties.evidence, ['mem-1']);
     assert.deepEqual(edge.properties.synthesis.map((s) => s.ext_id), ['edge-ctx-sys:TRM-001|sys:TRM-002']);
-    assert.equal(edge.properties.synthesis[0].role, 'sys_edge_context');
+    assert.equal(edge.properties.synthesis[0].model_ext_id, 'edge-ctx-{source-id}|{target-id}');
     assert.ok(!('detail' in edge.properties), 'long prose dropped');
     assert.ok(!('provenance' in edge.properties), 'bulk provenance dropped');
     assert.ok(!text.includes('LONG PROSE'), 'prose must not appear anywhere in the payload');
@@ -466,14 +550,87 @@ describe('MCP stateless endpoints', () => {
     upsertNode(db, 1, 'test-paths', 'sys:P-002', ['System'], { display_name: 'P2' });
     upsertEdge(db, 1, 'test-paths', 'e-p12', 'sys:P-001', 'sys:P-002', 'sends', {
       label: 'l', evidence: ['m1'],
-      provenance: { source: 'contextual-graph', model_refs: [{ role: 'sys_edge_context', ext_id: 'edge-ctx-sys:P-001|sys:P-002' }] },
+      provenance: { source: 'contextual-graph', model_refs: [{ model_ext_id: 'edge-ctx-{source-id}|{target-id}', model_ext_id: 'edge-ctx-{source-id}|{target-id}', ext_id: 'edge-ctx-sys:P-001|sys:P-002' }] },
     });
     const body = await callTool('find_paths', { from: 'P1', to: 'P2', server_id: 1, bank_id: 'test-paths' });
     const p = JSON.parse(body.result.content[0].text);
     assert.equal(p.count, 1);
     assert.deepEqual(p.paths[0].hops[0].synthesis.map((s) => s.ext_id), ['edge-ctx-sys:P-001|sys:P-002']);
-    assert.equal(p.paths[0].hops[0].synthesis[0].role, 'sys_edge_context');
+    assert.equal(p.paths[0].hops[0].synthesis[0].model_ext_id, 'edge-ctx-{source-id}|{target-id}');
     assert.deepEqual(p.paths[0].hops[0].evidence, ['m1']);
+  });
+
+  it('find_paths mode=longest returns the longest simple path first; direction=any traverses against arrows', async () => {
+    // A -> B -> D (2 hops) and A -> C -> E -> D (3 hops); D -> A (reverse edge)
+    upsertNode(db, 1, 'test-paths-long', 'sys:A-001', ['System'], { display_name: 'A' });
+    upsertNode(db, 1, 'test-paths-long', 'sys:B-001', ['System'], { display_name: 'B' });
+    upsertNode(db, 1, 'test-paths-long', 'sys:C-001', ['System'], { display_name: 'C' });
+    upsertNode(db, 1, 'test-paths-long', 'sys:D-001', ['System'], { display_name: 'D' });
+    upsertNode(db, 1, 'test-paths-long', 'sys:E-001', ['System'], { display_name: 'E' });
+    upsertEdge(db, 1, 'test-paths-long', 'e-ab', 'sys:A-001', 'sys:B-001', 'sends', {});
+    upsertEdge(db, 1, 'test-paths-long', 'e-bd', 'sys:B-001', 'sys:D-001', 'sends', {});
+    upsertEdge(db, 1, 'test-paths-long', 'e-ac', 'sys:A-001', 'sys:C-001', 'sends', {});
+    upsertEdge(db, 1, 'test-paths-long', 'e-ce', 'sys:C-001', 'sys:E-001', 'sends', {});
+    upsertEdge(db, 1, 'test-paths-long', 'e-ed', 'sys:E-001', 'sys:D-001', 'sends', {});
+    upsertEdge(db, 1, 'test-paths-long', 'e-da', 'sys:D-001', 'sys:A-001', 'sends', {});
+
+    const longest = await callTool('find_paths', { from: 'A', to: 'D', mode: 'longest', max_depth: 4, max_paths: 10, server_id: 1, bank_id: 'test-paths-long' });
+    const lp = JSON.parse(longest.result.content[0].text);
+    assert.equal(lp.mode, 'longest');
+    assert.ok(lp.count >= 1);
+    assert.equal(lp.paths[0].length, 3);
+    assert.deepEqual(lp.paths[0].hops.map((h) => h.edge_id), ['e-ac', 'e-ce', 'e-ed']);
+
+    // direction=any uses the reversed D->A edge: from A to D, "any" allows A->D via reversed e-da? e-da is D->A, reversed means A->D directly
+    const anyDir = await callTool('find_paths', { from: 'A', to: 'D', direction: 'any', max_depth: 4, max_paths: 10, server_id: 1, bank_id: 'test-paths-long' });
+    const ap = JSON.parse(anyDir.result.content[0].text);
+    assert.ok(ap.paths.some((p) => p.length === 1 && p.hops[0].edge_id === 'e-da'), 'direction=any should find the 1-hop reversed e-da');
+
+    // default shortest stays cheapest-first
+    const shortest = await callTool('find_paths', { from: 'A', to: 'D', server_id: 1, bank_id: 'test-paths-long' });
+    const sp = JSON.parse(shortest.result.content[0].text);
+    assert.equal(sp.mode, 'shortest');
+    assert.equal(sp.paths[0].length, 2);
+  });
+
+  it('common_links returns shared neighbors between two entities', async () => {
+    // X -> M, Y -> M, X -> Z (Z not shared). NOTE: use id fragments — single-letter
+    // name fragments substring-match the "System" label of every node.
+    upsertNode(db, 1, 'test-common', 'sys:X-001', ['System'], { display_name: 'X' });
+    upsertNode(db, 1, 'test-common', 'sys:Y-001', ['System'], { display_name: 'Y' });
+    upsertNode(db, 1, 'test-common', 'sys:M-001', ['System'], { display_name: 'M' });
+    upsertNode(db, 1, 'test-common', 'sys:Z-001', ['System'], { display_name: 'Z' });
+    upsertEdge(db, 1, 'test-common', 'e-xm', 'sys:X-001', 'sys:M-001', 'sends', {});
+    upsertEdge(db, 1, 'test-common', 'e-ym', 'sys:Y-001', 'sys:M-001', 'sends', {});
+    upsertEdge(db, 1, 'test-common', 'e-xz', 'sys:X-001', 'sys:Z-001', 'sends', {});
+    const body = await callTool('common_links', { from: 'sys:X-001', to: 'sys:Y-001', server_id: 1, bank_id: 'test-common' });
+    const p = JSON.parse(body.result.content[0].text);
+    assert.equal(p.total_shared, 1);
+    assert.equal(p.shared[0].id, 'sys:M-001');
+    assert.equal(p.shared[0].name, 'M');
+  });
+
+  it('graph_stats ranks nodes by degree and breaks down by edge type; entity= gives one node', async () => {
+    upsertNode(db, 1, 'test-stats', 'sys:H-001', ['System'], { display_name: 'Hub' });
+    upsertNode(db, 1, 'test-stats', 'sys:L-001', ['System'], { display_name: 'Leaf1' });
+    upsertNode(db, 1, 'test-stats', 'sys:L-002', ['System'], { display_name: 'Leaf2' });
+    upsertEdge(db, 1, 'test-stats', 'e-h1', 'sys:H-001', 'sys:L-001', 'sends', {});
+    upsertEdge(db, 1, 'test-stats', 'e-h2', 'sys:H-001', 'sys:L-002', 'notifies', {});
+    upsertEdge(db, 1, 'test-stats', 'e-l1h', 'sys:L-001', 'sys:H-001', 'syncs', {});
+
+    const all = await callTool('graph_stats', { server_id: 1, bank_id: 'test-stats' });
+    const ap = JSON.parse(all.result.content[0].text);
+    assert.equal(ap.node_count, 3);
+    assert.equal(ap.edge_count, 3);
+    assert.equal(ap.top_by_degree[0].id, 'sys:H-001');
+    assert.equal(ap.top_by_degree[0].out_degree, 2);
+    assert.equal(ap.top_by_degree[0].in_degree, 1);
+    assert.deepEqual(ap.top_by_degree[0].by_type, { sends: 1, notifies: 1, syncs: 1 });
+
+    const one = await callTool('graph_stats', { entity: 'Hub', server_id: 1, bank_id: 'test-stats' });
+    const op = JSON.parse(one.result.content[0].text);
+    assert.equal(op.nodes.length, 1);
+    assert.equal(op.nodes[0].total_degree, 3);
   });
 
   it('get_entity_graph queries the local graph and returns empty + hint for unknown entity', async () => {
@@ -533,12 +690,73 @@ describe('MCP stateless endpoints', () => {
     assert.deepEqual(kinds, sorted);
   });
 
+  it('search_content runs the Hindsight hybrid mental-model search with the given free-text query', async () => {
+    const body = await callTool('search_content', {
+      query: 'refund policy', limit: 5, server_id: stubServerId, bank_id: 'test-search-content',
+    });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.equal(lastSearchQ, 'refund policy');
+    assert.equal(lastSearchLimit, '5');
+    assert.equal(payload.count, 2);
+    assert.equal(payload.total, 2);
+    const refund = payload.results.find((r) => r.id === 'mm-refund-policy');
+    assert.equal(refund.score, 0.91);
+    assert.match(payload.converge_via_hint, /list_context_artifacts models=/);
+  });
+
+  it('search_content surfaces upstream errors as tool errors', async () => {
+    const body = await callTool('search_content', { query: 'x', server_id: 999999, bank_id: 'x' });
+    assert.equal(body.result.isError, true);
+  });
+
+  it('list_context_artifacts models= merges bank-side mental models as hindsight synthesis rows', async () => {
+    const body = await callTool('list_context_artifacts', {
+      server_id: stubServerId, bank_id: 'test-models-merge', kinds: ['synthesis'],
+      models: ['mm-refund-policy', 'mm-logistics'],
+    });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.deepEqual(payload.models, { requested: 2, merged: 2 });
+    const hits = payload.artifacts.filter((a) => a.content_location === 'hindsight');
+    assert.equal(hits.length, 2);
+    assert.ok(hits.every((a) => a.kind === 'synthesis' && a.scope === null && a.read_via?.startsWith('get_context_artifact artifact_id=')));
+    assert.ok(hits.some((a) => a.id === 'mm-refund-policy' && a.tags.includes('policy')));
+  });
+
+  it('list_context_artifacts models= with scope filter drops bank-side rows (scope=null never matches)', async () => {
+    const body = await callTool('list_context_artifacts', {
+      server_id: stubServerId, bank_id: 'test-models-merge', kinds: ['synthesis'], scope: 'node', models: ['mm-refund-policy'],
+    });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.ok(payload.artifacts.every((a) => a.content_location !== 'hindsight'));
+    assert.equal(payload.models.merged, 1); // fetched, but filtered out by scope
+  });
+
+  it('list_context_artifacts without models= is purely local (no search/merge block)', async () => {
+    const before = lastSearchQ;
+    const body = await callTool('list_context_artifacts', { server_id: stubServerId, bank_id: 'test-models-merge', kinds: ['synthesis'] });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.equal(payload.models, undefined);
+    assert.ok(payload.artifacts.every((a) => a.content_location !== 'hindsight'));
+    assert.equal(lastSearchQ, before); // no bank search call made
+  });
+
+  it('list_context_artifacts models= with an unknown id reports models.error but does not fail', async () => {
+    const body = await callTool('list_context_artifacts', {
+      server_id: stubServerId, bank_id: 'test-models-merge', kinds: ['synthesis'], models: ['mm-nope', 'mm-logistics'],
+    });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.equal(body.result.isError, undefined);
+    assert.equal(payload.models.merged, 1);
+    assert.ok(typeof payload.models.error === 'string');
+    assert.ok(payload.artifacts.some((a) => a.id === 'mm-logistics' && a.content_location === 'hindsight'));
+  });
+
   it('list_context_artifacts matches syntheses via node provenance.model_refs, not just ext_id pattern', async () => {
     // regression: derived syntheses are linked via properties.provenance.model_refs[].ext_id;
     // an ext_id that does NOT follow the entity-summary-{id} pattern must still match
     upsertNode(db, 1, 'test-artifacts', 'a-com:COM-AAS', ['Application Component'], {
       display_name: 'Widget Service',
-      provenance: { source: 'contextual-graph', model_refs: [{ role: 'sys_entity_summary', ext_id: 'custom-summary-777', scope: 'node' }] },
+      provenance: { source: 'contextual-graph', model_refs: [{ model_ext_id: 'entity-summary-{entity-id}', model_ext_id: 'entity-summary-{entity-id}', ext_id: 'custom-summary-777', scope: 'node' }] },
     });
     const { createMentalModel } = await import('../src/db/crud/mental-models.js');
     createMentalModel(db, { mm_ext_id: 'custom-summary-777', mm_name: 'Entity summary: Widget Service', mm_is_template: 'false' });
@@ -557,7 +775,7 @@ describe('MCP stateless endpoints', () => {
     // graph node's provenance.model_refs.
     upsertNode(db, 1, 'test-artifacts', 'a-com:COM-AAT', ['Application Component'], {
       display_name: 'Hindsight Only',
-      provenance: { source: 'hindsight', model_refs: [{ role: 'sys_entity_summary', ext_id: 'entity-summary-a-com:COM-AAT', scope: { node_id: 'a-com:COM-AAT' } }] },
+      provenance: { source: 'hindsight', model_refs: [{ model_ext_id: 'entity-summary-{entity-id}', model_ext_id: 'entity-summary-{entity-id}', ext_id: 'entity-summary-a-com:COM-AAT', scope: { node_id: 'a-com:COM-AAT' } }] },
     });
     const body = await callTool('list_context_artifacts', { entities: ['hindsight only'], server_id: 1, bank_id: 'test-artifacts', kinds: ['synthesis'] });
     const payload = JSON.parse(body.result.content[0].text);
@@ -572,7 +790,7 @@ describe('MCP stateless endpoints', () => {
     upsertNode(db, 1, 'test-artifacts', 'a-com:COM-AAU', ['Application Component'], { display_name: 'Edge Target' });
     upsertNode(db, 1, 'test-artifacts', 'svc:SVC-AAO', ['Service'], { display_name: 'Other Service' });
     upsertEdge(db, 1, 'test-artifacts', 'e-com999-svc999', 'a-com:COM-AAU', 'svc:SVC-AAO', 'sends', {
-      provenance: { source: 'contextual-graph', model_refs: [{ role: 'sys_edge_context', ext_id: 'edge-ctx-a-com:COM-AAU|svc:SVC-AAO', scope: { edge_id: 'e-com999-svc999' } }] },
+      provenance: { source: 'contextual-graph', model_refs: [{ model_ext_id: 'edge-ctx-{source-id}|{target-id}', model_ext_id: 'edge-ctx-{source-id}|{target-id}', ext_id: 'edge-ctx-a-com:COM-AAU|svc:SVC-AAO', scope: { edge_id: 'e-com999-svc999' } }] },
     });
     const body = await callTool('list_context_artifacts', { entities: ['edge target'], server_id: 1, bank_id: 'test-artifacts', kinds: ['synthesis'] });
     const payload = JSON.parse(body.result.content[0].text);
@@ -737,5 +955,26 @@ describe('MCP stateless endpoints', () => {
     const text = body.result.contents[0].text;
     assert.match(text, /#graph/);
     assert.match(text, /\[\[Label \(type:id\)\]\]/);
+  });
+
+  it('lists the mermaid syntax index and one resource per diagram type', async () => {
+    const res = await mcpHandler.fetch(mcpRequest('resources/list'));
+    const body = await res.json();
+    const uris = (body.result.resources ?? []).map((r) => r.uri);
+    assert.ok(uris.includes('architxt://mermaid'));
+    for (const type of MERMAID_DIAGRAM_TYPES) {
+      assert.ok(uris.includes(`architxt://mermaid/${type}`), `missing architxt://mermaid/${type}`);
+    }
+  });
+
+  it('serves per-type mermaid syntax identical to the shared prompt fragment', async () => {
+    const res = await mcpHandler.fetch(mcpRequest('resources/read', { uri: 'architxt://mermaid/sequenceDiagram' }));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    const text = body.result.contents[0].text;
+    const fragment = loadFragment('output-format-diagram-sequence.md');
+    assert.equal(text, fragment);
+    assert.match(text, /sequenceDiagram/);
+    assert.match(text, /A->>B: text/);
   });
 });

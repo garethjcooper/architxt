@@ -4,21 +4,17 @@ sidebar_position: 6
 
 # Bank graph settings
 
-Bank graph settings control which Hindsight banks architxt manages as contextual graphs, how often they sync, and what limits apply when importing and deploying models. You open them from the **Servers** page by clicking the **Banks** button on a server row.
+Bank graph settings control whether a Hindsight bank is managed as a contextual graph, how often it syncs, and what limits apply when importing and deploying mental models. You open them from the **Context Graph** page: select a server and bank, then click the **pencil** icon on the bank selector row. Destructive clean/clear actions live behind the **trash** icon on the same row.
 
-This page explains each setting and destructive action in the **Graph Banks** dialog so you can configure a bank safely and recover from a stale or over-generated graph.
+This page explains each setting and action so you can configure a bank safely and recover from a stale or over-generated graph.
 
-## Opening the Graph Banks dialog
+## Opening the bank settings
 
-1. Go to **Servers**.
-2. Find the Hindsight server that owns the bank.
-3. Click **Banks** in the rightmost column.
+1. Go to **Context Graph**.
+2. Choose the Hindsight **server** and **bank** you want to configure.
+3. Click the **pencil** icon on the bank selector row to open the settings dialog for that bank. The **trash** icon opens the destructive actions dialog.
 
-The dialog lists every bank on that server. Each bank can be enabled or disabled for contextual-graph management. Only enabled banks appear in the **Context Graph** page selectors.
-
-## Enabling a bank
-
-Use the checkbox on each bank row to include it in contextual-graph management. Disabling a bank removes it from the Context Graph selectors but does **not** delete any data.
+Each bank can be enabled or disabled for contextual-graph management. Only enabled banks run the sync pipeline and appear fully managed in the Context Graph page.
 
 ## Mode
 
@@ -26,7 +22,7 @@ Each enabled bank runs in one of two modes.
 
 | Mode | What it does |
 |---|---|
-| **Manual** | The bank appears in Context Graph, but nothing happens automatically. You run sync jobs by clicking **Run sync job** in the Context Manager. |
+| **Manual** | The bank appears in Context Graph, but nothing happens automatically. You run sync jobs by clicking **Run sync job** in the Context Graph page. |
 | **Auto** | A background sync job runs repeatedly on the configured refresh interval. Requires the sync daemon to be running. |
 
 Switching to **Auto** also reveals the **Interval** field.
@@ -62,16 +58,19 @@ Deploy limits cap what the sync job creates **on top of the local graph**.
 | Setting | What it controls |
 |---|---|
 | **Max models per run** | The maximum number of contextual mental models the sync job can deploy in one pass. This protects the bank from being flooded with generated models. |
-| **Model types** | Which contextual template roles the sync job is allowed to deploy. Checked roles run; unchecked roles are skipped. |
+| **Allowed models** | Which mental-model templates the sync job is allowed to deploy. Stored as a list of template `ext_id`s. |
 
-The available roles correspond to the seeded and custom contextual template roles. The four system roles are:
+### Allowed models and graph inclusion
+
+**Allowed models** is the bank's deploy scope, and it is also where graph patches are toggled: the same checkbox list is shown on the **Patches** tab of the Context Graph page (grouped into **Nodes** and **Edges** by derivation scope). Checked templates run; unchecked templates are skipped, and the **Remove disallowed models** stage of the next sync job deletes any patches created from a template that is no longer allowed.
+
+The list stores template **external IDs** (`ext_id`), not role names, so it works uniformly for the seeded system templates and for custom templates:
 
 - **Entity summary** (`sys_entity_summary`)
 - **Entity capabilities** (`sys_entity_capabilities`)
 - **Edge context** (`sys_edge_context`)
-- **Discovery / Seed** (`sys_discovery_context`)
 
-Custom roles you create on **Template Roles** also appear here.
+plus any custom templates you have created. Legacy bank configs that stored role slugs in the old `allowed_model_types` field are translated to the matching system template ext_ids automatically, so existing configurations keep working after an upgrade.
 
 :::warning Auto with no restrictions
 If you enable **Auto** mode but leave both import and deploy limits empty, the dialog shows a caution warning. Auto-sync with no limits can create a large number of mental models quickly. Set at least **Top K nodes** and **Max models per run** before saving.
@@ -79,7 +78,7 @@ If you enable **Auto** mode but leave both import and deploy limits empty, the d
 
 ## Clean and clear actions
 
-The expanded bank row exposes several destructive operations. All of them ask for confirmation and show a toast with the result count. They do **not** affect source documents, entity types, or Hindsight bank settings unless explicitly stated.
+The destructive-actions dialog (trash icon on the bank selector row) exposes several operations. All of them ask for confirmation and show a toast with the result count. They do **not** affect source documents, entity types, or Hindsight bank settings unless explicitly stated.
 
 | Action | What it does |
 |---|---|
@@ -106,15 +105,15 @@ Click **Save Changes** to write the configuration back to the server record. The
 ## How bank graph settings fit into architxt
 
 ```text
-   Servers  ──►  Graph Banks dialog
-                    │
-                    ├── enable / disable banks
-                    ├── manual or auto sync mode
-                    ├── import and deploy limits
-                    └── clean / clear actions
-                          │
-                          ▼
-                   Context Graph  ◄──►  Hindsight bank
+   Context Graph page  ──►  bank selector row (pencil / trash)
+                              │
+                              ├── enable / disable the bank
+                              ├── manual or auto sync mode
+                              ├── import and deploy limits (allowed models)
+                              └── clean / clear actions
+                                    │
+                                    ▼
+                         Context Graph  ◄──►  Hindsight bank
 ```
 
-Bank graph settings are the control plane for contextual graphs. They decide which banks are managed, how aggressively they sync, and give you the tools to reset a bank's graph, views, or mental models when needed.
+Bank graph settings are the control plane for contextual graphs. They decide whether a bank is managed, how aggressively it syncs, which templates may generate patches, and give you the tools to reset a bank's graph, views, or mental models when needed.

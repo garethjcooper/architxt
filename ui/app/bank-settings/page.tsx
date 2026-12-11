@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 import { Pencil, Save, X, RotateCcw } from 'lucide-react';
 
 const EXTRACTION_MODES: BankSettings['retain_extraction_mode'][] = ['concise', 'verbose', 'custom', 'verbatim', 'chunks'];
+const OBSERVATION_SCOPES: BankSettings['default_observation_scopes'][] = ['per_tag', 'combined', 'all_combinations', 'shared'];
 
 const EMPTY_SETTINGS: BankSettings = {
   retain_mission: '',
@@ -22,6 +23,7 @@ const EMPTY_SETTINGS: BankSettings = {
   retain_extraction_mode: 'verbose',
   retain_chunk_size: 2000,
   entities_allow_free_form: false,
+  default_observation_scopes: 'per_tag',
   disposition: { empathy: 1, literalism: 4, skepticism: 1 },
 };
 
@@ -148,7 +150,7 @@ export default function BankSettingsPage() {
             </SectionCard>
 
             <SectionCard title="Extraction">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
                 <div className="space-y-2">
                   <Label className="text-xs font-medium text-foreground-subtle uppercase tracking-wide">
                     Retain Extraction Mode
@@ -209,6 +211,32 @@ export default function BankSettingsPage() {
                     </div>
                   ) : (
                     <span className="text-sm text-foreground-muted">{settings.entities_allow_free_form ? 'On' : 'Off'}</span>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="text-xs font-medium text-foreground-subtle uppercase tracking-wide">
+                    Default Observation Scopes
+                  </Label>
+                  {isEditing ? (
+                    <select
+                      value={draft.default_observation_scopes}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          default_observation_scopes: e.target.value as BankSettings['default_observation_scopes'],
+                        }))
+                      }
+                      className="h-8 w-full rounded-md border border-border-default bg-surface-card px-2.5 text-sm text-foreground-default focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none"
+                    >
+                      {OBSERVATION_SCOPES.map((scope) => (
+                        <option key={scope} value={scope}>
+                          {scope}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="text-sm text-foreground-muted">{settings.default_observation_scopes ?? 'per_tag'}</span>
                   )}
                 </div>
               </div>

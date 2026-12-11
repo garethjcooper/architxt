@@ -234,7 +234,7 @@ export function extractImages(doclingDoc) {
  * 
  * Not yet implemented - use sync for now
  */
-export async function convertDocumentAsync(fileBuffer, filename, options = {}) {
+export async function convertDocumentAsync(fileBuffer, filename, _options = {}) {
   throw new Error('Async conversion not yet implemented');
 }
 

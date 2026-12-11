@@ -9,17 +9,14 @@ import {
 import { pullDocument } from '../services/hindsight/pull.js';
 import { pushDocument } from '../services/hindsight/push.js';
 import {
-  listBanks,
-  getBank,
   listBankTags,
-  createBank,
-  deleteBank,
 } from '../services/hindsight/index.js';
 import { pushEntities, pushEntityTypes, pullEntities, pullEntityTypes } from '../services/hindsight/entities.js';
 import {
   listAllMentalModels as hindsightListAllMentalModels,
   deleteMentalModel,
   refreshMentalModel,
+  searchMentalModels,
 } from '../services/hindsight/mental-models.js';
 import { listDirectives as hindsightListDirectives } from '../services/hindsight/directives.js';
 import { pushDirective as pushHindsightDirective } from '../services/hindsight/push-directive.js';
@@ -47,11 +44,8 @@ import { getAllEntitiesWithTypes } from '../db/crud/entities.js';
 import { sendResponse } from '../utils/route-helpers.js';
 import {
   recall,
-  reflect,
   reflectWithBudgetFallback,
   getEntityGraph,
-  listMemories,
-  entityCooccurrence,
   dryRunExtract,
 } from '../services/hindsight/index.js';
 import { resolveMemoryEvidence } from '../services/hindsight/evidence.js';
@@ -61,17 +55,17 @@ import { getContextDescriptionById } from '../db/crud/contexts.js';
 import {
   listMentalModelsForDiff,
   getMentalModelWithRelations,
+  getMentalModelRowByExtId,
   deriveMentalModels,
   composeDerivedMentalModels,
   hasEntityPlaceholders,
+  isContextualScopeTemplate,
   DEFAULT_MAX_TOKENS,
   DEFAULT_REFRESH_MODE,
   DEFAULT_TAGS_MATCH_MODE,
   DEFAULT_BUDGET,
-  normaliseMaxTokens,
   parseFactTypes,
 } from '../db/crud/mental-models.js';
-import { isContextualGraphRole } from '../db/crud/template-roles.js';
 import { composeMentalModelPromptBatch } from '../prompts/template-service.js';
 import { listDirectivesForDiff } from '../db/crud/directives.js';
 import { extractModelRefsFromDb } from '../services/contextual-graph/refresh-patches.js';
@@ -82,32 +76,13 @@ import { getServer } from '../db/crud/servers.js';
 const logger = createLogger('hindsight-route');
 const router = Router();
 
-function deepEqual(a, b) {
-  if (a === b) return true;
-  if (a == null || b == null) return false;
-  const aKeys = Object.keys(a);
-  const bKeys = Object.keys(b);
-  if (aKeys.length !== bKeys.length) return false;
-  for (const key of aKeys) {
-    if (!bKeys.includes(key)) return false;
-    if (a[key] !== b[key]) return false;
-  }
-  return true;
-}
+// Divergence helpers shared with the push path (services/hindsight/document-divergence.js)
+import { isAbsent, metadataEquals, computeDocumentDivergence } from '../services/hindsight/document-divergence.js';
 
-function isAbsent(value) {
-  if (value == null) return true;
-  if (value === '') return true;
-  if (Array.isArray(value) && value.length === 0) return true;
-  if (typeof value === 'object' && Object.keys(value).length === 0) return true;
-  return false;
-}
+const OBSERVATION_SCOPES = ['per_tag', 'combined', 'all_combinations', 'shared'];
 
-/* ── Mental model comparison helpers ── */
-
-function normalizeCsv(value) {
-  if (value == null || value === '') return [];
-  return String(value).split(',').map((s) => s.trim()).filter(Boolean);
+function normalizeObservationScopes(value, fallback) {
+  return OBSERVATION_SCOPES.includes(value) ? value : fallback;
 }
 
 function arraySetEqual(a, b) {
@@ -140,7 +115,7 @@ const toApiMentalModelForDiff = (dbRow) => ({
   fact_types: parseFactTypes(dbRow.mm_fact_types) ?? ['observation'],
   tags_match_mode: dbRow.mm_tags_match_mode ?? DEFAULT_TAGS_MATCH_MODE,
   is_template: dbRow.mm_is_template === 'true',
-  template_role: dbRow.mm_template_role ?? null,
+  derivation_scope: dbRow.mm_derivation_scope || 'none',
   tags: dbRow.mm_tag_names || [],
   entities: (dbRow.mm_entities || []).map((e) => ({
     ...e,
@@ -184,7 +159,7 @@ async function composePlainMentalModels(db, rows) {
       tags_match_mode: r.mm_tags_match_mode ?? DEFAULT_TAGS_MATCH_MODE,
       tags: r.mm_tag_names || [],
       is_derived: false,
-      template_role: r.mm_template_role || null,
+      derivation_scope: r.mm_derivation_scope || 'none',
       response_schema: UNIFIED_RESPONSE_SCHEMA,
     }))
   );
@@ -195,17 +170,6 @@ async function composePlainMentalModels(db, rows) {
     }
   }
   return rows;
-}
-
-/**
- * Parse an ISO-like timestamp, treating bare strings (no timezone) as Zulu.
- * This handles legacy architxt timestamps that were stored without a Z suffix.
- */
-function parseTimestamp(ts) {
-  if (!ts || ts === '') return new Date(0);
-  const hasTz = /[Zz]|[+-]\d{2}:?\d{2}$/.test(ts);
-  const normalised = hasTz ? ts : ts + 'Z';
-  return new Date(normalised);
 }
 
 /**
@@ -237,7 +201,6 @@ function parseTimestamp(ts) {
  *         description: Hindsight server error
  */
 router.get('/diff', async (req, res) => {
-  const start = Date.now();
 
   const serverId = parseInt(req.query.server_id, 10);
   const bankId = req.query.bank_id;
@@ -280,6 +243,7 @@ router.get('/diff', async (req, res) => {
           ? hindConfig.retain_chunk_size
           : 2000,
         entities_allow_free_form: typeof hindConfig.entities_allow_free_form === 'boolean' ? hindConfig.entities_allow_free_form : arch.entities_allow_free_form,
+        default_observation_scopes: normalizeObservationScopes(hindConfig.default_observation_scopes, 'combined'),
         disposition: hindDisposition ?? arch.disposition,
       };
 
@@ -302,6 +266,7 @@ router.get('/diff', async (req, res) => {
         retain_extraction_mode_differs: normalizedArch.retain_extraction_mode !== hind.retain_extraction_mode,
         retain_chunk_size_differs: normalizedArch.retain_chunk_size !== hind.retain_chunk_size,
         entities_allow_free_form_differs: normalizedArch.entities_allow_free_form !== hind.entities_allow_free_form,
+        default_observation_scopes_differs: (normalizedArch.default_observation_scopes ?? 'per_tag') !== hind.default_observation_scopes,
         disposition_differs: dispositionDiffers,
       };
 
@@ -592,7 +557,7 @@ router.get('/diff', async (req, res) => {
       const derivedRows = [];
       for (const dbRow of templates) {
         const template = toApiMentalModelForDiff(dbRow);
-        const templateDerived = deriveMentalModels(template);
+        const templateDerived = deriveMentalModels(template, { db });
         derivedRows.push(...templateDerived);
       }
       const composedDerived = await composeDerivedMentalModels(db, derivedRows);
@@ -604,7 +569,11 @@ router.get('/diff', async (req, res) => {
         // The diff/push surface expects these fields on derived rows.
         derivedRows[i].response_schema = UNIFIED_RESPONSE_SCHEMA;
         derivedRows[i].is_derived = true;
-        derivedRows[i].is_contextual = !!derivedRows[i].template_role && isContextualGraphRole(derivedRows[i].template_role);
+        // Derived rows only exist from attachment rows. Node/edge scope means
+        // the contextual-graph sync owns this model, so it is contextual even
+        // though it has concrete attachments; scope-none derivations are
+        // standard (non-contextual) instances.
+        derivedRows[i].is_contextual = isContextualScopeTemplate(derivedRows[i]);
       }
 
       const composedPlain = await composePlainMentalModels(db, plainRows);
@@ -624,8 +593,10 @@ router.get('/diff', async (req, res) => {
         tags_match_mode: r.mm_tags_match_mode || DEFAULT_TAGS_MATCH_MODE,
         tags: r.mm_tag_names || [],
         is_derived: false,
-        template_role: r.mm_template_role || null,
-        is_contextual: !!r.mm_template_role && isContextualGraphRole(r.mm_template_role),
+        derivation_scope: r.mm_derivation_scope || 'none',
+        // Plain rows are graph-managed (contextual) exactly when their scope
+        // is node/edge — the contextual-graph sync owns those models.
+        is_contextual: isContextualScopeTemplate({ derivation_scope: r.mm_derivation_scope || 'none' }),
         composed_query: r.composed_query,
         response_schema: UNIFIED_RESPONSE_SCHEMA,
         ...(r.compose_error ? { compose_error: r.compose_error } : {}),
@@ -660,6 +631,10 @@ router.get('/diff', async (req, res) => {
       // contextual-graph service has provisioned for this server+bank. They are
       // not stored as plain/template rows, so without this step they appear in
       // "Only on Hindsight". Mark them so the UI can badge them as contextual.
+      // Each candidate is built from the ref's backing TEMPLATE row (via
+      // model_ext_id), substituting placeholders from the ref scope — never
+      // from attachment/join-table rows, since contextual instances are
+      // graph-owned and not individually editable.
       let contextualByExtId = new Map();
       try {
         const serverResult = getServer(db, serverId);
@@ -668,16 +643,77 @@ router.get('/diff', async (req, res) => {
         if (isManagedBank) {
           const refsByExtId = extractModelRefsFromDb(db, serverId, bankId);
           const specs = await deriveSpecsForRefs(db, serverId, bankId, refsByExtId);
-          const composeInputs = specs.map(({ spec }) => ({ role: spec.role, source_query: spec.source_query }));
+          const specsByExtId = new Map(specs.map(({ extId, spec }) => [extId, spec]));
+          const composeInputs = specs.map(({ spec }) => ({ model_ext_id: spec.model_ext_id, source_query: spec.source_query }));
           const composedResults = await composeMentalModelPromptBatch(db, composeInputs);
-          for (let i = 0; i < specs.length; i += 1) {
-            const { extId, spec } = specs[i];
+          let composeIdx = 0;
+          for (const extId of refsByExtId.keys()) {
+            let spec = specsByExtId.get(extId);
+            let composed = spec ? composedResults[composeIdx] : null;
+            if (spec) composeIdx += 1;
+
+            // Fallback: derive a spec straight from the ref's template row and
+            // scope when deriveSpecForRef could not (e.g. backing graph node
+            // missing). The template row is the source of truth for all
+            // settings — attachment rows only narrow coverage.
+            if (!spec) {
+              const ref = refsByExtId.get(extId)?.ref || {};
+              const templateRow = ref.model_ext_id ? getMentalModelRowByExtId(db, ref.model_ext_id) : null;
+              if (templateRow) {
+                const scope = ref.scope || {};
+                const values = scope.source_id
+                  ? {
+                      '{source-id}': scope.source_id,
+                      '{target-id}': scope.target_id,
+                      '{source-name}': scope.source_id,
+                      '{target-name}': scope.target_id,
+                    }
+                  : {
+                      '{entity-id}': scope.node_id || scope.seed_id,
+                      '{node-id}': scope.node_id || scope.seed_id,
+                      '{seed-id}': scope.seed_id || scope.node_id,
+                      '{entity-name}': scope.node_id || scope.seed_id,
+                      '{node-name}': scope.node_id || scope.seed_id,
+                      '{seed-name}': scope.seed_id || scope.node_id,
+                    };
+                const sub = (tpl) => (tpl || '')
+                  .replaceAll('{source-id}', values['{source-id}'] || '')
+                  .replaceAll('{source-name}', values['{source-name}'] || '')
+                  .replaceAll('{target-id}', values['{target-id}'] || '')
+                  .replaceAll('{target-name}', values['{target-name}'] || '')
+                  .replaceAll('{entity-id}', values['{entity-id}'] || '')
+                  .replaceAll('{entity-name}', values['{entity-name}'] || '')
+                  .replaceAll('{node-id}', values['{node-id}'] || '')
+                  .replaceAll('{node-name}', values['{node-name}'] || '')
+                  .replaceAll('{seed-id}', values['{seed-id}'] || '')
+                  .replaceAll('{seed-name}', values['{seed-name}'] || '');
+                spec = {
+                  model_ext_id: templateRow.mm_ext_id,
+                  ext_id: extId,
+                  name: sub(templateRow.mm_name) || extId,
+                  source_query: sub(templateRow.mm_source_query),
+                  scope,
+                  scopeType: scope.source_id ? 'edge' : (scope.node_id ? 'node' : (scope.seed_id ? 'seed' : null)),
+                  max_tokens: templateRow.mm_max_tokens ?? DEFAULT_MAX_TOKENS,
+                  budget: templateRow.mm_budget ?? DEFAULT_BUDGET,
+                  fact_types: parseFactTypes(templateRow.mm_fact_types) ?? ['observation'],
+                  refresh_mode: templateRow.mm_refresh_mode || DEFAULT_REFRESH_MODE,
+                  refresh_after_consolidation: normaliseBool(templateRow.mm_refresh_after_consolidation),
+                  exclude_all_mental_models: normaliseBool(templateRow.mm_exclude_all_mental_models),
+                  exclude_mental_model_list: templateRow.mm_exclude_mental_model_list,
+                  tags_match_mode: templateRow.mm_tags_match_mode || DEFAULT_TAGS_MATCH_MODE,
+                };
+                const [composedFallback] = await composeMentalModelPromptBatch(db, [
+                  { model_ext_id: spec.model_ext_id, source_query: spec.source_query },
+                ]);
+                composed = composedFallback;
+              }
+            }
             if (!extId || !spec) continue;
-            const composed = composedResults[i];
             if (!composed?.composed_query) {
               logger.warn('Failed to compose contextual mental model prompt for diff', {
                 extId,
-                role: spec.role,
+                model_ext_id: spec.model_ext_id,
                 error: composed?.compose_error,
               });
               continue;
@@ -701,7 +737,7 @@ router.get('/diff', async (req, res) => {
         contextualByExtId = new Map();
       }
 
-      for (const [extId, candidate] of contextualByExtId) {
+      for (const extId of contextualByExtId.keys()) {
         if (!allArchExtIds.has(extId)) {
           allArchExtIds.add(extId);
         }
@@ -967,7 +1003,7 @@ router.get('/diff', async (req, res) => {
     }
 
     // 2b. Fetch all architxt tags for fast comparison
-    const archResult = await getDocumentsForDiff(db);
+    await getDocumentsForDiff(db);
     const tagResult = await getAllDocumentTags(db);
     if (!tagResult.success) {
       return res.status(500).json({ error: tagResult.error, code: tagResult.code });
@@ -996,20 +1032,7 @@ router.get('/diff', async (req, res) => {
     const onlyArchitxt = [];
     const onlyHindsight = [];
 
-    function tagsMatch(archId, hindTags) {
-      const archTags = docTagsMap.get(archId) || new Set();
-      const hindTagSet = new Set(hindTags || []);
-      if (archTags.size !== hindTagSet.size) return false;
-      for (const tag of archTags) {
-        if (!hindTagSet.has(tag)) return false;
-      }
-      return true;
-    }
-
     function buildDivergence(arch, hind) {
-      const archHash = arch.content_hash || null;
-      const hindHash = hind.content_hash || null;
-
       // Use EXPANDED metadata (computed live values from document fields),
       // not raw seed placeholders, so divergence matches the compare endpoint.
       const docLike = {
@@ -1029,25 +1052,15 @@ router.get('/diff', async (req, res) => {
           }
         }
       }
-      const hindMeta = hind.document_metadata || {};
-      const metaDiffers = !((isAbsent(archMeta) && isAbsent(hindMeta)) || deepEqual(archMeta, hindMeta));
 
-      const archCtx = docContextMap.get(arch.id) || null;
-      const hindCtx = hind.retain_params?.context || null;
-      const ctxDiffers = !((isAbsent(archCtx) && isAbsent(hindCtx)) || archCtx === hindCtx);
-
-      const archDate = arch.timestamp || null;
-      const hindDate = hind.retain_params?.event_date || null;
-      const dateDiffers = !((isAbsent(archDate) && isAbsent(hindDate)) ||
-        (parseTimestamp(archDate).getTime() === parseTimestamp(hindDate).getTime()));
-
-      return {
-        content_differs: !(archHash && hindHash && archHash === hindHash),
-        tags_differs: !tagsMatch(arch.id, hind.tags),
-        metadata_differs: metaDiffers,
-        context_differs: ctxDiffers,
-        date_differs: dateDiffers,
-      };
+      // Shared divergence definition (also used by the push path)
+      return computeDocumentDivergence({
+        contentHash: arch.content_hash || null,
+        tags: [...(docTagsMap.get(arch.id) || new Set())],
+        metadata: archMeta,
+        context: docContextMap.get(arch.id) || null,
+        date: arch.timestamp || null,
+      }, hind);
     }
 
     for (const [extId, arch] of archMap) {
@@ -1216,6 +1229,7 @@ router.post('/push', async (req, res) => {
     }
     res.json({
       success: true,
+      mode: result.mode, // 'tags_patch' (no retain) or 'retain'
       operation_id: result.operationId,
       pop_id: result.popId,
     });
@@ -1626,7 +1640,7 @@ router.get('/compare', async (req, res) => {
         name: 'metadata',
         architxt: archMetadata,
         hindsight: hindMetadata,
-        same: deepEqual(archMetadata, hindMetadata),
+        same: metadataEquals(archMetadata, hindMetadata),
       },
       {
         name: 'context',
@@ -1957,6 +1971,7 @@ router.post('/bank-settings/push', async (req, res) => {
       retain_extraction_mode: arch.retain_extraction_mode,
       retain_chunk_size: arch.retain_chunk_size,
       entities_allow_free_form: arch.entities_allow_free_form,
+      default_observation_scopes: arch.default_observation_scopes ?? 'per_tag',
       disposition_empathy: arch.disposition.empathy,
       disposition_literalism: arch.disposition.literalism,
       disposition_skepticism: arch.disposition.skepticism,
@@ -2048,6 +2063,7 @@ router.post('/bank-settings/pull', async (req, res) => {
         ? hindConfig.retain_chunk_size
         : defaults.retain_chunk_size,
       entities_allow_free_form: typeof hindConfig.entities_allow_free_form === 'boolean' ? hindConfig.entities_allow_free_form : defaults.entities_allow_free_form,
+      default_observation_scopes: normalizeObservationScopes(hindConfig.default_observation_scopes, defaults.default_observation_scopes ?? 'per_tag'),
       disposition,
     };
 
@@ -2389,7 +2405,7 @@ router.post('/dry-run-extract', async (req, res) => {
   }
 
   // Strip routing fields so they don't leak upstream; pass Hindsight overrides through.
-  const { server_id, bank_id, ...hindsightBody } = req.body;
+  const { server_id: _server_id, bank_id: _bank_id, ...hindsightBody } = req.body;
 
   try {
     const result = await dryRunExtract(serverId, bankId, hindsightBody);
@@ -2701,7 +2717,7 @@ router.post('/mental-models/delete', async (req, res) => {
  *                       ext_id: { type: string, nullable: true }
  *                       name: { type: string, nullable: true }
  *                       is_template: { type: boolean }
- *                       template_role: { type: string, nullable: true }
+ *                       derivation_scope: { type: string, nullable: true }
  *                       derived:
  *                         type: array
  *                         items:
@@ -2752,7 +2768,7 @@ router.post('/mental-models/preview-delete', async (req, res) => {
           ext_id: null,
           name: null,
           is_template: false,
-          template_role: null,
+          derivation_scope: 'none',
           derived: [],
           present: false,
           missing_reason: 'Mental model not found in Architxt',
@@ -2785,7 +2801,7 @@ router.post('/mental-models/preview-delete', async (req, res) => {
           ext_id: template.ext_id,
           name: name && !hasEntityPlaceholders(name, '', '') ? name : (representative?.name || template.ext_id),
           is_template: true,
-          template_role: template.template_role || null,
+          derivation_scope: template.derivation_scope || 'none',
           derived,
           present: anyPresent,
           missing_reason: derived.length === 0 ? 'Template has no derived instances' : anyPresent ? null : 'No derived instances present on Hindsight',
@@ -2799,7 +2815,7 @@ router.post('/mental-models/preview-delete', async (req, res) => {
           ext_id: template.ext_id,
           name,
           is_template: false,
-          template_role: template.template_role || null,
+          derivation_scope: template.derivation_scope || 'none',
           derived: [],
           present,
           missing_reason: present ? null : 'Model not present on Hindsight',
@@ -2824,6 +2840,90 @@ router.post('/mental-models/preview-delete', async (req, res) => {
   } catch (err) {
     logger.error('Preview delete mental models route error', { serverId, bankId, error: err.message });
     sendResponse({ res, status: 500, error: err.message, code: 'INTERNAL_ERROR', logger, method: 'POST', path: '/hindsight/mental-models/preview-delete', duration: Date.now() - start });
+  }
+});
+
+/**
+ * @openapi
+ * /hindsight/mental-models/search:
+ *   get:
+ *     summary: Hybrid search over a Hindsight bank's mental models
+ *     description: |
+ *       Proxies Hindsight 1.3.2+ `GET /v1/default/banks/{bank_id}/mental-models/search`
+ *       (BM25 + vector, RRF-fused). Returns ranked hits
+ *       `{ results: [{ id, name, source_query, snippet, score, updated_at }], total }`.
+ *       The bank is scoped by both server_id and bank_id because bank_id is not globally unique.
+ *     tags: [Hindsight]
+ *     parameters:
+ *       - in: query
+ *         name: server_id
+ *         required: true
+ *         schema: { type: integer }
+ *       - in: query
+ *         name: bank_id
+ *         required: true
+ *         schema: { type: string }
+ *       - in: query
+ *         name: q
+ *         required: true
+ *         schema: { type: string, minLength: 1 }
+ *         description: Search query (keywords + meaning)
+ *       - in: query
+ *         name: limit
+ *         schema: { type: integer, minimum: 1 }
+ *         description: Max results (default 10; clamped to 50 max)
+ *       - in: query
+ *         name: tags
+ *         schema: { type: array, items: { type: string } }
+ *         description: Only return mental models carrying these tags (repeatable)
+ *       - in: query
+ *         name: tags_match
+ *         schema: { type: string, enum: [any, all, any_strict, all_strict, exact] }
+ *         description: How tags match (default 'any')
+ *       - in: query
+ *         name: tag_groups
+ *         schema: { type: string }
+ *         description: JSON-encoded compound tag filter (same shape as recall's tag_groups)
+ *     responses:
+ *       200:
+ *         description: Ranked mental-model search results
+ *       400:
+ *         description: Missing server_id, bank_id, or q
+ *       502:
+ *         description: Hindsight server error
+ */
+router.get('/mental-models/search', async (req, res) => {
+  const start = Date.now();
+  const serverId = parseInt(req.query.server_id, 10);
+  const bankId = req.query.bank_id;
+  const path = '/hindsight/mental-models/search';
+
+  if (!serverId || !bankId) {
+    sendResponse({ res, status: 400, error: 'server_id and bank_id are required', code: 'VALIDATION_ERROR', logger, method: 'GET', path, duration: Date.now() - start });
+    return;
+  }
+
+  const tags = req.query.tags === undefined
+    ? undefined
+    : (Array.isArray(req.query.tags) ? req.query.tags : [req.query.tags]);
+
+  try {
+    const result = await searchMentalModels(serverId, bankId, {
+      q: req.query.q,
+      limit: req.query.limit !== undefined ? parseInt(req.query.limit, 10) : undefined,
+      tags,
+      tags_match: req.query.tags_match,
+      tag_groups: req.query.tag_groups,
+    });
+    if (!result.success) {
+      const status = /q is required|tags|tags_match|tag_groups/.test(result.error || '') ? 400 : 502;
+      sendResponse({ res, status, error: result.error, code: status === 400 ? 'VALIDATION_ERROR' : 'REMOTE_ERROR', logger, method: 'GET', path, duration: Date.now() - start });
+      return;
+    }
+    sendResponse({ res, status: 200, data: { results: result.results, total: result.total }, logger, method: 'GET', path, duration: Date.now() - start });
+  } catch (err) {
+    logger.error('Mental-model search route error', { serverId, bankId, error: err.message });
+    sendResponse({ res, status: 500, error: err.message, code: 'INTERNAL_ERROR', logger, method: 'GET', path, duration: Date.now() - start });
   }
 });
 
@@ -3376,7 +3476,7 @@ router.get('/documents/:documentId', async (req, res) => {
 
     const document = result.document;
     if (excludeContent && document && typeof document === 'object') {
-      const { content, ...rest } = document;
+      const { content: _content, ...rest } = document;
       sendResponse({
         res,
         status: 200,

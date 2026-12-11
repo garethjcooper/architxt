@@ -169,7 +169,7 @@ export function CandidatesTab({
                             <div className="flex items-center gap-1 flex-wrap mt-0.5">
                               {node.modelRefs.map((ref, i) => (
                                 <Badge key={i} variant="outline" className="text-[9px] px-1 py-0 border-border-default text-foreground-subtle">
-                                  {getRoleScopeLabel(ref.role, roleMaps.roleScopeMap)}
+                                  {getRoleScopeLabel(ref.model_ext_id || ref.ext_id, roleMaps.roleScopeMap)}
                                 </Badge>
                               ))}
                             </div>
@@ -235,7 +235,7 @@ export function CandidatesTab({
                             <div className="flex items-center gap-1 flex-wrap mt-0.5">
                               {edge.modelRefs.map((ref, i) => (
                                 <Badge key={i} variant="outline" className="text-[9px] px-1 py-0 border-border-default text-foreground-subtle">
-                                  {getRoleScopeLabel(ref.role, roleMaps.roleScopeMap)}
+                                  {getRoleScopeLabel(ref.model_ext_id || ref.ext_id, roleMaps.roleScopeMap)}
                                 </Badge>
                               ))}
                             </div>

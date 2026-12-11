@@ -1,4 +1,4 @@
-import { BaseTraceParser, buildUnparsedRecord } from './base-parser.js';
+import { BaseTraceParser } from './base-parser.js';
 import { findTopLevelJsonRanges } from './json-scan.js';
 import { compileOptionalRegex } from '../regex-compile.js';
 import { createLogger } from '../../../utils/logger.js';

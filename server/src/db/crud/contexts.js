@@ -1,6 +1,6 @@
 import { createBaseCrud } from '../base.js';
 import { stmt } from '../../cache.js';
-import { requireString, requireField, dbExec } from '../../utils/db-helpers.js';
+import { requireString, dbExec } from '../../utils/db-helpers.js';
 
 const TABLE = 'contexts';
 const PK = 'ctxt_id';

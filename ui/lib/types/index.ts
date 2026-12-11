@@ -113,6 +113,8 @@ export interface ContextualGraphBankConfig {
     };
     deploy?: {
       max_models_per_run?: number;
+      allowed_models?: string[];
+      /** Legacy field name still present in stored configs; read-only. */
       allowed_model_types?: string[];
       include_node_ids?: string[];
       exclude_node_ids?: string[];
@@ -129,6 +131,7 @@ export interface BankSettings {
   retain_extraction_mode: 'concise' | 'verbose' | 'custom' | 'verbatim' | 'chunks';
   retain_chunk_size: number;
   entities_allow_free_form: boolean;
+  default_observation_scopes: 'per_tag' | 'combined' | 'all_combinations' | 'shared';
   disposition: {
     empathy: number;
     literalism: number;
@@ -301,11 +304,13 @@ export interface MentalModel {
   fact_types: string[] | null;
   tags_match_mode: 'all_strict' | 'any_strict' | 'all' | 'any' | 'exact';
   is_template: boolean;
-  template_role?: string | null;
+  derivation_scope?: 'node' | 'edge' | 'none' | null;
   is_system_template: boolean;
   is_contextual_graph_role?: boolean;
   tags: Tag[];
   entities: Entity[];
+  /** Exact (from, to) pairs attached to an edge-scope template. */
+  edge_pairs?: MentalModelEdgeEntityPair[];
   created_at: string;
   updated_at: string;
 }
@@ -328,6 +333,22 @@ export interface MentalModelEntityOverrides {
   refresh_after_consolidation?: boolean;
   exclude_all_mental_models?: boolean;
   max_tokens?: number;
+}
+
+/** Exact (from, to) entity pair attached to an edge-scope template. */
+export interface MentalModelEdgeEntityPair {
+  from_ent_id: number;
+  to_ent_id: number;
+  mm_ee_refresh_mode?: string | null;
+  mm_ee_refresh_after_consolidation?: number | null;
+  mm_ee_exclude_all_mental_models?: number | null;
+  mm_ee_max_tokens?: number | null;
+  from_entity_id?: string;
+  from_name?: string;
+  from_type_name?: string;
+  to_entity_id?: string;
+  to_name?: string;
+  to_type_name?: string;
 }
 
 export interface ViewNode {

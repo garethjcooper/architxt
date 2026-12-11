@@ -1,6 +1,6 @@
 import { createLogger } from '../../utils/logger.js';
 import { discoverMentalModelsByRoles } from '../../services/research/mental-model-discovery.js';
-import { getRoleScopeMap } from '../../db/crud/template-roles.js';
+import { getTemplateScopeMap } from '../../db/crud/mental-models.js';
 
 const logger = createLogger('agent-graph-merge-tool');
 
@@ -94,18 +94,18 @@ export async function buildMergedGraphForEntityRefs(db, serverId, bankId, entity
       return { success: true, data: { graph: { name: '', nodes: [], edges: [] } } };
     }
 
-    const scopeMap = getRoleScopeMap(db);
-    const edgeRoles = Array.from(scopeMap.entries())
+    const scopeMap = getTemplateScopeMap(db);
+    const edgeTemplateExtIds = Array.from(scopeMap.entries())
       .filter(([, scope]) => scope === 'edge')
-      .map(([roleId]) => roleId);
+      .map(([extId]) => extId);
 
-    if (edgeRoles.length === 0) {
+    if (edgeTemplateExtIds.length === 0) {
       return { success: true, data: { graph: { name: '', nodes: [], edges: [] } } };
     }
 
     const discoveryResult = await discoverMentalModelsByRoles(db, serverId, bankId, {
       entities: typePrefixedIds,
-      roles: edgeRoles,
+      roles: edgeTemplateExtIds,
       timeoutMs: 15000,
     });
 
@@ -114,8 +114,8 @@ export async function buildMergedGraphForEntityRefs(db, serverId, bankId, entity
     }
 
     const candidateGraphs = [];
-    for (const role of edgeRoles) {
-      const roleResult = discoveryResult.roles?.[role];
+    for (const templateExtId of edgeTemplateExtIds) {
+      const roleResult = discoveryResult.roles?.[templateExtId];
       const roleGraph = roleResult?.result?.graph;
       if (roleGraph && (roleGraph.nodes?.length > 0 || roleGraph.edges?.length > 0)) {
         candidateGraphs.push(roleGraph);

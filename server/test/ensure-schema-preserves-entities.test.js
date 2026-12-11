@@ -31,6 +31,7 @@ function seedOldSchema(db) {
       mm_exclude_mental_model_list TEXT,
       mm_tags_match_mode TEXT DEFAULT 'all_strict' CHECK (mm_tags_match_mode IN ('all_strict', 'any_strict', 'all', 'any', 'exact')),
       mm_is_template TEXT DEFAULT 'false',
+      mm_derivation_scope TEXT DEFAULT 'none',
       mm_max_tokens INTEGER DEFAULT 2048,
       mm_viewp_description TEXT,
       mm_viewp_meta JSON,
@@ -117,7 +118,6 @@ function seedOldSchema(db) {
   `);
 
   // Seed the built-in templates so ensureSchema has them for FK reference.
-  // Also include the contextual-graph templates that the migration expects.
   db.exec(`
     INSERT INTO prompt_templates
       (pt_name, pt_mode, pt_description, pt_body, pt_fragments, pt_variables, pt_is_builtin)
@@ -176,71 +176,76 @@ describe('ensureSchema preserves mental_model_entities across CHECK constraint r
   });
 });
 
-describe('ensureSchema backfills user template roles and validates contextual placeholders', () => {
-  it('does not auto-backfill legacy user templates to avoid violating the unique role constraint', () => {
-    const { db, file } = tempDb();
-    try {
-      seedOldSchema(db);
-
-      // Insert a legacy user template without a role.
-      db.prepare(`
-        INSERT INTO mental_models (mm_ext_id, mm_name, mm_source_query, mm_is_template, mm_returns)
-        VALUES ('user-template-{entity-id}', 'User Template {entity-name}', 'Query for {entity-type}', 'true', 'narrative')
-      `).run();
-
-      ensureSchema(db);
-
-      const row = db.prepare(`
-        SELECT mm_template_role, mm_ext_id FROM mental_models WHERE mm_ext_id = ?
-      `).get('user-template-{entity-id}');
-      assert.equal(row.mm_template_role, null);
-    } finally {
-      closeAndDelete({ db, file });
-    }
-  });
-
-  it('replaces legacy system template rows with canonical v36 rows', () => {
+describe('ensureSchema seeds canonical system templates and drops legacy role column', () => {
+  it('seeds the canonical system templates keyed by ext_id with derivation scope', () => {
     const { db, file } = tempDb();
     try {
       seedOldSchema(db);
       ensureSchema(db);
 
-      // The system templates should have their new reserved roles.
+      const cols = db.prepare('PRAGMA table_info(mental_models)').all().map((c) => c.name);
+      assert.ok(!cols.includes('mm_template_role'), 'mm_template_role column should be dropped');
+
       const rows = db.prepare(`
-        SELECT mm_ext_id, mm_template_role FROM mental_models WHERE mm_is_template = 'true'
+        SELECT mm_ext_id, mm_derivation_scope FROM mental_models WHERE mm_is_template = 'true'
       `).all();
       const summary = rows.find((r) => r.mm_ext_id === 'entity-summary-{entity-id}');
       assert.ok(summary);
-      assert.equal(summary.mm_template_role, 'sys_entity_summary');
+      assert.equal(summary.mm_derivation_scope, 'node');
+      const edge = rows.find((r) => r.mm_ext_id === 'edge-ctx-{source-id}|{target-id}');
+      assert.ok(edge);
+      assert.equal(edge.mm_derivation_scope, 'edge');
     } finally {
       closeAndDelete({ db, file });
     }
   });
 
-  it('replaces stale contextual-graph templates with the canonical ones', () => {
+  it('removes stale discovery seed templates instead of re-creating them', () => {
     const { db, file } = tempDb();
     try {
       seedOldSchema(db);
 
-      // Add the role column manually so we can seed a stale template before
-      // ensureSchema seeds the canonical templates and enforces uniqueness.
-      db.exec(`ALTER TABLE mental_models ADD COLUMN mm_template_role TEXT`);
-
-      // Insert a stale discover template that predates the deterministic ext_id.
-      // Use a legacy returns value that the old CHECK constraint allows.
+      // Insert a stale discover template that predates the deterministic ext_id,
+      // plus the canonical one (as an older deployed version would leave it).
       db.prepare(`
-        INSERT INTO mental_models (mm_ext_id, mm_name, mm_source_query, mm_is_template, mm_template_role, mm_returns, mm_dimension, mm_max_tokens)
-        VALUES ('discover-a-com:COM-AAA-{batch}', 'Old discover template', 'Old query', 'true', 'sys_discovery_context', 'narrative', 'sys_discovery_context', 4096)
+        INSERT INTO mental_models (mm_ext_id, mm_name, mm_source_query, mm_is_template, mm_derivation_scope, mm_returns, mm_dimension, mm_max_tokens)
+        VALUES ('discover-a-com:COM-AAA-{batch}', 'Old discover template', 'Old query', 'true', 'none', 'narrative', 'sys_discovery_context', 4096)
+      `).run();
+      db.prepare(`
+        INSERT INTO mental_models (mm_ext_id, mm_name, mm_source_query, mm_is_template, mm_derivation_scope, mm_returns, mm_max_tokens)
+        VALUES ('discover-{seed-id}', 'Discover around {seed-name}', 'Old query', 'true', 'none', 'json', 4096)
       `).run();
 
-      // Re-run migration: it should delete the stale row and upsert the canonical one.
+      // Re-run migration: discovery seed artifacts should be removed entirely.
       ensureSchema(db);
 
       const rows = db.prepare(`
-        SELECT mm_ext_id, mm_template_role FROM mental_models WHERE mm_is_template = 'true' AND mm_template_role = 'sys_discovery_context'
+        SELECT mm_ext_id FROM mental_models WHERE mm_is_template = 'true' AND mm_ext_id LIKE 'discover-%'
       `).all();
-      assert.equal(rows.length, 1, 'stale discover template was not cleaned up');
-      assert.equal(rows[0].mm_ext_id, 'discover-{seed-id}');
+      assert.equal(rows.length, 0, 'discovery seed templates must be removed, not re-created');
+
+      // The other canonical system templates are still seeded.
+      const canonical = db.prepare(`
+        SELECT mm_ext_id FROM mental_models WHERE mm_is_template = 'true' AND mm_ext_id IN ('entity-summary-{entity-id}', 'entity-capabilities-{entity-id}', 'edge-ctx-{source-id}|{target-id}')
+      `).all();
+      assert.equal(canonical.length, 3);
+
+      const ptRow = db.prepare(`SELECT pt_name FROM prompt_templates WHERE pt_name = 'sys_discovery_context'`).get();
+      assert.equal(ptRow, undefined, 'sys_discovery_context prompt template must be removed');
+    } finally {
+      closeAndDelete({ db, file });
+    }
+  });
+
+  it('is idempotent: running ensureSchema twice keeps the same rows', () => {
+    const { db, file } = tempDb();
+    try {
+      seedOldSchema(db);
+      ensureSchema(db);
+      const first = db.prepare('SELECT COUNT(*) AS n FROM mental_models').get().n;
+      ensureSchema(db);
+      const second = db.prepare('SELECT COUNT(*) AS n FROM mental_models').get().n;
+      assert.equal(second, first);
     } finally {
       closeAndDelete({ db, file });
     }

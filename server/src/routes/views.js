@@ -4,7 +4,6 @@ import { createLogger } from '../utils/logger.js';
 import {
   sendResponse,
   handleCrudResult,
-  validateId,
   validateRequiredString,
 } from '../utils/route-helpers.js';
 import {

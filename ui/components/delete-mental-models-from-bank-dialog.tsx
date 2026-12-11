@@ -18,7 +18,6 @@ interface PreviewModel {
   ext_id: string | null;
   name: string | null;
   is_template: boolean;
-  template_role: string | null;
   derived: {
     ext_id: string;
     name: string | null;

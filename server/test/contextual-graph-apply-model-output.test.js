@@ -26,7 +26,7 @@ function seedServer(db) {
 function makeEdgeContextModel(sourceId, targetId) {
   return {
     mm_ext_id: `edge-ctx-${sourceId}|${targetId}`,
-    mm_template_role: 'sys_edge_context',
+    mm_derivation_scope: 'edge',
     mm_dimension: 'sys_edge_context',
     mm_name: `Edge context ${sourceId} → ${targetId}`,
     scope: { source_id: sourceId, target_id: targetId },
@@ -166,12 +166,12 @@ describe('applyModelOutput edge-context table input', () => {
     assert.equal(secondEdge.cge_properties.encryption, '');
   });
 
-  it('ignores rows missing required columns', async () => {
+  it('treats a table with no valid rows as a successful no-op (well-formed envelope)', async () => {
     upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'active'], { display_name: 'RatingSys', provenance: { source: 'hindsight' } });
     upsertNode(db, serverId, bankId, 'a-com:COM-AAB', ['canonical', 'active'], { display_name: 'AcmeCore', provenance: { source: 'hindsight' } });
 
     const envelope = {
-      narratives: [],
+      narratives: [{ narrative_name: 'aspect', narrative: 'The pair shares no structured data.', evidence: ['e1'] }],
       graph: { name: '', nodes: [], edges: [] },
       tables: [{
         name: 'edge-context',
@@ -185,6 +185,36 @@ describe('applyModelOutput edge-context table input', () => {
 
     const model = makeEdgeContextModel('a-com:COM-AAA', 'a-com:COM-AAB');
     const result = await applyModelOutput(db, serverId, bankId, model, envelope);
+    assert.equal(result.success, true, result.error);
+    assert.deepEqual(result.applied.edgeIds, []);
+
+    const edges = listEdges(db, serverId, bankId, { limit: 100 }).data;
+    assert.equal(edges.length, 0);
+  });
+
+  it('succeeds with narrative-only output and no table/graph rows', async () => {
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'active'], { display_name: 'A', provenance: { source: 'hindsight' } });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAB', ['canonical', 'active'], { display_name: 'B', provenance: { source: 'hindsight' } });
+
+    const envelope = {
+      narratives: [{ narrative_name: 'aspect', narrative: 'Narrative about the edge aspect.', evidence: ['e1'] }],
+      graph: { name: '', nodes: [], edges: [] },
+      tables: [{ name: 'edge-context', columns: ['from', 'to', 'type', 'label', 'detail', 'frequency', 'evidence'], rows: [], evidence: [] }],
+      diagrams: [],
+    };
+    envelope.raw = JSON.stringify(envelope);
+
+    const model = makeEdgeContextModel('a-com:COM-AAA', 'a-com:COM-AAB');
+    const result = await applyModelOutput(db, serverId, bankId, model, envelope);
+    assert.equal(result.success, true, result.error);
+  });
+
+  it('still fails with NO_EDGES when the envelope is malformed (no tables/graph fields)', async () => {
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'active'], { display_name: 'A', provenance: { source: 'hindsight' } });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAB', ['canonical', 'active'], { display_name: 'B', provenance: { source: 'hindsight' } });
+
+    const model = makeEdgeContextModel('a-com:COM-AAA', 'a-com:COM-AAB');
+    const result = await applyModelOutput(db, serverId, bankId, model, { raw: '{}' });
     assert.equal(result.success, false);
     assert.equal(result.code, 'NO_EDGES');
   });
@@ -215,26 +245,78 @@ describe('applyModelOutput edge-context table input', () => {
   });
 
   it('skips emitted edges whose endpoints are not both skeleton-imported nodes', async () => {
-    // Both nodes exist in the graph, but only COM-AAA is hindsight-provenance;
-    // svc-ORPHAN is a model-created (contextual-graph) node outside the skeleton.
+    // Only COM-AAA is hindsight-provenance; SVC-ORPHAN is a model-created
+    // (contextual-graph) node outside the skeleton. The skeleton check runs
+    // in the per-edge loop; the up-front scope check uses raw model ids, so the
+    // row is chosen on the scoped pair to isolate the skeleton failure.
     upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'active'], { display_name: 'RatingSys', provenance: { source: 'hindsight' } });
     upsertNode(db, serverId, bankId, 'a-svc:SVC-ORPHAN', ['active'], { display_name: 'ArtifactSvc', provenance: { source: 'contextual-graph', inferred: 'edge-context' } });
 
     const rows = [
-      ['a-com:COM-AAA', 'a-com:COM-AAA', 'sends', 'in-scope self edge', 'x', '-', ['e1']],
-      ['a-com:COM-AAA', 'a-svc:SVC-ORPHAN', 'sends', 'out-of-scope edge', 'y', '-', ['e2']],
+      ['a-com:COM-AAA', 'a-svc:SVC-ORPHAN', 'sends', 'orphan-target edge', 'x', '-', ['e1']],
+      ['a-svc:SVC-ORPHAN', 'a-com:COM-AAA', 'sends', 'orphan-source edge', 'y', '-', ['e2']],
     ];
 
-    const model = makeEdgeContextModel('a-com:COM-AAA', 'a-com:COM-AAA');
+    // Model is scoped to the orphan pair; COM-AAA is in the skeleton but
+    // SVC-ORPHAN is not, so both rows hit the skeleton guard in the edge loop.
+    const model = makeEdgeContextModel('a-com:COM-AAA', 'a-svc:SVC-ORPHAN');
     const output = makeTableEnvelope(rows);
 
     const result = await applyModelOutput(db, serverId, bankId, model, output);
     assert.equal(result.success, true, result.error);
-    assert.equal(result.applied.skippedOutOfScope, 1);
+    assert.equal(result.applied.skippedOutOfScope, 2);
     assert.ok(result.warnings.some((w) => w.includes('out-of-scope')));
 
     const edges = listEdges(db, serverId, bankId, { limit: 100 }).data;
-    assert.equal(edges.length, 1);
-    assert.equal(edges[0].cge_properties.label, 'in-scope self edge');
+    assert.equal(edges.length, 0);
+  });
+
+  it('applies in-scope edges and reports out-of-scope rows instead of failing wholesale', async () => {
+    // Mimics the COM-024|COM-056 model emitting a COM-002->COM-024 row: the row
+    // does not touch the scoped pair, so it is skipped + reported, while the
+    // in-pair rows are still applied.
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'active'], { display_name: 'A', provenance: { source: 'hindsight' } });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAB', ['canonical', 'active'], { display_name: 'B', provenance: { source: 'hindsight' } });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAC', ['canonical', 'active'], { display_name: 'C', provenance: { source: 'hindsight' } });
+
+    const rows = [
+      ['a-com:COM-AAA', 'a-com:COM-AAB', 'sends', 'in-pair forward', 'x', '-', ['e1']],
+      ['a-com:COM-AAB', 'a-com:COM-AAA', 'sends', 'in-pair reverse', 'x', '-', ['e2']],
+      ['a-com:COM-AAA', 'a-com:COM-AAC', 'sends', 'neighbourhood row', 'y', '-', ['e3']],
+    ];
+
+    const model = makeEdgeContextModel('a-com:COM-AAA', 'a-com:COM-AAB');
+    const result = await applyModelOutput(db, serverId, bankId, model, makeTableEnvelope(rows));
+    assert.equal(result.success, true, result.error);
+    assert.equal(result.applied.scopeMismatches.length, 1);
+    assert.deepEqual(result.applied.scopeMismatches[0].from, 'a-com:COM-AAA');
+    assert.deepEqual(result.applied.scopeMismatches[0].to, 'a-com:COM-AAC');
+    assert.equal(result.applied.scopeMismatches[0].scope, 'a-com:COM-AAA|a-com:COM-AAB');
+    assert.ok(result.warnings.some((w) => w.includes('do not match model scope')));
+
+    const edges = listEdges(db, serverId, bankId, { limit: 100 }).data;
+    assert.equal(edges.length, 2);
+    const labels = edges.map((e) => e.cge_properties.label).sort();
+    assert.deepEqual(labels, ['in-pair forward', 'in-pair reverse']);
+    for (const e of edges) {
+      assert.deepEqual([e.cge_source_id, e.cge_target_id].sort(), ['a-com:COM-AAA', 'a-com:COM-AAB']);
+    }
+  });
+
+  it('fails with SCOPE_MISMATCH only when no emitted edge is on the scoped pair', async () => {
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAA', ['canonical', 'active'], { display_name: 'A', provenance: { source: 'hindsight' } });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAB', ['canonical', 'active'], { display_name: 'B', provenance: { source: 'hindsight' } });
+    upsertNode(db, serverId, bankId, 'a-com:COM-AAC', ['canonical', 'active'], { display_name: 'C', provenance: { source: 'hindsight' } });
+
+    const model = makeEdgeContextModel('a-com:COM-AAA', 'a-com:COM-AAB');
+    const result = await applyModelOutput(db, serverId, bankId, model, makeTableEnvelope([
+      ['a-com:COM-AAA', 'a-com:COM-AAC', 'sends', 'neighbourhood row', 'y', '-', ['e3']],
+    ]));
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'SCOPE_MISMATCH');
+    assert.equal(result.scopeMismatches.length, 1);
+
+    const edges = listEdges(db, serverId, bankId, { limit: 100 }).data;
+    assert.equal(edges.length, 0);
   });
 });

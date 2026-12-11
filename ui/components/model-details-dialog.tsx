@@ -17,22 +17,13 @@ import { Switch } from '@/components/ui/switch';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Loader2, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
-import { cn } from '@/lib/utils';
+import { cn, formatEntityRef } from '@/lib/utils';
 import { AqlEditor, type EntityLike as AqlEntityLike, type EdgeLike as AqlEdgeLike } from '@/components/aql-editor';
-import { getRoleLabel } from '@/lib/contextual-graph/display';
 import { DerivedModelsPanel } from '@/components/derived-models-panel';
 
-const USER_ENTITY_DERIVED_LABEL = 'User entity derived';
 import { ManageDerivedModelConfigDialog } from '@/components/manage-derived-model-config-dialog';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { DerivedModelHealthDialog } from '@/components/derived-model-health-dialog';
-import {
-  getRoleTemplateRule,
-  getRoleTemplateInstructions,
-  extractRoleTemplatePrefix,
-  buildRoleTemplateValue,
-  validateRoleBasedTemplate,
-} from '@/lib/validation/contextual-template';
 
 
 const inputClass =
@@ -59,7 +50,6 @@ interface ModelDetailsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onUpdated: () => void;
-  templateRoles?: { value: string; label: string; derivation_scope: string }[];
   availableEntities?: AqlEntityLike[];
   availableEdges?: AqlEdgeLike[];
 }
@@ -135,7 +125,7 @@ function buildDerivedRows(model: MentalModel, baseConfig: BaseConfig): DerivedMe
   return (model.entities ?? []).map((entity) => buildDerivedRow(entity, model, baseConfig));
 }
 
-export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templateRoles, availableEntities = [], availableEdges = [] }: ModelDetailsDialogProps) {
+export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, availableEntities = [], availableEdges = [] }: ModelDetailsDialogProps) {
   const [isSaving, setIsSaving] = useState(false);
   const [name, setName] = useState(model.name ?? '');
   const [sourceQuery, setSourceQuery] = useState(model.source_query ?? '');
@@ -158,45 +148,18 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
   >(model.tags_match_mode ?? 'all_strict');
   const [isTemplate, setIsTemplate] = useState(model.is_template ?? false);
   const isSystemTemplate = model.is_system_template;
-  const isRoleTemplate = !!model.template_role;
-  const isLockedTemplate = isSystemTemplate || isRoleTemplate;
-  // Derived panel only applies to entity-bound templates. Edge role templates derive from
-  // contextual graph edges, not model.entities, so they use a different UI surface.
-  const showDerivedPanel = model.is_template === true && (model.entities?.length ?? 0) > 0 && !isSystemTemplate;
+  // Derived panel only applies to standard ('none'-scope) templates bound to
+  // entities. Contextual (node/edge-scope) templates are managed solely by
+  // the contextual graph sync, so they don't get the derived-instances panel.
+  const isContextualScope = (model.derivation_scope ?? 'none') !== 'none';
+  const showDerivedPanel = model.is_template === true && !isContextualScope && (model.entities?.length ?? 0) > 0 && !isSystemTemplate;
 
-  const effectiveTemplateRoleId = isSystemTemplate
-    ? model.template_role
-    : (model.template_role || 'user_entity_derived');
-  const selectedTemplateRole = useMemo(
-    () => (templateRoles ?? []).find((r) => r.value === effectiveTemplateRoleId) ?? null,
-    [templateRoles, effectiveTemplateRoleId]
+  // Scope lives on the model.
+  const [derivationScope, setDerivationScope] = useState<'node' | 'edge' | 'none'>(
+    () => model.derivation_scope ?? 'none'
   );
-  const selectedStoredTemplateRole = useMemo(
-    () => (templateRoles ?? []).find((r) => r.value === model.template_role) ?? null,
-    [templateRoles, model.template_role]
-  );
-  const roleScope = selectedStoredTemplateRole?.derivation_scope ?? null;
-  const roleRule = roleScope ? getRoleTemplateRule(roleScope) : null;
 
-  // For role-based templates, the user only edits the prefix of the name; the
-  // mandatory placeholder tail is read-only. ext_id is immutable, so we only
-  // validate that it matches the expected format and derive the prefix from it.
-  const [namePrefix, setNamePrefix] = useState('');
-
-  useEffect(() => {
-    if (!roleScope) {
-      setNamePrefix('');
-      return;
-    }
-    const extPrefix = extractRoleTemplatePrefix(roleScope, 'extId', model.ext_id ?? '') ?? '';
-    const namePrefixFromModel = extractRoleTemplatePrefix(roleScope, 'name', model.name ?? '') ?? '';
-    setNamePrefix(namePrefixFromModel || extPrefix);
-  }, [roleScope, model.ext_id, model.name]);
-
-  const effectiveName = useMemo(() => {
-    if (!roleScope || !roleRule) return name;
-    return buildRoleTemplateValue(roleScope, 'name', namePrefix) ?? roleRule.nameTail;
-  }, [roleScope, roleRule, namePrefix, name]);
+  const effectiveName = name;
 
   const [derived, setDerived] = useState<DerivedMentalModel[]>(() =>
     showDerivedPanel ? buildDerivedRows(model, buildBaseConfig(model)) : []
@@ -241,6 +204,7 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
     setMaxTokensError(null);
     setTagsMatchMode(model.tags_match_mode ?? 'all_strict');
     setIsTemplate(model.is_template ?? false);
+    setDerivationScope(model.derivation_scope ?? 'none');
     setDerived(
       showDerivedPanel ? buildDerivedRows(model, buildBaseConfig(model)) : []
     );
@@ -312,27 +276,17 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
     tagsMatchMode !== (model.tags_match_mode ?? 'all_strict') ||
     budget !== (model.budget ?? 'mid') ||
     JSON.stringify([...factTypes].sort()) !== JSON.stringify([...(model.fact_types ?? ['observation'])].sort()) ||
-    (!isLockedTemplate && isTemplate !== (model.is_template ?? false)) ||
+    (!isSystemTemplate && isTemplate !== (model.is_template ?? false)) ||
     (showDerivedPanel && derivedChanged);
 
   const templateValidation = useMemo(() => {
     if (!isTemplate) return null;
     if (isSystemTemplate) return null;
-    if (roleRule) return null; // role-based validation takes over
     if (!/\{entity-(id|name|type)|node-(id|name)|source-(id|name)|target-(id|name)|seed-(id|name)|batch\}/.test(model.ext_id ?? '')) {
       return 'Template mode requires a supported placeholder in External ID. Supported: {entity-id}, {entity-name}, {entity-type}, {node-id}, {node-name}, {source-id}, {source-name}, {target-id}, {target-name}, {seed-id}, {seed-name}, {batch}.';
     }
     return null;
-  }, [isTemplate, isSystemTemplate, roleRule, model.ext_id]);
-
-  const roleTemplateValidation = useMemo(() => {
-    if (!roleScope || !model.template_role) return null;
-    return validateRoleBasedTemplate(roleScope, {
-      extId: model.ext_id ?? '',
-      name: effectiveName,
-      sourceQuery,
-    });
-  }, [roleScope, model.ext_id, model.template_role, effectiveName, sourceQuery]);
+  }, [isTemplate, isSystemTemplate, model.ext_id]);
 
   // Collect all form-level validation messages for the top banner.
   const formValidationItems = useMemo(() => {
@@ -341,31 +295,16 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
     if (!sourceQuery.trim()) items.push('Source query is required.');
     if (maxTokensError) items.push(maxTokensError);
     if (templateValidation) items.push(templateValidation);
-    if (roleTemplateValidation && !roleTemplateValidation.valid) {
-      items.push(...roleTemplateValidation.errors);
-    }
     return items;
-  }, [effectiveName, sourceQuery, maxTokensError, templateValidation, roleTemplateValidation]);
+  }, [effectiveName, sourceQuery, maxTokensError, templateValidation]);
 
   const hasFormValidationErrors = formValidationItems.length > 0;
 
-  const extIdFormatWarning = useMemo(() => {
-    if (!roleScope || !model.template_role) return null;
-    const result = validateRoleBasedTemplate(roleScope, {
-      extId: model.ext_id ?? '',
-      name: model.name ?? '',
-      sourceQuery: model.source_query ?? '',
-    });
-    if (result.valid) return null;
-    // Surface only ext_id related errors; name/source_query will be validated live.
-    const extIdErrors = result.errors.filter((e) => e.includes('External ID'));
-    return extIdErrors.length > 0 ? extIdErrors.join(' ') : null;
-  }, [roleScope, model.ext_id, model.name, model.source_query, model.template_role]);
-
-  const roleInstructions = useMemo(() => {
-    if (!roleScope) return null;
-    return getRoleTemplateInstructions(roleScope);
-  }, [roleScope]);
+  const handleScopeChange = (value: string) => {
+    const scope = value as 'node' | 'edge' | 'none';
+    setDerivationScope(scope);
+    if (scope !== 'none' && !isTemplate) setIsTemplate(true);
+  };
 
   const willDisableTemplateOnSave =
     model.is_template === true && isTemplate === false && (model.entities?.length ?? 0) > 0;
@@ -382,20 +321,10 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
   };
 
   const handleNameChange = (value: string) => {
-    if (!roleScope) {
-      setName(value);
-      updateDerivedPlaceholders({
-        ...baseConfig,
-        name: value.trim() || null,
-      });
-      return;
-    }
-    // The role tail is immutable; only accept changes to the prefix.
-    const prefix = extractRoleTemplatePrefix(roleScope, 'name', value) ?? value;
-    setNamePrefix(prefix);
+    setName(value);
     updateDerivedPlaceholders({
       ...baseConfig,
-      name: buildRoleTemplateValue(roleScope, 'name', prefix) ?? null,
+      name: value.trim() || null,
     });
   };
 
@@ -408,8 +337,7 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
   };
 
   const handleResetSourceQuery = () => {
-    if (!model.template_role || !systemTemplateDefaults) return;
-    const defaultDef = systemTemplateDefaults.find((d) => d.role === model.template_role);
+    const defaultDef = systemTemplateDefaults?.find((d) => d.ext_id === model.ext_id);
     if (!defaultDef) return;
     handleSourceQueryChange(defaultDef.source_query);
   };
@@ -439,10 +367,13 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
   };
 
   const handleIsTemplateChange = (value: boolean) => {
-    if (isLockedTemplate) return;
+    if (isSystemTemplate) return;
     setIsTemplate(value);
     if (value && derived.length === 0) {
       setDerived(buildDerivedRows(model, baseConfig));
+    }
+    if (!value) {
+      setDerivationScope('none');
     }
   };
 
@@ -455,10 +386,6 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
     if (Number(maxTokens.trim()) !== parsed) {
       toast.error('Max tokens must be an integer between 1 and 8192');
       setMaxTokensError('Max tokens must be an integer between 1 and 8192');
-      return;
-    }
-    if (roleTemplateValidation && !roleTemplateValidation.valid) {
-      toast.error(roleTemplateValidation.errors.join(' '));
       return;
     }
     if (willDisableTemplateOnSave) {
@@ -505,14 +432,16 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
       if (JSON.stringify([...factTypes].sort()) !== JSON.stringify([...currentFactTypes].sort())) {
         updates.fact_types = factTypes;
       }
-      if (!isLockedTemplate && isTemplate !== (model.is_template ?? false)) updates.is_template = isTemplate;
+      if (!isSystemTemplate && isTemplate !== (model.is_template ?? false)) updates.is_template = isTemplate;
+      // derivation_scope is immutable after creation (enforced server-side);
+      // the details dialog never sends it.
 
       if (Object.keys(updates).length > 0) {
         await mentalModelsApi.update(model.id, updates);
         toast.success('Mental model updated');
       }
 
-      if (!isLockedTemplate && isTemplate && derived.length > 0) {
+      if (isTemplate && derived.length > 0) {
         const groups = new Map<string, { entityIds: number[]; overrides: MentalModelEntityOverrides }>();
         for (const d of derived) {
           const overrides: MentalModelEntityOverrides = {
@@ -562,43 +491,32 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
               <p className="text-[10px] text-destructive-fg mt-0.5">{templateValidation}</p>
             )}
           </div>
-          <Switch checked={isTemplate} onCheckedChange={handleIsTemplateChange} disabled={isLockedTemplate} />
+          <Switch checked={isTemplate} onCheckedChange={handleIsTemplateChange} disabled={isSystemTemplate} />
         </div>
 
           {isTemplate && (
           <div className="space-y-2">
-            <Label htmlFor="mm-detail-template-role" className="text-xs uppercase text-foreground-subtle font-medium">
-              Template Role
+            <Label htmlFor="mm-detail-derivation-scope" className="text-xs uppercase text-foreground-subtle font-medium">
+              Derivation Scope
             </Label>
-            <p id="mm-detail-template-role" className="text-sm text-foreground-default font-mono truncate">
-              {selectedTemplateRole?.label || getRoleLabel(effectiveTemplateRoleId || undefined) || (isSystemTemplate ? (model.ext_id || 'system template') : USER_ENTITY_DERIVED_LABEL)}
+            <select
+              id="mm-detail-derivation-scope"
+              value={derivationScope}
+              disabled
+              onChange={(e) => handleScopeChange(e.target.value)}
+              className="w-full h-10 rounded-lg border border-border-strong bg-surface-card px-3 text-sm text-foreground-default focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none disabled:opacity-50"
+            >
+              <option value="none">None</option>
+              <option value="node">Node</option>
+              <option value="edge">Edge</option>
+            </select>
+            <p className="text-[10px] text-foreground-subtle">
+              Where this template's patches attach in the contextual graph: a node ref, an undirected edge, or none. Fixed at creation — the server rejects scope changes (409 SCOPE_IMMUTABLE).
             </p>
           </div>
           )}
 
-        {roleInstructions ? (
-          <div
-            className={cn(
-              'rounded-md border p-3 text-xs',
-              hasFormValidationErrors
-                ? 'border-destructive-border bg-destructive-bg text-destructive-fg'
-                : 'border-badge-caution-bd bg-badge-caution-bg/50 text-badge-caution-fg'
-            )}
-          >
-            <p className="font-medium">
-              {hasFormValidationErrors ? 'Validation required' : `${selectedTemplateRole?.label} format requirements`}
-            </p>
-            <ul className="mt-1 list-disc list-inside space-y-0.5">
-              {hasFormValidationErrors ? (
-                formValidationItems.map((item, idx) => (
-                  <li key={idx}>{item}</li>
-                ))
-              ) : (
-                <li>{roleInstructions}</li>
-              )}
-            </ul>
-          </div>
-        ) : hasFormValidationErrors ? (
+        {hasFormValidationErrors ? (
           <div className="rounded-md border border-destructive-border bg-destructive-bg p-3 text-xs text-destructive-fg">
             <p className="font-medium">Validation required</p>
             <ul className="mt-1 list-disc list-inside space-y-0.5">
@@ -622,32 +540,14 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
             <Label htmlFor="mm-detail-name" className="text-xs uppercase text-foreground-subtle font-medium">
               Name *
             </Label>
-            {roleScope && roleRule ? (
-              <div className="flex items-stretch rounded-lg overflow-hidden border border-border-strong focus-within:border-focus-ring focus-within:ring-2 focus-within:ring-focus-ring-subtle">
-                <Input
-                  id="mm-detail-name"
-                  value={namePrefix}
-                  disabled={isSystemTemplate}
-                  onChange={(e) => handleNameChange(e.target.value)}
-                  placeholder="prefix"
-                  className="!rounded-none !border-0 !bg-transparent !text-foreground-default !placeholder:text-foreground-subtle flex-1 min-w-0"
-                  
-                />
-                <span className="inline-flex items-center px-3 bg-surface-card text-foreground-faint text-xs whitespace-nowrap border-l border-border-default">
-                  {roleRule.nameTail}
-                </span>
-              </div>
-            ) : (
-              <Input
-                id="mm-detail-name"
-                value={name}
-                disabled={isSystemTemplate}
-                onChange={(e) => handleNameChange(e.target.value)}
-                placeholder="Display name"
-                className={inputClass}
-                
-              />
-            )}
+            <Input
+              id="mm-detail-name"
+              value={name}
+              disabled={isSystemTemplate}
+              onChange={(e) => handleNameChange(e.target.value)}
+              placeholder="Display name"
+              className={inputClass}
+            />
           </div>
         </div>
 
@@ -842,7 +742,7 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
                   key={e.id}
                   className="px-2.5 py-1 rounded-full bg-badge-entity-bg text-badge-entity-fg text-xs border border-badge-entity-bd/50"
                 >
-                  {e.entity_id} — {e.name}
+                  {formatEntityRef(e)} — {e.name}
                 </span>
               ))}
             </div>
@@ -896,7 +796,7 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, templ
       </Button>
       <Button
         onClick={handleSave}
-        disabled={!hasChanges || isSaving || !!(roleTemplateValidation && !roleTemplateValidation.valid)}
+        disabled={!hasChanges || isSaving}
         className="bg-accent-primary-solid hover:bg-accent-primary-solid-hover text-foreground-default disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
       >
         {isSaving && <Loader2 className="h-4 w-4 animate-spin" />}

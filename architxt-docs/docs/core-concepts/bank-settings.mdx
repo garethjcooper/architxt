@@ -33,6 +33,7 @@ Extraction settings control how Hindsight breaks up and processes source materia
 | **Retain Extraction Mode** | Chooses the extraction strategy: `concise`, `verbose`, `custom`, `verbatim`, or `chunks`. | [`retain_extraction_mode`](https://hindsight.vectorize.io/developer/api/memory-banks#retain_extraction_mode) |
 | **Retain Chunk Size** | Maximum chunk size, in tokens, used when splitting documents for retention. | [`retain_chunk_size`](https://hindsight.vectorize.io/developer/api/memory-banks#retain_chunk_size) |
 | **Entities Allow Free Form** | When enabled, the model can create free-form entity labels instead of only using pre-defined architxt entities. | Part of the retain configuration sent to Hindsight |
+| **Default Observation Scopes** | How observations are scoped during consolidation: `per_tag` (one pass per tag), `combined` (single pass with all tags), `all_combinations`, or `shared` (one global untagged scope). Defaults to `per_tag`. | [`default_observation_scopes`](https://hindsight.vectorize.io/developer/api/memory-banks) |
 
 ### Disposition
 
@@ -53,7 +54,7 @@ Bank Settings are not tied to a single bank until you sync them. From the **Hind
 3. Run **Diff** to compare architxt's master settings with the bank's current settings.
 4. Click **Push** to overwrite the bank with the architxt master, or **Pull** to bring the bank's settings back into architxt.
 
-The diff view shows per-field divergence badges for retain mission, observations mission, reflect mission, extraction mode, chunk size, free-form entities, and disposition.
+The diff view shows per-field divergence badges for retain mission, observations mission, reflect mission, extraction mode, chunk size, free-form entities, default observation scopes, and disposition.
 
 ## Where bank settings are used
 
@@ -74,4 +75,4 @@ Bank Settings sit above individual documents and mental models. They define the 
 
 ## Summary
 
-Bank Settings are architxt's master Hindsight configuration. Edit missions, extraction mode, chunk size, and disposition locally, then push that configuration to any connected Hindsight memory bank to keep retention and reflection behavior consistent.
+Bank Settings are architxt's master Hindsight configuration. Edit missions, extraction mode, chunk size, observation scopes, and disposition locally, then push that configuration to any connected Hindsight memory bank to keep retention and reflection behavior consistent.

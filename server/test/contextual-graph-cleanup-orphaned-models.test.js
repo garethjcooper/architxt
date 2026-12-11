@@ -11,18 +11,16 @@ import {
 } from '../src/db/crud/contextual-graph.js';
 import { cleanupOrphanedModels } from '../src/services/contextual-graph/cleanup-orphaned-models.js';
 import { clearCache } from '../src/cache.js';
-import { createTemplateRole } from '../src/db/crud/template-roles.js';
 import { createMentalModel } from '../src/db/crud/mental-models.js';
 import { resetKnownRolesCache } from '../src/services/contextual-graph/graph-model-refs.js';
 
 function seedCustomTemplate(db, { role, scope, extId, name, sourceQuery }) {
-  createTemplateRole(db, { role_id: role, display_name: `${role} display`, derivation_scope: scope });
   createMentalModel(db, {
     mm_ext_id: extId,
     mm_name: name,
     mm_source_query: sourceQuery,
     mm_is_template: 'true',
-    mm_template_role: role,
+    mm_derivation_scope: scope,
     mm_max_tokens: 4096,
   });
   resetKnownRolesCache();
@@ -77,7 +75,7 @@ describe('cleanupOrphanedModels', () => {
       provenance: {
         source: 'contextual-graph',
         model_refs: [
-          { role: 'sys_edge_context', ext_id: extId, scope: { source_id: sourceId, target_id: targetId }, attached_at: '2026-01-01T00:00:00Z' },
+          { model_ext_id: 'edge-ctx-{source-id}|{target-id}', ext_id: extId, scope: { source_id: sourceId, target_id: targetId }, attached_at: '2026-01-01T00:00:00Z' },
         ],
       },
     });
@@ -112,7 +110,7 @@ describe('cleanupOrphanedModels', () => {
       label: 'foo',
       provenance: {
         model_refs: [
-          { role: 'sys_edge_context', ext_id: extId, scope: { source_id: sourceId, target_id: targetId }, attached_at: '2026-01-01T00:00:00Z' },
+          { model_ext_id: 'edge-ctx-{source-id}|{target-id}', ext_id: extId, scope: { source_id: sourceId, target_id: targetId }, attached_at: '2026-01-01T00:00:00Z' },
         ],
       },
     });
@@ -135,7 +133,7 @@ describe('cleanupOrphanedModels', () => {
       display_name: 'Candidate Node',
       provenance: {
         model_refs: [
-          { role: 'sys_entity_summary', ext_id: extId, scope: { node_id: nodeId }, attached_at: '2026-01-01T00:00:00Z' },
+          { model_ext_id: 'entity-summary-{entity-id}', ext_id: extId, scope: { node_id: nodeId }, attached_at: '2026-01-01T00:00:00Z' },
         ],
       },
     });
@@ -162,7 +160,7 @@ describe('cleanupOrphanedModels', () => {
       display_name: 'Seed',
       provenance: {
         model_refs: [
-          { role: 'sys_discovery_context', ext_id: extId, scope: { seed_id: seedId }, attached_at: '2026-01-01T00:00:00Z' },
+          { model_ext_id: 'discover-{seed-id}', ext_id: extId, scope: { seed_id: seedId }, attached_at: '2026-01-01T00:00:00Z' },
         ],
       },
     });
@@ -172,7 +170,7 @@ describe('cleanupOrphanedModels', () => {
       provenance: {
         discovery: 'discovered',
         model_refs: [
-          { role: 'sys_discovery_context', ext_id: extId, scope: { seed_id: seedId }, attached_at: '2026-01-01T00:00:00Z' },
+          { model_ext_id: 'discover-{seed-id}', ext_id: extId, scope: { seed_id: seedId }, attached_at: '2026-01-01T00:00:00Z' },
         ],
       },
     });
@@ -181,7 +179,7 @@ describe('cleanupOrphanedModels', () => {
       provenance: {
         discovery: 'discovered',
         model_refs: [
-          { role: 'sys_discovery_context', ext_id: extId, scope: { seed_id: seedId }, attached_at: '2026-01-01T00:00:00Z' },
+          { model_ext_id: 'discover-{seed-id}', ext_id: extId, scope: { seed_id: seedId }, attached_at: '2026-01-01T00:00:00Z' },
         ],
       },
     });
@@ -213,7 +211,7 @@ describe('cleanupOrphanedModels', () => {
       display_name: 'Candidate Node',
       provenance: {
         model_refs: [
-          { role: 'sys_entity_summary', ext_id: extId, scope: { node_id: nodeId }, attached_at: '2026-01-01T00:00:00Z' },
+          { model_ext_id: 'entity-summary-{entity-id}', ext_id: extId, scope: { node_id: nodeId }, attached_at: '2026-01-01T00:00:00Z' },
         ],
       },
     });
@@ -247,7 +245,7 @@ describe('cleanupOrphanedModels', () => {
       display_name: 'Custom Node',
       provenance: {
         model_refs: [
-          { role, ext_id: extId, scope: { node_id: nodeId }, attached_at: '2026-01-01T00:00:00Z' },
+          { role, model_ext_id: 'custom-node-{entity-id}', ext_id: extId, scope: { node_id: nodeId }, attached_at: '2026-01-01T00:00:00Z' },
         ],
       },
     });
@@ -290,7 +288,7 @@ describe('cleanupOrphanedModels', () => {
       label: 'custom',
       provenance: {
         model_refs: [
-          { role, ext_id: extId, scope: { source_id: sourceId, target_id: targetId }, attached_at: '2026-01-01T00:00:00Z' },
+          { role, model_ext_id: 'custom-edge-{source-id}|{target-id}', ext_id: extId, scope: { source_id: sourceId, target_id: targetId }, attached_at: '2026-01-01T00:00:00Z' },
         ],
       },
     });

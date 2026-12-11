@@ -30,7 +30,7 @@ export const addDocumentTag = (db, docId, tagId) => dbExec(() => {
   const dId = requireInt('doc_id', docId);
   const tId = requireInt('tag_id', tagId);
   const sql = `INSERT INTO ${TABLE} (doc_id, tag_id) VALUES (?, ?)`;
-  const result = stmt(db, sql).run(dId, tId);
+  stmt(db, sql).run(dId, tId);
   return { doc_id: dId, tag_id: tId };
 }, 'document_tags.add');
 

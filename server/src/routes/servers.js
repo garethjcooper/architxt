@@ -17,30 +17,32 @@ import {
   listServers
 } from '../db/crud/servers.js';
 import { listBanks } from '../services/hindsight/banks.js';
-import { MODEL_TYPE_TO_ROLE } from '../db/crud/template-roles.js';
 
 const logger = createLogger('servers-route');
 const router = Router();
 
-const normaliseAllowedModelTypes = (banks) => {
+const normaliseAllowedModels = (banks) => {
   if (!Array.isArray(banks)) return banks;
   return banks.map((bank) => {
     if (!bank || typeof bank !== 'object') return bank;
     const restriction = bank.restriction || {};
     const deploy = restriction.deploy || {};
-    if (!Array.isArray(deploy.allowed_model_types)) return bank;
-    return {
-      ...bank,
-      restriction: {
-        ...restriction,
-        deploy: {
-          ...deploy,
-          allowed_model_types: deploy.allowed_model_types.map(
-            (t) => MODEL_TYPE_TO_ROLE[t] || t,
-          ),
+    if (Array.isArray(deploy.allowed_models)) return bank;
+    // Legacy stored configs use allowed_model_types; pass entries through as
+    // ext_id candidates — deploy resolves them by ext_id or legacy prefix.
+    if (Array.isArray(deploy.allowed_model_types)) {
+      return {
+        ...bank,
+        restriction: {
+          ...restriction,
+          deploy: {
+            ...deploy,
+            allowed_models: deploy.allowed_model_types,
+          },
         },
-      },
-    };
+      };
+    }
+    return bank;
   });
 };
 
@@ -51,7 +53,7 @@ const toApiServer = (dbRow) => ({
   name: dbRow.svr_name,
   api_key: dbRow.svr_api_key,
   api_version: dbRow.svr_api_version,
-  contextual_graph_banks: normaliseAllowedModelTypes(dbRow.svr_contextual_graph_banks || []),
+  contextual_graph_banks: normaliseAllowedModels(dbRow.svr_contextual_graph_banks || []),
   mcp_default: dbRow.svr_mcp_default ? 1 : 0,
   mcp_default_bank: dbRow.svr_mcp_default_bank ?? null,
   created_at: dbRow.svr_created_at,

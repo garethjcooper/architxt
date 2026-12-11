@@ -19,7 +19,6 @@ import {
   listMentalModels,
   listMentalModelDimensions,
   listStandardDimensions,
-  listTemplateRoles,
   getMentalModelTags,
   addMentalModelTag,
   removeMentalModelTag,
@@ -30,13 +29,15 @@ import {
   batchUpdateMentalModelEntities,
   batchUpdateMentalModelConfig,
   validateEntityTemplateEligibility,
-  validateRoleBasedTemplateEligibility,
   deriveMentalModels,
   composeDerivedMentalModels,
   updateMentalModelEntityOverrides,
   deleteMentalModelEntityOverrides,
   batchUpdateMentalModelEntityOverrides,
   clearMentalModelEntityOverrides,
+  addMentalModelEdgeEntityPair,
+  removeMentalModelEdgeEntityPair,
+  listMentalModelEdgeEntityPairs,
   normaliseRefreshMode,
   normaliseTagsMatchMode,
   normaliseMaxTokens,
@@ -49,22 +50,29 @@ import {
   DEFAULT_TAGS_MATCH_MODE,
   DEFAULT_BUDGET,
   DEFAULT_BOOL,
-  isSystemTemplateRole,
 } from '../db/crud/mental-models.js';
 import { CONTEXTUAL_GRAPH_TEMPLATES } from '../db/ensure-schema.js';
-import { isContextualGraphRole } from '../db/crud/template-roles.js';
 const logger = createLogger('mental-models-route');
 const router = Router();
 
+const VALID_DERIVATION_SCOPES = new Set(['node', 'edge', 'none']);
+const normaliseDerivationScope = (value) => {
+  if (value === undefined || value === null || value === '') return undefined;
+  const v = String(value).toLowerCase();
+  return VALID_DERIVATION_SCOPES.has(v) ? v : null;
+};
+
 /* ═════════════ Helper: contextual-graph entity guard ═════════════ */
-async function requireNonContextualTemplateRole(db, res, mmId, path, start) {
+/* Only edge-scope templates are barred from node-entity attachment; node-scope
+   templates accept mental_model_entities rows like standard (none-scope) ones. */
+async function requireNonEdgeScopeTemplate(db, res, mmId, path, start) {
   const existing = await getMentalModelWithRelations(db, mmId);
-  const role = existing?.success ? existing.data.mm_template_role : null;
-  if (role && isContextualGraphRole(role)) {
+  const scope = existing?.success ? (existing.data.mm_derivation_scope ?? 'none') : 'none';
+  if (scope === 'edge') {
     const duration = Date.now() - start;
     sendResponse({
       res, status: 400,
-      error: 'Contextual graph template roles cannot have attached entities.',
+      error: 'Edge-scope templates use edge-entity pair associations instead of node entities.',
       code: 'CONTEXTUAL_TEMPLATE_NO_ENTITIES',
       logger, method: 'POST', path, duration,
     });
@@ -114,9 +122,8 @@ const toApiMentalModel = (dbRow) => ({
   fact_types: parseFactTypes(dbRow.mm_fact_types),
   tags_match_mode: dbRow.mm_tags_match_mode ?? DEFAULT_TAGS_MATCH_MODE,
   is_template: dbRow.mm_is_template === 'true',
-  template_role: dbRow.mm_template_role ?? null,
-  is_system_template: isSystemTemplateRole(dbRow.mm_template_role),
-  is_contextual_graph_role: !!dbRow.mm_template_role && isContextualGraphRole(dbRow.mm_template_role),
+  derivation_scope: dbRow.mm_derivation_scope ?? 'none',
+  is_contextual_graph_role: (dbRow.mm_derivation_scope ?? 'none') !== 'none',
   tags: dbRow.mm_tags || [],
   entities: (dbRow.mm_entities || []).map((e) => ({
     ...e,
@@ -249,17 +256,13 @@ router.get('/dimensions/standard', async (req, res) => {
  */
 router.get('/roles/template', async (req, res) => {
   const start = Date.now();
-  const availableOnly = req.query.available === 'true';
-  const excludeMmId = req.query.exclude_mm_id ? Number(req.query.exclude_mm_id) : null;
-  const rows = await listTemplateRoles(db, { availableOnly, excludeMmId });
-  const roles = rows
-    .filter((r) => r.role)
-    .map((r) => ({
-      value: r.role,
-      label: r.label || r.role,
-      derivation_scope: r.derivation_scope || '',
-    }));
-  sendResponse({ res, status: 200, data: roles, logger, method: 'GET', path: '/mentalmodels/roles/template', duration: Date.now() - start });
+  const rows = db.prepare(`
+    SELECT mm_ext_id AS value, mm_name AS label, COALESCE(mm_derivation_scope, 'none') AS derivation_scope
+    FROM mental_models
+    WHERE mm_is_template = 'true' AND mm_ext_id IS NOT NULL AND mm_ext_id != ''
+    ORDER BY mm_name
+  `).all();
+  sendResponse({ res, status: 200, data: rows, logger, method: 'GET', path: '/mentalmodels/roles/template', duration: Date.now() - start });
 });
 
 /**
@@ -381,7 +384,6 @@ router.post('/', async (req, res) => {
 
   const body = req.body;
 
-  const entities = Array.isArray(body.entities) ? body.entities : [];
   const isTemplate = toDbBool(body.is_template);
 
   const eligibility = validateEntityTemplateEligibility({
@@ -389,24 +391,11 @@ router.post('/', async (req, res) => {
     mm_name: body.name,
     mm_ext_id: extIdCheck.value,
     mm_source_query: body.source_query,
-    mm_template_role: body.template_role ?? null,
   });
 
   if (!eligibility.valid) {
     const duration = Date.now() - start;
     return sendResponse({ res, status: 400, error: eligibility.error, code: eligibility.code, logger, method: 'POST', path, duration });
-  }
-
-  const roleEligibility = validateRoleBasedTemplateEligibility(db, {
-    mm_template_role: body.template_role ?? null,
-    mm_ext_id: extIdCheck.value,
-    mm_name: body.name,
-    mm_source_query: body.source_query,
-  });
-
-  if (!roleEligibility.valid) {
-    const duration = Date.now() - start;
-    return sendResponse({ res, status: 400, error: roleEligibility.error, code: roleEligibility.code, logger, method: 'POST', path, duration });
   }
 
   const result = await createMentalModel(db, {
@@ -422,7 +411,7 @@ router.post('/', async (req, res) => {
     mm_max_tokens: normaliseMaxTokens(body.max_tokens) ?? DEFAULT_MAX_TOKENS,
     mm_budget: normaliseBudget(body.budget) ?? DEFAULT_BUDGET,
     mm_fact_types: normaliseFactTypes(body.fact_types),
-    mm_template_role: body.template_role ?? null,
+    mm_derivation_scope: normaliseDerivationScope(body.derivation_scope) ?? 'none',
     mm_viewp_description: body.viewp_description ?? null,
   });
 
@@ -504,27 +493,41 @@ router.put('/:id', async (req, res) => {
       mm_name: data.mm_name ?? row?.mm_name ?? null,
       mm_ext_id: data.mm_ext_id ?? row?.mm_ext_id ?? null,
       mm_source_query: data.mm_source_query ?? row?.mm_source_query ?? null,
-      mm_template_role: row?.mm_template_role ?? null,
     });
     if (!eligibility.valid) {
       const duration = Date.now() - start;
       return sendResponse({ res, status: 400, error: eligibility.error, code: eligibility.code, logger, method: 'PUT', path, duration });
     }
-
-    const roleEligibility = validateRoleBasedTemplateEligibility(db, {
-      mm_template_role: row?.mm_template_role ?? null,
-      mm_ext_id: data.mm_ext_id ?? row?.mm_ext_id ?? null,
-      mm_name: data.mm_name ?? row?.mm_name ?? null,
-      mm_source_query: data.mm_source_query ?? row?.mm_source_query ?? null,
-    });
-    if (!roleEligibility.valid) {
-      const duration = Date.now() - start;
-      return sendResponse({ res, status: 400, error: roleEligibility.error, code: roleEligibility.code, logger, method: 'PUT', path, duration });
-    }
   }
 
   if (body.refresh_after_consolidation !== undefined) {
     data.mm_refresh_after_consolidation = toDbBool(body.refresh_after_consolidation);
+  }
+  if (body.derivation_scope !== undefined) {
+    // Derivation scope is fixed at creation: switching it after the fact would
+    // orphan attachment rows (node entities vs edge pairs live in different
+    // tables) and flip the model between contextual-sync and standard handling.
+    const existing = await getMentalModelWithRelations(db, idCheck.id);
+    const currentScope = existing?.success ? (existing.data.mm_derivation_scope ?? 'none') : 'none';
+    const requested = normaliseDerivationScope(body.derivation_scope);
+    if (requested === null) {
+      const duration = Date.now() - start;
+      return sendResponse({ res, status: 400, error: 'derivation_scope must be one of: node, edge, none', code: 'VALIDATION_ERROR', logger, method: 'PUT', path, duration });
+    }
+    if ((requested ?? 'none') !== currentScope) {
+      const duration = Date.now() - start;
+      return sendResponse({
+        res,
+        status: 409,
+        error: `derivation_scope is immutable after creation (current: ${currentScope})`,
+        code: 'SCOPE_IMMUTABLE',
+        logger,
+        method: 'PUT',
+        path,
+        duration,
+      });
+    }
+    data.mm_derivation_scope = requested ?? 'none';
   }
   if (body.refresh_mode !== undefined) {
     data.mm_refresh_mode = normaliseRefreshMode(body.refresh_mode);
@@ -634,7 +637,6 @@ router.get('/:id/derived', async (req, res) => {
  *                   type: object
  *                   properties:
  *                     role: { type: string }
- *                     template_role: { type: string }
  *                     source_query: { type: string }
  *                     returns: { type: string }
  *     responses:
@@ -664,8 +666,7 @@ router.post('/compose-preview', async (req, res) => {
   const inputs = items.map((item) => ({
     returns: item.returns,
     source_query: item.source_query,
-    role: item.role,
-    template_role: item.template_role,
+    model_ext_id: item.model_ext_id,
   }));
   const results = await composeMentalModelPromptBatch(db, inputs);
   sendResponse({ res, status: 200, data: { results }, logger, method: 'POST', path, duration: Date.now() - start });
@@ -712,7 +713,7 @@ router.put('/:id/entities/:entity_id/overrides', async (req, res) => {
   if (!idCheck.valid) return;
   const mmId = idCheck.id;
 
-  if (!(await requireNonContextualTemplateRole(db, res, mmId, path, start))) return;
+  if (!(await requireNonEdgeScopeTemplate(db, res, mmId, path, start))) return;
 
   const entityIdCheck = validateId({ req, res, paramName: 'entity_id', logger, path: `/mentalmodels/${mmId}/entities`, start });
   if (!entityIdCheck.valid) return;
@@ -780,7 +781,7 @@ router.delete('/:id/entities/:entity_id/overrides', async (req, res) => {
   if (!idCheck.valid) return;
   const mmId = idCheck.id;
 
-  if (!(await requireNonContextualTemplateRole(db, res, mmId, path, start))) return;
+  if (!(await requireNonEdgeScopeTemplate(db, res, mmId, path, start))) return;
 
   const entityIdCheck = validateId({ req, res, paramName: 'entity_id', logger, path: `/mentalmodels/${mmId}/entities`, start });
   if (!entityIdCheck.valid) return;
@@ -838,7 +839,7 @@ router.put('/:id/entities/overrides', async (req, res) => {
   if (!idCheck.valid) return;
   const mmId = idCheck.id;
 
-  if (!(await requireNonContextualTemplateRole(db, res, mmId, path, start))) return;
+  if (!(await requireNonEdgeScopeTemplate(db, res, mmId, path, start))) return;
 
   const body = req.body;
   const entityIds = Array.isArray(body.entity_ids) ? body.entity_ids : [];
@@ -1105,7 +1106,7 @@ router.post('/:id/entities/add', async (req, res) => {
   if (!idCheck.valid) return;
   const mmId = idCheck.id;
 
-  if (!(await requireNonContextualTemplateRole(db, res, mmId, path, start))) return;
+  if (!(await requireNonEdgeScopeTemplate(db, res, mmId, path, start))) return;
 
   const bodyIdCheck = validateBodyId({ req, res, field: 'id', logger, path, start });
   if (!bodyIdCheck.valid) return;
@@ -1158,7 +1159,7 @@ router.post('/:id/entities/remove', async (req, res) => {
   if (!idCheck.valid) return;
   const mmId = idCheck.id;
 
-  if (!(await requireNonContextualTemplateRole(db, res, mmId, path, start))) return;
+  if (!(await requireNonEdgeScopeTemplate(db, res, mmId, path, start))) return;
 
   const bodyIdCheck = validateBodyId({ req, res, field: 'id', logger, path, start });
   if (!bodyIdCheck.valid) return;
@@ -1173,6 +1174,133 @@ router.post('/:id/entities/remove', async (req, res) => {
     successData: { success: true },
     logger, method: 'POST', path, start,
   });
+});
+
+/* ═══════════════════════════════════════════
+   EDGE-ENTITY PAIRS (edge-scope templates)
+   ═══════════════════════════════════════════ */
+
+/**
+ * @openapi
+ * /mentalmodels/{id}/edge-entities:
+ *   get:
+ *     summary: List exact (from, to) entity pairs attached to an edge-scope template
+ *     tags: [MentalModels]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer }
+ *     responses:
+ *       200:
+ *         description: List of attached pairs
+ */
+router.get('/:id/edge-entities', async (req, res) => {
+  const start = Date.now();
+  const path = `/mentalmodels/${req.params.id}/edge-entities`;
+  const idCheck = validateId({ req, res, paramName: 'id', logger, path: '/mentalmodels', start });
+  if (!idCheck.valid) return;
+  const pairs = listMentalModelEdgeEntityPairs(db, idCheck.id);
+  sendResponse({ res, status: 200, data: pairs.success ? pairs.data : [], logger, method: 'GET', path, duration: Date.now() - start });
+});
+
+/**
+ * @openapi
+ * /mentalmodels/{id}/edge-entities/add:
+ *   post:
+ *     summary: Attach an exact (from, to) entity pair to an edge-scope template
+ *     tags: [MentalModels]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [from_ent_id, to_ent_id]
+ *             properties:
+ *               from_ent_id: { type: integer }
+ *               to_ent_id: { type: integer }
+ *     responses:
+ *       201:
+ *         description: Pair attached
+ *       400:
+ *         description: Validation error (wrong scope, unknown entity)
+ */
+router.post('/:id/edge-entities/add', async (req, res) => {
+  const start = Date.now();
+  const path = `/mentalmodels/${req.params.id}/edge-entities/add`;
+  const idCheck = validateId({ req, res, paramName: 'id', logger, path: '/mentalmodels', start });
+  if (!idCheck.valid) return;
+  const mmId = idCheck.id;
+
+  const fromCheck = validateBodyId({ req, res, field: 'from_ent_id', logger, path, start });
+  if (!fromCheck.valid) return;
+  const toCheck = validateBodyId({ req, res, field: 'to_ent_id', logger, path, start });
+  if (!toCheck.valid) return;
+
+  try {
+    const result = addMentalModelEdgeEntityPair(db, mmId, fromCheck.id, toCheck.id);
+    if (!result.success) {
+      sendResponse({ res, status: 400, error: result.error, code: result.code || 'DATABASE_ERROR', logger, method: 'POST', path, duration: Date.now() - start });
+      return;
+    }
+    sendResponse({ res, status: 201, data: result.data, logger, method: 'POST', path, duration: Date.now() - start });
+  } catch (err) {
+    const status = err.code === 'ENTITY_NOT_FOUND' ? 400 : 400;
+    sendResponse({ res, status, error: err.message, code: err.code || 'VALIDATION_ERROR', logger, method: 'POST', path, duration: Date.now() - start });
+  }
+});
+
+/**
+ * @openapi
+ * /mentalmodels/{id}/edge-entities/remove:
+ *   post:
+ *     summary: Remove an exact (from, to) entity pair from an edge-scope template
+ *     tags: [MentalModels]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [from_ent_id, to_ent_id]
+ *             properties:
+ *               from_ent_id: { type: integer }
+ *               to_ent_id: { type: integer }
+ *     responses:
+ *       200:
+ *         description: Pair removed
+ *       404:
+ *         description: Pair not found
+ */
+router.post('/:id/edge-entities/remove', async (req, res) => {
+  const start = Date.now();
+  const path = `/mentalmodels/${req.params.id}/edge-entities/remove`;
+  const idCheck = validateId({ req, res, paramName: 'id', logger, path: '/mentalmodels', start });
+  if (!idCheck.valid) return;
+  const mmId = idCheck.id;
+
+  const fromCheck = validateBodyId({ req, res, field: 'from_ent_id', logger, path, start });
+  if (!fromCheck.valid) return;
+  const toCheck = validateBodyId({ req, res, field: 'to_ent_id', logger, path, start });
+  if (!toCheck.valid) return;
+
+  const removed = removeMentalModelEdgeEntityPair(db, mmId, fromCheck.id, toCheck.id);
+  if (!removed.success || !removed.data) {
+    sendResponse({ res, status: 404, error: 'Edge-entity pair not associated with mental model', code: 'NOT_FOUND', logger, method: 'POST', path, duration: Date.now() - start });
+    return;
+  }
+  sendResponse({ res, status: 200, data: { success: true }, logger, method: 'POST', path, duration: Date.now() - start });
 });
 
 /* ═══════════════════════════════════════════
@@ -1322,7 +1450,7 @@ router.post('/batch/updateentities', async (req, res) => {
   }
 
   for (const mmId of mmIds) {
-    if (!(await requireNonContextualTemplateRole(db, res, mmId, path, start))) return;
+    if (!(await requireNonEdgeScopeTemplate(db, res, mmId, path, start))) return;
   }
 
   const result = await batchUpdateMentalModelEntities(db, mmIds, entitiesToAdd, entitiesToRemove);

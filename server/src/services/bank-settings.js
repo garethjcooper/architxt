@@ -68,9 +68,11 @@ Many mental models use a standard data envelope schema in json. The shape is sho
   disposition: { empathy: 1, literalism: 4, skepticism: 1 },
   retain_extraction_mode: 'verbose',
   retain_chunk_size: 2000,
+  default_observation_scopes: 'per_tag',
 };
 
 const EXTRACTION_MODES = ['concise', 'verbose', 'custom', 'verbatim', 'chunks'];
+const OBSERVATION_SCOPES = ['per_tag', 'combined', 'all_combinations', 'shared'];
 
 function normalizeSettings(row) {
   if (!row) return null;
@@ -89,6 +91,10 @@ function normalizeSettings(row) {
     ? row.retain_chunk_size
     : DEFAULT_BANK_SETTINGS.retain_chunk_size;
 
+  const scopes = OBSERVATION_SCOPES.includes(row.default_observation_scopes)
+    ? row.default_observation_scopes
+    : DEFAULT_BANK_SETTINGS.default_observation_scopes;
+
   return {
     retain_mission: normalizeText(row.retain_mission ?? DEFAULT_BANK_SETTINGS.retain_mission),
     observations_mission: normalizeText(row.observations_mission ?? DEFAULT_BANK_SETTINGS.observations_mission),
@@ -97,6 +103,7 @@ function normalizeSettings(row) {
     disposition,
     retain_extraction_mode: mode,
     retain_chunk_size: chunkSize,
+    default_observation_scopes: scopes,
   };
 }
 
@@ -112,8 +119,8 @@ export function getBankSettings() {
 export function updateBankSettings(payload) {
   const dispositionJson = JSON.stringify(payload.disposition ?? DEFAULT_BANK_SETTINGS.disposition);
   const sql = `
-    INSERT INTO bank_settings (bs_id, retain_mission, observations_mission, reflect_mission, disposition, retain_extraction_mode, retain_chunk_size, entities_allow_free_form)
-    VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO bank_settings (bs_id, retain_mission, observations_mission, reflect_mission, disposition, retain_extraction_mode, retain_chunk_size, entities_allow_free_form, default_observation_scopes)
+    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(bs_id) DO UPDATE SET
       retain_mission = excluded.retain_mission,
       observations_mission = excluded.observations_mission,
@@ -122,8 +129,12 @@ export function updateBankSettings(payload) {
       retain_extraction_mode = excluded.retain_extraction_mode,
       retain_chunk_size = excluded.retain_chunk_size,
       entities_allow_free_form = excluded.entities_allow_free_form,
+      default_observation_scopes = excluded.default_observation_scopes,
       bs_updated_at = CURRENT_TIMESTAMP
   `;
+  const observationScopes = OBSERVATION_SCOPES.includes(payload.default_observation_scopes)
+    ? payload.default_observation_scopes
+    : DEFAULT_BANK_SETTINGS.default_observation_scopes;
   stmt(db, sql).run(
     normalizeText(payload.retain_mission ?? DEFAULT_BANK_SETTINGS.retain_mission),
     normalizeText(payload.observations_mission ?? DEFAULT_BANK_SETTINGS.observations_mission),
@@ -131,7 +142,8 @@ export function updateBankSettings(payload) {
     dispositionJson,
     payload.retain_extraction_mode ?? DEFAULT_BANK_SETTINGS.retain_extraction_mode,
     payload.retain_chunk_size ?? DEFAULT_BANK_SETTINGS.retain_chunk_size,
-    payload.entities_allow_free_form === true ? 1 : 0
+    payload.entities_allow_free_form === true ? 1 : 0,
+    observationScopes
   );
   logger.info('Updated bank_settings master defaults');
   return { success: true, settings: { ...payload } };

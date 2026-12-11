@@ -17,7 +17,7 @@ The following fields are shown when you create or edit a mental model in the arc
 | **External ID** | `ext_id` | Stable identifier. Must be unique and is used when syncing to Hindsight. |
 | **Name** | `name` | Display name. |
 | **Source Query** | `source_query` | The actual request text sent to the model. |
-| **Template Role** | `template_role` | Optional role for contextual-graph templates. |
+| **Derivation Scope** | `derivation_scope` | For templates: whether the model derives to a **Node** or an **Edge**. `none` for plain models. |
 | **Refresh Mode** | `refresh_mode` | `Full` rebuild or `Delta` incremental update. | [Refresh mode](https://hindsight.vectorize.io/developer/api/mental-models#refresh-mode) |
 | **Tags Match** | `tags_match_mode` | How document tags must match the model's tags. | [Tags and visibility](https://hindsight.vectorize.io/developer/api/mental-models#tags-and-visibility) |
 | **Refresh after consolidation** | `refresh_after_consolidation` | Run a refresh once memory consolidation completes. | [Automatic refresh](https://hindsight.vectorize.io/developer/api/mental-models#automatic-refresh) |
@@ -77,7 +77,18 @@ Entities come from architxt's contextual graph, not from a separate entity store
 
 ### Contextual mental models
 
-You **cannot** assign entities to a contextual mental model. A contextual model is already bound to a specific node, edge, or seed in the contextual graph through its **Template Role** and its concrete **Node ID**, **Edge ID**, or **Seed ID**. The **Entities** button is disabled in the UI when a contextual-graph template role is selected, and the API rejects attempts to attach entities to a role-based model.
+You **cannot** assign entities to a contextual mental model. A contextual model is already bound to a specific node or edge in the contextual graph through the template's **Derivation Scope** and its concrete **Node ID** or **Edge ID**. The **Entities** button is disabled in the UI for graph-scoped templates, and the API rejects attempts to attach entities to them.
+
+The exception is **restriction by attachment**, described below: node-scope and edge-scope templates can use attachment rows to *limit which graph items they expand to*. Attachments never change a contextual model's settings — they only narrow coverage — and contextual instances are not individually editable.
+
+### Attaching entities and edge pairs to scoped templates
+
+Scoped templates accept attachments that filter expansion:
+
+- **Node-scope templates** accept entity attachments via the **Entities** button (same as standard templates). During graph expansion, the template only derives models for nodes matching the attached entities.
+- **Edge-scope templates** accept **edge-entity pairs** — exact `(from, to)` entity pairs managed through the endpoints `GET/POST /mentalmodels/:id/edge-entities`, `/edge-entities/add`, and `/edge-entities/remove` (the **Entities** button on the **Mental Models** page opens the pair manager). During expansion the template only derives models for those exact pairs. The entities column of the models table renders pairs as `type:id → type:id` pills.
+
+With no attachment rows, a scoped template expands to **all** qualifying nodes/edges (existing behavior). Attachments only narrow the set; they do not make the template's instances editable per item.
 
 ### Derived templates
 
@@ -120,50 +131,44 @@ Not every model can become a template. Validation in `validateEntityTemplateElig
 
 - **Entity Template** is enabled.
 - A **Source Query** is present.
-- Either **External ID** or **Name** contains a supported entity placeholder (system templates and the built-in `User entity derived` role are exempt).
+- Either **External ID** or **Name** contains a supported entity placeholder (system templates and the built-in entity-derived template are exempt).
 
 ## Contextual mental models
 
-Contextual mental models are templates tied to the **contextual graph**. They are identified by a **Template Role** and have a **Scope** of **Node**, **Edge**, or **Seed**.
+Contextual mental models are templates tied to the **contextual graph**. They are identified by their template **External ID** and have a **Derivation Scope** of **Node** or **Edge**.
 
-You can see contextual mental models in the **Contextual Graph → Mental Models** tab. Each row shows the role's display name, its scope, and the concrete node, edge, or seed it is bound to.
+You can see contextual mental models in the **Context Graph → Mental Models** tab. Each row shows the template's display name, its scope, and the concrete node or edge it is bound to.
 
-### Template roles
+### Derivation scope
 
-A **Template Role** is the reusable shape that a contextual mental model takes. It defines:
+The **Derivation Scope** is the reusable shape that a contextual mental model takes. It defines:
 
-- **Role ID** — the stable machine name, e.g. `sys_entity_summary` or `custom_component_summary`.
+- **Scope** — whether the template applies to a single node or an edge between two nodes. Set on the mental model create/edit form; `none` means the model is not graph-scoped.
 - **Display Name** — the human-readable label shown in the UI.
-- **Scope** — whether the role applies to a single node, an edge between two nodes, or a seed node used for discovery.
-- **Sort order** — controls ordering in lists.
 
-You create and manage roles on the **Template Roles** page (linked from the main sidebar). Built-in roles start with `sys_` and cannot be edited except for their display name and sort order. Custom roles cannot use the `sys_` prefix or the reserved ID `user_entity_derived`.
+The scope is **fixed at creation** and cannot be changed afterwards: updating a model with a different `derivation_scope` returns `409 SCOPE_IMMUTABLE`. Switching scope post-create would orphan attachment rows (node entities and edge pairs live in different tables) and flip a model between contextual-sync and standard handling. In the UI the scope selector in the details dialog is disabled and the save path never sends the field.
 
-When you edit a mental model, the **Template Role** field only shows roles that match the model's purpose. In create mode, system roles are hidden because they are seeded automatically and should not be created twice.
+When you edit a mental model, the **Derivation Scope** field only shows scopes that match the model's purpose. In create mode, system templates are managed automatically and should not be created by hand.
 
-### Built-in system roles
+### Built-in system templates
 
-| Role | Scope | Purpose |
+| Template | Scope | Purpose |
 |---|---|---|
 | `sys_entity_summary` | Node | Summarize a single graph node. |
 | `sys_entity_capabilities` | Node | List capabilities for a single graph node. |
 | `sys_edge_context` | Edge | Explain the relationship between two connected nodes. |
-| `sys_discovery_context` | Seed | Discover context around a seed node plus its neighbors. |
-| `user_entity_derived` | Node | Built-in role for entity-derived mental models in the main mental-model list. |
+| `user_entity_derived` | Node | Built-in template for entity-derived mental models in the main mental-model list. |
 
 These templates are seeded automatically by `server/src/db/ensure-schema.js` and are immutable through the API. The actual derivation is handled by `server/src/services/contextual-graph/template-models.js`.
 
-### Role format rules
+### Scope format rules
 
-Role-based templates must follow strict naming patterns so the contextual graph service can substitute the right placeholders.
+Scope-based templates must follow strict naming patterns so the contextual graph service can substitute the right placeholders.
 
 | Scope | External ID must end with | Name must end with | Required query placeholders |
 |---|---|---|---|
 | **Node** | `-{entity-id}` | ` {entity-name}` | `{entity-name}`, `{entity-id}` |
 | **Edge** | `-{source-id}\|{target-id}` | ` {source-name} <-> {target-name}` | `{source-name}`, `{source-id}`, `{target-name}`, `{target-id}` |
-| **Seed** | `-{seed-id}` | ` {seed-name}` | `{seed-id}`, `{seed-name}` |
-
-Custom template roles can be created through the **Template Roles** admin page, but their role ID cannot start with `sys_` and cannot be `user_entity_derived`.
 
 ## Placeholders
 
@@ -183,7 +188,7 @@ Used by derived mental models and contextual-graph node templates.
 
 ### Contextual-graph placeholders
 
-Contextual-graph placeholders are only meaningful inside a **Template Role**. Each placeholder is valid for a specific **Scope** and the contextual graph service fills it in when it builds the concrete model for a node, edge, or seed.
+Contextual-graph placeholders are only meaningful inside a graph-scoped template (one with a **Derivation Scope** of Node or Edge). Each placeholder is valid for a specific **Scope** and the contextual graph service fills it in when it builds the concrete model for a node or edge.
 
 | Placeholder | Substituted with | Use case | Scope |
 |---|---|---|---|
@@ -193,11 +198,9 @@ Contextual-graph placeholders are only meaningful inside a **Template Role**. Ea
 | `{source-name}` | Source node display name. | Edge-context templates. | **Edge** |
 | `{target-id}` | Target node ID in an edge scope. | Edge-context templates. | **Edge** |
 | `{target-name}` | Target node display name. | Edge-context templates. | **Edge** |
-| `{seed-id}` | Seed node ID for discovery. | Discovery templates. | **Seed** |
-| `{seed-name}` | Seed node display name. | Discovery templates. | **Seed** |
 | `{batch}` | Reserved for batch identifiers. | Future batch operations. | any |
 
-Because the scope is fixed by the **Template Role**, you do not mix node and edge placeholders in the same role. The UI enforces the correct placeholder tails automatically when you create or edit a role-based template.
+Because the scope is fixed by the template's **Derivation Scope**, you do not mix node and edge placeholders in the same template. The UI enforces the correct placeholder tails automatically when you create or edit a scoped template.
 
 ### Runtime placeholders
 
@@ -212,7 +215,7 @@ Because the scope is fixed by the **Template Role**, you do not mix node and edg
 
 The `substitutePlaceholders` helper in `server/src/db/crud/mental-models.js` performs a straightforward `.replaceAll()` for each token. It does not throw if a token is missing; it simply leaves the placeholder in place unless the caller supplies a value. The contextual graph service (`template-models.js`) is stricter: it throws if a required placeholder has no value.
 
-When you edit a role-based template in the UI, you only type the prefix; the required placeholder tail is read-only. For example, a **Node** scope template with prefix `component-summary` automatically becomes:
+When you edit a scoped template in the UI, you only type the prefix; the required placeholder tail is read-only. For example, a **Node** scope template with prefix `component-summary` automatically becomes:
 
 - **External ID**: `component-summary-{entity-id}`
 - **Name**: `component-summary {entity-name}`
@@ -277,11 +280,11 @@ This comparison powers the Hindsight diff view so you can see what would change 
 
 | Aspect | System templates | User templates |
 |---|---|---|
-| Role prefix | `sys_*` | Custom or `user_entity_derived` |
-| Mutability | Immutable name, role, and External ID | Fully editable |
+| External ID prefix | `sys_*` | Custom or `user_entity_derived` |
+| Mutability | Immutable name, scope, and External ID | Fully editable |
 | Seeding | Created by `ensure-schema.js` | Created via API/UI |
 | Purpose | Drive contextual graph features | Drive derived mental models and custom queries |
 
 ## Summary
 
-Mental models are query recipes. **Entity Template** mode turns one recipe into many by substituting placeholders. **Contextual** templates connect those recipes to nodes, edges, and seeds in the graph. Composition turns the raw **Source Query** into the final prompt, and divergence detection keeps architxt and Hindsight in sync.
+Mental models are query recipes. **Entity Template** mode turns one recipe into many by substituting placeholders. **Contextual** templates connect those recipes to nodes and edges in the graph. Composition turns the raw **Source Query** into the final prompt, and divergence detection keeps architxt and Hindsight in sync.

@@ -3,8 +3,7 @@ import { db } from '../db/connection.js';
 import { createLogger } from '../utils/logger.js';
 import { 
   handleGetById, 
-  handleDeleteById, 
-  sendResponse,
+  handleDeleteById,
   validateId,
   validateRequiredString,
   validateEnum,

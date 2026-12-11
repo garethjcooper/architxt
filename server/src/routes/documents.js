@@ -1,7 +1,4 @@
 import { Router } from 'express';
-import multer from 'multer';
-import { config } from '../config.js';
-import { createLogger } from '../utils/logger.js';
 
 import documentsCore from './documents-core.js';
 import documentsWorkflow from './documents-workflow.js';
@@ -10,16 +7,9 @@ import documentTags from './document-tags.js';
 import documentMetadata from './document-metadata.js';
 import documentRetainRuns from './document-retain-runs.js';
 
-const logger = createLogger('documents-route');
 const router = Router();
 
 // Multer for upload endpoint (used by documents-core)
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: config.storage?.max_file_size || 100 * 1024 * 1024
-  }
-});
 
 /**
  * Documents Router - Composed from focused sub-routers

@@ -7,6 +7,8 @@
 
 import { createLogger } from '../../utils/logger.js';
 import { retainMemories, resolveChildOperationId } from './memories.js';
+import { getDocument, patchDocument } from './documents.js';
+import { computeDocumentDivergence, tagsOnlyDivergence } from './document-divergence.js';
 import { db } from '../../db/connection.js';
 import { getDocument as getArchitxtDocument } from '../../db/crud/documents.js';
 import { getExpandedDocumentMetadata } from '../../db/crud/document-metadata.js';
@@ -76,6 +78,39 @@ export async function pushDocument(serverId, bankId, docId) {
     return { success: false, error: `Document ${docId} not found` };
   }
 
+  const extId = doc.doc_ext_id || String(docId);
+
+  // ── Two-tier push ──────────────────────────────────────────────────────
+  // If the document already exists on the bank AND only the tags differ,
+  // a modify-only PATCH is enough — no retain, no re-extraction.
+  // Any other divergence (content/metadata/context/date) requires a full
+  // retain: Hindsight has no partial-update endpoint for those fields.
+  const existingResult = await getDocument(serverId, bankId, extId);
+  if (existingResult.success && existingResult.document) {
+    const divergence = computeDocumentDivergence({
+      contentHash: doc.doc_content_hash,
+      tags: doc.tags,
+      metadata: doc.metadata,
+      context: doc.context,
+      date: doc.doc_timestamp,
+    }, existingResult.document);
+
+    if (tagsOnlyDivergence(divergence)) {
+      logger.info('Tags-only divergence — PATCH instead of retain', { serverId, bankId, docId, extId, archTags: doc.tags, bankTags: existingResult.document.tags });
+      // PATCH replaces the whole tag set; send the exact architxt list ([] clears)
+      const patchResult = await patchDocument(serverId, bankId, extId, { tags: doc.tags });
+      if (!patchResult.success) {
+        logger.error('Tags-only PATCH failed', { serverId, bankId, docId, extId, error: patchResult.error });
+        return { success: false, error: patchResult.error };
+      }
+      return { success: true, mode: 'tags_patch', divergence };
+    }
+    logger.info('Non-tags divergence — full retain', { serverId, bankId, docId, extId, divergence });
+  } else if (!existingResult.success && existingResult.error !== 'Document not found') {
+    // Distinguish 404 (new doc → retain) from a real fetch failure
+    logger.warn('Could not check existing bank document — falling back to retain', { serverId, bankId, docId, extId, error: existingResult.error });
+  }
+
   // Read content from DB or from disk source_path
   let content = doc.doc_content || '';
   if (!content && doc.doc_source_path) {
@@ -91,7 +126,7 @@ export async function pushDocument(serverId, bankId, docId) {
   const payload = {
     items: [{
       content: content,
-      document_id: doc.doc_ext_id || String(docId),
+      document_id: extId,
       timestamp: doc.doc_timestamp || null,
       context: doc.context,
       metadata: Object.keys(doc.metadata).length > 0 ? doc.metadata : undefined,
@@ -164,6 +199,7 @@ export async function pushDocument(serverId, bankId, docId) {
 
   return {
     success: true,
+    mode: 'retain',
     operationId: childOperationId,
     popId,
   };

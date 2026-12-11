@@ -6,14 +6,8 @@ import { contentHash } from './normalize-model-output.js';
 import { applyModelOutput } from './apply-model-output.js';
 import { createLogger } from '../../utils/logger.js';
 import { stripModelRefsFromProperties } from './graph-model-refs.js';
-import { isContextualGraphRole, getRoleScopeMap } from '../../db/crud/template-roles.js';
 import { toEnvelopeWithFallback, isEnvelopeEmpty } from './to-envelope.js';
 import { deriveEdgeContextEdges } from './table-to-edges.js';
-
-const ROLES = {
-  edgeContext: 'sys_edge_context',
-  discoveryContext: 'sys_discovery_context',
-};
 
 const logger = createLogger('contextual-graph-refresh-patches');
 
@@ -71,15 +65,14 @@ function getModelContentHashSource(model) {
 }
 
 function buildLocalModel(model, scope) {
-  const refRole = scope?.ref?.role;
-  if (!refRole) {
-    throw new Error('Cannot build local model without known role');
+  const modelExtId = scope?.ref?.model_ext_id;
+  if (!modelExtId) {
+    throw new Error('Cannot build local model without a known template ext_id');
   }
   return {
     mm_ext_id: model.id,
-    mm_template_role: refRole,
-    mm_dimension: refRole,
     mm_name: model.name || model.id,
+    model_ext_id: modelExtId,
     scope: scope?.ref?.scope,
   };
 }
@@ -163,8 +156,7 @@ export function extractModelRefsFromDb(db, serverId, bankId) {
   for (const node of nodes) {
     const refs = node.properties?.provenance?.model_refs || [];
     for (const ref of refs) {
-      if (!ref?.ext_id || !ref?.role) continue;
-      if (!isContextualGraphRole(ref.role)) continue;
+      if (!ref?.ext_id) continue;
       byExtId.set(ref.ext_id, { type: 'node', id: node.cgn_id, ref, node });
     }
   }
@@ -174,8 +166,7 @@ export function extractModelRefsFromDb(db, serverId, bankId) {
   for (const edge of edges) {
     const refs = edge.cge_properties?.provenance?.model_refs || [];
     for (const ref of refs) {
-      if (!ref?.ext_id || !ref?.role) continue;
-      if (!isContextualGraphRole(ref.role)) continue;
+      if (!ref?.ext_id) continue;
       byExtId.set(ref.ext_id, { type: 'edge', id: edge.cge_id, ref, edge });
     }
   }
@@ -316,6 +307,7 @@ export async function refreshContextualGraphPatches(db, serverId, bankId, option
     skippedPendingRerun: 0,
     skippedStaleRef: 0,
     skippedOutOfScopeEdges: 0,
+    scopeMismatches: 0,
     strippedMissingRemote: 0,
     applied: 0,
     failed: 0,
@@ -407,7 +399,7 @@ export async function refreshContextualGraphPatches(db, serverId, bankId, option
       stats.strippedMissingRemote += 1;
       logger.info('Stripping local ref for missing remote contextual mental model', {
         extId,
-        role: scope.ref?.role,
+        model_ext_id: scope.ref?.model_ext_id,
         scopeType: scope.type,
         scopeId: scope.id,
       });
@@ -511,10 +503,17 @@ export async function refreshContextualGraphPatches(db, serverId, bankId, option
         continue;
       }
 
-      const role = scope.ref?.role;
-      const scopeMap = getRoleScopeMap(db);
-      const roleScope = scopeMap.get(role);
-      const graphRole = role === ROLES.edgeContext || role === ROLES.discoveryContext || roleScope === 'edge' || roleScope === 'seed';
+      const modelExtId = scope.ref?.model_ext_id;
+      const roleScope = modelExtId
+        ? (db.prepare('SELECT mm_derivation_scope FROM mental_models WHERE mm_ext_id = ?').get(modelExtId)?.mm_derivation_scope || null)
+        : null;
+      const derivedScope = scope.ref?.scope?.source_id ? 'edge'
+        : scope.ref?.scope?.seed_id ? 'seed'
+        : scope.ref?.scope?.node_id ? 'node'
+        : null;
+      const graphRole = (roleScope === 'edge' || roleScope === 'seed' || derivedScope === 'edge' || derivedScope === 'seed')
+        || String(modelExtId || '').startsWith('edge-ctx-')
+        || String(modelExtId || '').startsWith('discover-');
 
       const oldHash = scope.ref.content_hash;
       const hashChanged = !oldHash || oldHash !== newHash;
@@ -522,7 +521,7 @@ export async function refreshContextualGraphPatches(db, serverId, bankId, option
 
       logger.debug('Evaluating contextual mental model', {
         extId: model.id,
-        role,
+        model_ext_id: scope.ref?.model_ext_id,
         roleScope,
         graphRole,
         scopeType: scope.type,
@@ -587,7 +586,7 @@ export async function refreshContextualGraphPatches(db, serverId, bankId, option
           });
           logger.warn('Skipping stale contextual model ref; backing node/edge is missing', {
             extId: model.id,
-            role: scope.ref?.role,
+            model_ext_id: scope.ref?.model_ext_id,
             code: applyResult.code,
           });
           continue;
@@ -608,6 +607,16 @@ export async function refreshContextualGraphPatches(db, serverId, bankId, option
         logger.info('Skipped out-of-skeleton edges from edge-ctx model', {
           extId: model.id,
           skippedOutOfScope,
+        });
+      }
+      const scopeMismatches = applyResult.applied?.scopeMismatches || [];
+      if (scopeMismatches.length > 0) {
+        stats.scopeMismatches += scopeMismatches.length;
+        stats.errors.push({ extId: model.id, error: `skipped ${scopeMismatches.length} out-of-scope edge(s)`, code: 'SCOPE_MISMATCH', mismatches: scopeMismatches });
+        logger.warn('edge-ctx model emitted out-of-scope edges; skipped (in-pair edges applied)', {
+          extId: model.id,
+          skipped: scopeMismatches.length,
+          mismatches: scopeMismatches,
         });
       }
       const updatedRef = { ...scope.ref, content_hash: newHash, fetched_at: timestamp, attached_at: scope.ref.attached_at || timestamp };

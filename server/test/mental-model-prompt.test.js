@@ -185,7 +185,8 @@ describe('validateEntityTemplateEligibility', () => {
       mm_is_template: 'true',
       mm_name: 'Summary for {entity-name}',
       mm_ext_id: 'summary-{entity-id}',
-      mm_source_query: '',
+      mm_derivation_scope: 'node',
+      mm_source_query: 'Summarize {entity-name}',
     });
     assert.equal(result.valid, true);
   });
@@ -195,7 +196,8 @@ describe('validateEntityTemplateEligibility', () => {
       mm_is_template: 'true',
       mm_name: 'Edge context: {source-name} ↔ {target-name}',
       mm_ext_id: 'edge-ctx-{source-id}|{target-id}',
-      mm_source_query: '',
+      mm_derivation_scope: 'edge',
+      mm_source_query: 'Describe {source-name} and {target-name}',
     });
     assert.equal(result.valid, true);
   });
@@ -205,7 +207,8 @@ describe('validateEntityTemplateEligibility', () => {
       mm_is_template: 'true',
       mm_name: 'Static name',
       mm_ext_id: 'static-id',
-      mm_source_query: '',
+      mm_derivation_scope: 'node',
+      mm_source_query: 'Static query',
     });
     assert.equal(result.valid, false);
     assert.equal(result.code, 'VALIDATION_ERROR');

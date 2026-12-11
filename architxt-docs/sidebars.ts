@@ -51,7 +51,7 @@ const sidebars: SidebarsConfig = {
       type: 'category',
       label: 'Context Graph',
       collapsed: false,
-      items: ['context-patches/overview', 'context-patches/graph', 'context-patches/candidates', 'context-patches/mental-models', 'context-patches/sync-jobs', 'context-patches/bank-graph-settings'],
+      items: ['context-patches/overview', 'context-patches/graph', 'context-patches/patches', 'context-patches/mental-models', 'context-patches/sync-jobs', 'context-patches/bank-graph-settings'],
     },
     {
       type: 'category',

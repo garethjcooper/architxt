@@ -9,16 +9,19 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { ServerBankSelectors, type SelectorBank } from '@/app/research-shared/server-bank-selectors';
 import { serversApi, contextualGraphApi, mentalModelsApi, type GraphNode as ApiGraphNode, type GraphEdge as ApiGraphEdge } from '@/lib/api/client';
+import type { Server } from '@/lib/types';
 import { usePersistentServerBank } from '@/lib/use-persistent-server-bank';
 import { createLogger } from '@/lib/logger';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { formatDistanceToNow } from 'date-fns';
-import { Search, RefreshCw, Loader2, Download } from "lucide-react";
+import { Search, RefreshCw, Loader2, Download, Pencil, Trash2 } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { SyncJobsTab } from './sync-jobs-tab';
 import { MentalModelsTab } from './mental-models-tab';
-import { CandidatesTab } from './candidates-tab';
+import { BankConfigDialog } from './bank-config-dialog';
+import { BankDestructiveDialog } from './bank-destructive-dialog';
+import { PatchesTab } from './patches-tab';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { GraphExportDialog } from './graph-export-dialog';
 
@@ -64,6 +67,8 @@ export default function ContextManagerPage() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [confirmRunSyncOpen, setConfirmRunSyncOpen] = useState(false);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [bankConfigOpen, setBankConfigOpen] = useState(false);
+  const [bankDestructiveOpen, setBankDestructiveOpen] = useState(false);
 
   // Graph tab search/filter state.
   const [graphSearch, setGraphSearch] = useState('');
@@ -79,6 +84,21 @@ export default function ContextManagerPage() {
   const bankId = selectedBankId;
 
   const selectedServer = servers.find((s) => s.id === serverId);
+  const selectedServerFull = useMemo<Server | null>(() => {
+    if (!selectedServer) return null;
+    return {
+      id: selectedServer.id,
+      base_url: selectedServer.base_url || '',
+      name: selectedServer.name || '',
+      api_key: null,
+      api_version: null,
+      contextual_graph_banks: selectedServer.contextual_graph_banks || [],
+      mcp_default: 0,
+      mcp_default_bank: null,
+      created_at: '',
+      updated_at: '',
+    };
+  }, [selectedServer]);
   const bankConfig = useMemo(() => {
     if (!selectedServer?.contextual_graph_banks) return null;
     const banks = Array.isArray(selectedServer.contextual_graph_banks)
@@ -90,69 +110,66 @@ export default function ContextManagerPage() {
   const restriction = bankConfig?.restriction || {};
   const importRestriction = restriction.import || {};
   const deployRestriction = restriction.deploy || {};
-  const [templateRoles, setTemplateRoles] = useState<{ value: string; label: string; derivation_scope: string }[]>([]);
-  const [loadingRoles, setLoadingRoles] = useState(false);
+  const [templateModels, setTemplateModels] = useState<{ ext_id: string; name: string }[]>([]);
 
   const roleScopeMap = useMemo(() => {
     return Object.fromEntries(
-      templateRoles.map((r) => [r.value, (r.derivation_scope || '').toUpperCase()])
+      templateModels.map((m) => [m.ext_id, ''])
     );
-  }, [templateRoles]);
+  }, [templateModels]);
 
   const roleLabelMap = useMemo(() => {
-    return Object.fromEntries(
-      templateRoles.map((r) => [r.value, r.label || ''])
-    );
-  }, [templateRoles]);
+    return Object.fromEntries(templateModels.map((m) => [m.ext_id, m.name || '']));
+  }, [templateModels]);
 
   useEffect(() => {
     if (!selectedServer) return;
     let cancelled = false;
-    setLoadingRoles(true);
-    mentalModelsApi.listTemplateRoles()
-      .then((roles) => {
+    mentalModelsApi.list()
+      .then((list) => {
         if (cancelled) return;
-        setTemplateRoles(roles || []);
+        setTemplateModels(
+          (list || [])
+            .filter((m) => m.is_template && m.ext_id)
+            .map((m) => ({ ext_id: m.ext_id, name: m.name || m.ext_id })),
+        );
       })
-      .catch((err) => {
-        if (cancelled) return;
-        logger.error('Failed to load template roles', { error: err });
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingRoles(false);
+      .catch(() => {
+        if (!cancelled) setTemplateModels([]);
       });
     return () => { cancelled = true; };
   }, [selectedServer?.id]);
 
-  const allowedModelTypes = useMemo(() => {
-    return deployRestriction.allowed_model_types || [];
-  }, [deployRestriction.allowed_model_types]);
+  const allowedModels = useMemo(() => {
+    return deployRestriction.allowed_models || [];
+  }, [deployRestriction.allowed_models]);
 
-  const modelTypeLabelMap = useMemo(() => {
+  const modelLabelMap = useMemo(() => {
     const map = new Map<string, string>();
-    for (const r of templateRoles) {
-      if (r.value) map.set(r.value, r.label || r.value);
+    for (const m of templateModels) {
+      map.set(m.ext_id, m.name);
     }
     return map;
-  }, [templateRoles]);
+  }, [templateModels]);
   const topKNodes = importRestriction.top_k_nodes;
   const maxModelsPerRun = deployRestriction.max_models_per_run;
 
-  useEffect(() => {
-    async function loadServers() {
-      try {
-        setLoadingServers(true);
-        const data = await serversApi.list();
-        setServers(data.map((s) => ({ id: s.id, name: s.name || s.base_url, contextual_graph_banks: s.contextual_graph_banks })));
-      } catch (err) {
-        logger.error('Failed to load servers', { error: err });
-        toast.error('Failed to load servers');
-      } finally {
-        setLoadingServers(false);
-      }
+  const loadServers = useCallback(async () => {
+    try {
+      setLoadingServers(true);
+      const data = await serversApi.list();
+      setServers(data.map((s) => ({ id: s.id, name: s.name || s.base_url, contextual_graph_banks: s.contextual_graph_banks })));
+    } catch (err) {
+      logger.error('Failed to load servers', { error: err });
+      toast.error('Failed to load servers');
+    } finally {
+      setLoadingServers(false);
     }
-    loadServers();
   }, []);
+
+  useEffect(() => {
+    loadServers();
+  }, [loadServers]);
 
   useEffect(() => {
     if (!serverId) {
@@ -280,7 +297,10 @@ export default function ContextManagerPage() {
     const isMentalModelEdge = (e: DisplayEdge) =>
       e.id.startsWith('hindsight-') ||
       e.properties.provenance?.source === 'hindsight' ||
-      e.modelRefs.some((r) => r.role && (roleScopeMap[r.role] === 'EDGE' || r.role === 'sys_edge_context'));
+      e.modelRefs.some((r) => {
+        const id = r.model_ext_id || r.ext_id;
+        return !!id && (roleScopeMap[id] === 'EDGE' || id === 'edge-ctx-{source-id}|{target-id}' || id.startsWith('edge-ctx-'));
+      });
 
     const rows: Array<{
       edge: DisplayEdge;
@@ -430,7 +450,7 @@ export default function ContextManagerPage() {
       return;
     }
     // Refresh graph data whenever the user switches back to a data-driven tab.
-    if (activeTab === 'graph' || activeTab === 'candidates' || activeTab === 'models') {
+    if (activeTab === 'graph' || activeTab === 'models') {
       loadGraph();
     }
   }, [serverId, bankId, activeTab, loadGraph]);
@@ -483,18 +503,18 @@ export default function ContextManagerPage() {
           ) : (
             <div className="space-y-2">
                   {modelRefs.map((ref, i) => {
-                    const roleLabel = getRoleLabel(ref.role, roleLabelMap);
-                    const scopeLabel = getRoleScopeLabel(ref.role, roleScopeMap);
+                    const roleLabel = getRoleLabel(ref.model_ext_id, roleLabelMap);
+                    const scopeLabel = getRoleScopeLabel(ref.model_ext_id, roleScopeMap);
                     return (
-                      <div key={`${ref.ext_id ?? ref.role ?? 'ref'}-${i}`} className="rounded border border-border-subtle bg-overlay p-2 space-y-1">
+                      <div key={`${ref.ext_id ?? ref.model_ext_id ?? 'ref'}-${i}`} className="rounded border border-border-subtle bg-overlay p-2 space-y-1">
                         <div className="flex items-center gap-2">
                           <Badge className="text-[10px] bg-accent-primary-bg text-accent-primary-fg border-accent-primary-bd">
                             {scopeLabel}
                           </Badge>
                           {ref.ext_id && <span className="text-[10px] font-mono text-foreground-subtle truncate" title={ref.ext_id}>{ref.ext_id}</span>}
                         </div>
-                        <div className="text-[10px] text-foreground-faint truncate" title={ref.role || 'model'}>
-                          <span className="text-foreground-subtle">Template Role:</span> {roleLabel}
+                        <div className="text-[10px] text-foreground-faint truncate" title={ref.model_ext_id || ref.ext_id || 'model'}>
+                          <span className="text-foreground-subtle">Model:</span> {roleLabel}
                         </div>
                         <div className="grid grid-cols-2 gap-2 text-[10px] text-foreground-subtle">
                           {ref.attached_at && <span>attached {formatRelative(ref.attached_at)}</span>}
@@ -598,43 +618,48 @@ export default function ContextManagerPage() {
                 )}
               </div>
 
-              <div className="w-px h-4 bg-surface-panel" />
-
-              <div className="flex items-center gap-1.5">
-                <span className="text-[10px] uppercase tracking-wider text-foreground-subtle">Model Types</span>
-                {allowedModelTypes.length > 0 ? (
-                  allowedModelTypes.map((type: string) => (
-                    <Badge key={type} variant="outline" className="text-[10px] border-border-default text-foreground-subtle">
-                      {modelTypeLabelMap.get(type) || type}
-                    </Badge>
-                  ))
-                ) : (
-                  <Badge variant="outline" className="text-[10px] border-border-default text-foreground-subtle">All types</Badge>
-                )}
-              </div>
-
             </div>
           )}
         </div>
-        {bankMode === 'manual' && (
-          <Button
-            onClick={() => setConfirmRunSyncOpen(true)}
-            disabled={!serverId || !bankId || actionLoading === 'sync-job'}
-            className="inline-flex items-center gap-2 h-8 px-3 rounded text-sm font-medium bg-accent-primary-bg border border-accent-primary-bd text-accent-primary-fg hover:bg-accent-primary-bg-hover transition-colors disabled:opacity-50"
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setBankConfigOpen(true)}
+            disabled={!serverId || !bankId}
+            className="h-7 w-7 inline-flex items-center justify-center rounded bg-surface-panel border border-border-default text-foreground-faint hover:bg-surface-panel hover:text-foreground-default disabled:opacity-30 transition-colors"
+            title="Graph bank settings"
           >
-            {actionLoading === 'sync-job' ? (
-              <RefreshCw className="h-4 w-4 animate-spin" />
-            ) : null}
-            {actionLoading === 'sync-job' ? 'Running…' : 'Run sync job'}
-          </Button>
-        )}
+            <Pencil className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setBankDestructiveOpen(true)}
+            disabled={!serverId || !bankId}
+            className="h-7 w-7 inline-flex items-center justify-center rounded bg-surface-panel border border-border-default text-destructive-fg hover:bg-destructive-bg-hover hover:border-destructive-bd disabled:opacity-30 transition-colors"
+            title="Graph actions (destructive)"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+          {bankMode === 'manual' && (
+            <Button
+              onClick={() => setConfirmRunSyncOpen(true)}
+              disabled={!serverId || !bankId || actionLoading === 'sync-job'}
+              className="inline-flex items-center gap-2 h-8 px-3 rounded text-sm font-medium bg-accent-primary-bg border border-accent-primary-bd text-accent-primary-fg hover:bg-accent-primary-bg-hover transition-colors disabled:opacity-50 ml-1.5"
+            >
+              {actionLoading === 'sync-job' ? (
+                <RefreshCw className="h-4 w-4 animate-spin" />
+              ) : null}
+              {actionLoading === 'sync-job' ? 'Running…' : 'Run sync job'}
+            </Button>
+          )}
+        </div>
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-col flex-1 min-h-0">
         <div className="flex items-center justify-between gap-3 border-b border-border-default pb-2 shrink-0">
           <TabsList variant="line">
             <TabsTrigger value="graph">Graph</TabsTrigger>
-            <TabsTrigger value="candidates">Candidates</TabsTrigger>
+            <TabsTrigger value="patches">Patches</TabsTrigger>
             <TabsTrigger value="models">Mental Models</TabsTrigger>
             <TabsTrigger value="jobs">Sync Jobs</TabsTrigger>
           </TabsList>
@@ -789,16 +814,12 @@ export default function ContextManagerPage() {
           />
         </TabsContent>
 
-        <TabsContent value="candidates" className="flex flex-col flex-1 min-h-0 mt-0">
-          <CandidatesTab
-            nodes={nodes}
-            edges={edges}
-            nodeById={nodeById}
-            selectedNodeId={selectedNodeId}
-            selectedEdgeId={selectedEdgeId}
-            onSelectNode={(id) => { setSelectedNodeId(id); setSelectedEdgeId(null); }}
-            onSelectEdge={(id) => { setSelectedEdgeId(id); setSelectedNodeId(null); }}
-            loading={graphLoading}
+        <TabsContent value="patches" className="flex flex-col flex-1 min-h-0 mt-0">
+          <PatchesTab
+            server={selectedServerFull}
+            bankId={bankId || null}
+            isActive={activeTab === 'patches'}
+            onSaved={loadServers}
           />
         </TabsContent>
 
@@ -830,6 +851,22 @@ export default function ContextManagerPage() {
         onOpenChange={setExportDialogOpen}
         serverId={serverId}
         bankId={bankId || ''}
+      />
+
+      <BankConfigDialog
+        server={selectedServerFull}
+        bankId={bankId || null}
+        open={bankConfigOpen}
+        onOpenChange={setBankConfigOpen}
+        onSaved={loadServers}
+      />
+
+      <BankDestructiveDialog
+        server={selectedServerFull}
+        bankId={bankId || null}
+        open={bankDestructiveOpen}
+        onOpenChange={setBankDestructiveOpen}
+        onChanged={loadServers}
       />
     </PageShell>
   );

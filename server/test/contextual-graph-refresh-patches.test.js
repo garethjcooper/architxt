@@ -5,7 +5,6 @@ import { ensureSchema } from '../src/db/ensure-schema.js';
 import { upsertNode, getNode } from '../src/db/crud/contextual-graph.js';
 import { refreshContextualGraphPatches, extractModelRefsFromDb } from '../src/services/contextual-graph/refresh-patches.js';
 import { contentHash } from '../src/services/contextual-graph/normalize-model-output.js';
-import { createTemplateRole } from '../src/db/crud/template-roles.js';
 import { clearCache } from '../src/cache.js';
 
 function createDb() {
@@ -45,7 +44,7 @@ describe('refreshContextualGraphPatches', () => {
   it('extracts model refs from nodes', () => {
     upsertNode(db, serverId, bankId, 'svc-AAC', ['active'], {
       provenance: {
-        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash' }],
       },
     });
 
@@ -61,7 +60,7 @@ describe('refreshContextualGraphPatches', () => {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -100,7 +99,7 @@ describe('refreshContextualGraphPatches', () => {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: hash, fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, content_hash: hash, fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -129,7 +128,7 @@ describe('refreshContextualGraphPatches', () => {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: hash, fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, content_hash: hash, fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -156,7 +155,7 @@ describe('refreshContextualGraphPatches', () => {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -184,7 +183,7 @@ describe('refreshContextualGraphPatches', () => {
       // No summary applied yet, even though a content hash was recorded.
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: hash, fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, content_hash: hash, fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -209,7 +208,7 @@ describe('refreshContextualGraphPatches', () => {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'edge-ctx-svc-AAC|svc-AAD', role: 'sys_edge_context', scope: { source_id: 'svc-AAC', target_id: 'svc-AAD' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ model_ext_id: 'edge-ctx-{source-id}|{target-id}', ext_id: 'edge-ctx-svc-AAC|svc-AAD', scope: { source_id: 'svc-AAC', target_id: 'svc-AAD' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -246,8 +245,7 @@ describe('refreshContextualGraphPatches', () => {
       provenance: {
         source: 'hindsight',
         model_refs: [{
-          ext_id: 'edge-ctx-acmecore-ratingsys',
-          role: 'sys_edge_context',
+          model_ext_id: 'edge-ctx-{source-id}|{target-id}', ext_id: 'edge-ctx-acmecore-ratingsys',
           scope: { source_id: 'a-com:COM-AAA', target_id: 'a-com:COM-AAB' },
           content_hash: 'oldhash',
           fetched_at: '2026-01-01T00:00:00Z',
@@ -286,9 +284,7 @@ describe('refreshContextualGraphPatches', () => {
         ],
         edges: [
           { from: 'a-com:COM-AAA', to: 'a-com:COM-AAB', type: 'sends', label: 'usage data', detail: 'usage data detail v2', evidence: ['e2'] },
-          { from: 'a-com:COM-AAA', to: 'a-com:COM-AAB', type: 'sends', label: 'rental feed', detail: 'rental feed detail', evidence: ['e1'] },
-          { from: 'a-com:COM-AAA', to: 'a-com:COM-AAF', type: 'sends', label: 'rated charging', detail: 'RatingSys sends rated charging to IME', evidence: ['e4'] },
-          { from: 'a-com:COM-AAF', to: 'a-com:COM-AAB', type: 'sends', label: 'rated charging', detail: 'IME forwards rated charging to AcmeCore', evidence: ['e4'] },
+          { from: 'a-com:COM-AAB', to: 'a-com:COM-AAA', type: 'sends', label: 'rental feed', detail: 'rental feed detail', evidence: ['e1'] },
         ],
       },
       tables: [],
@@ -311,21 +307,21 @@ describe('refreshContextualGraphPatches', () => {
     assert.ok(firstEdges.some((e) => e.cge_source_id === 'a-com:COM-AAA' && e.cge_target_id === 'a-com:COM-AAB' && e.cge_type === 'calls'));
     assert.equal(firstEdges.length, 3);
 
-    // Second refresh: the model output has changed (new IME edges, dropped calls
-    // edge). The old code could miss this when an existing parallel edge matched
-    // one of the new edges.
+    // Second refresh: the model output has changed (reversed rental edge,
+    // dropped calls edge). The old code could miss this when an existing
+    // parallel edge matched one of the new edges.
     currentContent = secondContent;
     result = await refreshContextualGraphPatches(db, serverId, bankId, { listAllMentalModels: injectedList });
     assert.equal(result.success, true);
     assert.equal(result.stats.applied, 1);
 
-    // COM-AAF is emitted by the model but is not a skeleton-imported node, so
-    // its two edges are skipped as out-of-scope and the node is not created.
+    // Both remaining edges are on the scoped pair, in either orientation.
     const secondEdges = listEdges(db, serverId, bankId, { limit: 1000 }).data;
     assert.equal(secondEdges.length, 2);
-    assert.ok(!secondEdges.some((e) => e.cge_properties.label === 'rated charging'));
     assert.ok(!secondEdges.some((e) => e.cge_type === 'calls'));
-    assert.equal(result.stats.skippedOutOfScopeEdges, 2);
+    for (const e of secondEdges) {
+      assert.deepEqual([e.cge_source_id, e.cge_target_id].sort(), ['a-com:COM-AAA', 'a-com:COM-AAB']);
+    }
 
     const imeNode = (await import('../src/db/crud/contextual-graph.js')).getNode(db, serverId, bankId, 'a-com:COM-AAF');
     assert.ok(!imeNode.success || !imeNode.data);
@@ -336,7 +332,7 @@ describe('refreshContextualGraphPatches', () => {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -367,7 +363,7 @@ describe('refreshContextualGraphPatches', () => {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -396,7 +392,7 @@ describe('refreshContextualGraphPatches', () => {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -436,8 +432,8 @@ describe('refreshContextualGraphPatches', () => {
       provenance: {
         source: 'contextual-graph',
         model_refs: [
-          { ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', attached_at: '2026-01-01T00:00:00Z' },
-          { ext_id: 'entity-summary-svc-AAD', role: 'sys_entity_summary', scope: { node_id: 'svc-AAD' }, content_hash: 'oldhash2', attached_at: '2026-01-01T00:00:00Z' },
+          { ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', attached_at: '2026-01-01T00:00:00Z' },
+          { ext_id: 'entity-summary-svc-AAD', scope: { node_id: 'svc-AAD' }, content_hash: 'oldhash2', attached_at: '2026-01-01T00:00:00Z' },
         ],
       },
     });
@@ -447,7 +443,7 @@ describe('refreshContextualGraphPatches', () => {
       provenance: {
         source: 'contextual-graph',
         model_refs: [
-          { ext_id: 'entity-summary-svc-AAD', role: 'sys_entity_summary', scope: { node_id: 'svc-AAD' }, content_hash: 'oldhash2', attached_at: '2026-01-01T00:00:00Z' },
+          { ext_id: 'entity-summary-svc-AAD', scope: { node_id: 'svc-AAD' }, content_hash: 'oldhash2', attached_at: '2026-01-01T00:00:00Z' },
         ],
       },
     });
@@ -485,7 +481,7 @@ describe('refreshContextualGraphPatches', () => {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -503,14 +499,12 @@ describe('refreshContextualGraphPatches', () => {
     assert.equal(node.properties.provenance.model_refs[0].content_hash, 'oldhash');
   });
 
-  it('applies output for a custom node-scoped template role', async () => {
-    createTemplateRole(db, { role_id: 'software_tech_stack', display_name: 'Software Tech Stack', derivation_scope: 'node' });
-
+  it('applies output for a custom node-scoped template', async () => {
     upsertNode(db, serverId, bankId, 'svc-AAC', ['active'], {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'software-tech-stack-svc-AAC', role: 'software_tech_stack', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ model_ext_id: 'software-tech-stack-{entity-id}', ext_id: 'software-tech-stack-svc-AAC', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -531,7 +525,7 @@ describe('refreshContextualGraphPatches', () => {
     const node = getNode(db, serverId, bankId, 'svc-AAC').data;
     assert.equal(node.properties.summary, undefined);
     const ref = node.properties.provenance.model_refs[0];
-    assert.equal(ref.role, 'software_tech_stack');
+    assert.equal(ref.model_ext_id, 'software-tech-stack-{entity-id}');
     assert.equal(ref.last_refresh_status, 'ok');
   });
 });

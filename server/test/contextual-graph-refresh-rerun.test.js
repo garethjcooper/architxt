@@ -51,7 +51,7 @@ describe('refreshContextualGraphPatches rerunExtIds', () => {
       summary: 'Existing summary',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -93,7 +93,7 @@ describe('refreshContextualGraphPatches rerunExtIds', () => {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -117,7 +117,7 @@ describe('refreshContextualGraphPatches rerunExtIds', () => {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -146,7 +146,7 @@ describe('refreshContextualGraphPatches rerunExtIds', () => {
       display_name: 'Billing Service',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 
@@ -174,7 +174,7 @@ describe('refreshContextualGraphPatches rerunExtIds', () => {
       summary: 'Old summary',
       provenance: {
         source: 'contextual-graph',
-        model_refs: [{ ext_id: 'entity-summary-svc-AAC', role: 'sys_entity_summary', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
+        model_refs: [{ ext_id: 'entity-summary-svc-AAC', scope: { node_id: 'svc-AAC' }, content_hash: 'oldhash', fetched_at: '2026-01-01T00:00:00Z', attached_at: '2026-01-01T00:00:00Z' }],
       },
     });
 

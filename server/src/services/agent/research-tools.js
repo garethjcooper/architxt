@@ -17,7 +17,7 @@ const MAX_POLL_MS = 5 * 60 * 1000; // 5 minutes
  * @param {string} bankId
  * @returns {Promise<{success: boolean, step?: object, error?: string, code?: string}>}
  */
-async function pollResearchStep(db, stepId, serverId, bankId) {
+async function pollResearchStep(db, stepId, _serverId, _bankId) {
   const deadline = Date.now() + MAX_POLL_MS;
 
   while (Date.now() < deadline) {
@@ -114,7 +114,6 @@ export async function runRecallTool(db, serverId, bankId, query, options = {}) {
   const response = result.data || {};
   const results = Array.isArray(response.results) ? response.results : [];
   const chunks = response.chunks || {};
-  const entities = response.entities || {};
 
   const memories = results.map((r) => {
     const chunk = r.chunk_id ? chunks[r.chunk_id] : null;

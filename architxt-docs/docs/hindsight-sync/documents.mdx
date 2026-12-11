@@ -14,7 +14,7 @@ When you run **Diff** with the **Documents** object type, architxt checks every 
 |---|---|
 | **Content** | The `content_hash` in Hindsight does not match architxt's content hash. This catches edits to the document body, including Smart Edit changes. |
 | **Tags** | The set of tags applied to the document differs between architxt and Hindsight. Order does not matter; only the set of tag names matters. |
-| **Metadata** | Expanded metadata values on the architxt side do not match `document_metadata` stored in Hindsight. This includes user-defined metadata and computed system metadata. |
+| **Metadata** | Expanded metadata values on the architxt side do not match `document_metadata` stored in Hindsight. Comparison is strict on the key set (a key present on only one side is a divergence) but tolerant of value formatting: list values (e.g. `architxt-entities`, `architxt-author`) compare order-insensitively, and ISO-8601 dates compare by instant, so `2025-05-03T12:00:00+00:00` and `2025-05-03T12:00:00.000Z` are equal. This includes user-defined metadata and computed system metadata. |
 | **Context** | The document's assigned context in architxt differs from the `context` value in the Hindsight retain params. |
 | **Event date** | The `doc_timestamp` value in architxt differs from the `event_date` value stored in Hindsight. |
 
@@ -27,17 +27,23 @@ The diff result groups rows into four columns:
 
 ## Push a document
 
-Pushing sends an architxt document to Hindsight so it can be retained and queried.
+Pushing sends an architxt document to Hindsight so it can be retained and queried. The push is **two-tier**, based on what diverged:
+
+- **Tags-only change** — if the document already exists on the bank and *only* its tags differ, architxt issues a single modify-only `PATCH /documents/{id}` with the full tag list (the PATCH replaces the whole tag set; sending `[]` clears it). No retain is started and the document content is **not** re-extracted.
+- **Anything else** — if content, metadata, context, or event date differ (or the document is new to the bank), architxt calls Hindsight's `retainMemories` endpoint with `update_mode: replace` and includes the document content, external id, context, timestamp, metadata, and tags.
 
 In the UI:
 
 1. Select one or more rows from **Only in architxt** or **Different**.
 2. Click **Push**.
-3. architxt calls Hindsight's `retainMemories` endpoint with `update_mode: replace` and includes the document content, external id, context, timestamp, metadata, and tags.
-4. Hindsight starts a background retain operation. The Hindsight page tracks the operation and refreshes the diff when it completes.
+3. For a full retain, Hindsight starts a background retain operation. The Hindsight page tracks the operation and refreshes the diff when it completes. A tags-only push completes immediately with no operation to track.
 
 :::tip[What replace means]
 `update_mode: replace` tells Hindsight to overwrite any existing document with the same `document_id`. This is why pushing a document that already exists on Hindsight moves it from **Different** to **Same** once the operation finishes.
+:::
+
+:::tip[Tags never ride in the retain payload for existing documents]
+For documents that already exist on the bank, tags are applied via the PATCH endpoint only. Sending tags inside a retain would force Hindsight to re-process the content; the PATCH updates the tag set without re-extraction. New documents keep their tags in the retain payload, because the PATCH endpoint requires the document to exist first.
 :::
 
 Pushing requires that the document's content can be read. If architxt stores only a source path, the push reads the file from disk before sending it.
@@ -55,7 +61,7 @@ In the UI:
 5. If it does not exist, a new document is created with `doc_generated_by: import`, the source file is written to storage, and tags/metadata are attached.
 
 :::tip[Tags and metadata on pull]
-Pulled tags and metadata are created with `import` provenance so they can be identified as coming from a Hindsight sync rather than user input.
+Pulled tags and metadata are created with `import` provenance so they can be identified as coming from a Hindsight sync rather than user input. Reserved system keys (`architxt-*`) are **not** re-created as import rows — the document is linked to the existing system preset row, whose value is computed live from the document's own fields. If the pulled context begins with a system document-type preamble (e.g. `system-trace`), the preamble is stripped before storing the user context, since it is re-derived automatically on the next push.
 :::
 
 ## Field mapping
@@ -78,9 +84,9 @@ The values compared and transferred map to Hindsight retain parameters as follow
 | You uploaded a document in architxt and want it in Hindsight. | Push from **Only in architxt**. |
 | You edited a document in architxt with Smart Edit. | Push from **Different** to overwrite Hindsight's copy. |
 | A document was added directly to Hindsight. | Pull from **Only in Hindsight** to import it into architxt. |
-| Tags or metadata were changed in architxt but content is the same. | Push from **Different**; only the tags/metadata diverged, but the push sends the full document state. |
+| Tags or metadata were changed in architxt but content is the same. | Push from **Different**. A tags-only change is applied with a single tags PATCH (no re-extraction); any metadata change requires a full retain. |
 | A document was updated in Hindsight. | Pull from **Different** to update the architxt copy. |
 
 ## Summary
 
-Document sync is the simplest object type: one row per document, matched by external id, with divergence checked on content, tags, metadata, context, and event date. Push sends architxt's version to Hindsight via `retainMemories(update_mode: replace)`. Pull fetches Hindsight's version and creates or updates the corresponding architxt document.
+Document sync matches one row per document by external id, with divergence checked on content, tags, metadata, context, and event date. Push is two-tier: tags-only divergence produces a lightweight PATCH, while any other divergence sends architxt's version via `retainMemories(update_mode: replace)`. Pull fetches Hindsight's version and creates or updates the corresponding architxt document, linking system metadata presets rather than duplicating them.

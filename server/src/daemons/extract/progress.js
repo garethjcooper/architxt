@@ -180,7 +180,7 @@ export function createProgressReporter(docId, stages) {
  * Get current progress state (for testing/debugging)
  * Not exported by default, can be added if needed
  */
-export function getProgressSnapshot(reporter) {
+export function getProgressSnapshot(_reporter) {
   // Access internal state would require exposing it
   // For now this is just a placeholder showing the pattern
   return null;

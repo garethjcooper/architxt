@@ -18,7 +18,7 @@
  *   }
  */
 
-import { listMentalModels as listLocalMentalModels, deriveMentalModels, isSystemTemplateRole } from '../../db/crud/mental-models.js';
+import { listMentalModels as listLocalMentalModels, deriveMentalModels } from '../../db/crud/mental-models.js';
 import { listEdges } from '../../db/crud/contextual-graph.js';
 import { getMentalModel as getHindsightMentalModel } from '../hindsight/mental-models.js';
 import { modelMatchesEntities } from '../../prompts/graph-parser.js';
@@ -50,7 +50,7 @@ function normalizeLocalModel(dbRow) {
     ext_id: dbRow.mm_ext_id,
     name: dbRow.mm_name,
     source_query: dbRow.mm_source_query,
-    template_role: dbRow.mm_template_role,
+    derivation_scope: dbRow.mm_derivation_scope || 'none',
     returns: dbRow.mm_returns,
     concatenation: dbRow.mm_concatenation,
     is_template: normalizeDbBool(dbRow.mm_is_template),
@@ -93,7 +93,7 @@ function buildCandidatesForRole(localModels, entityIds, db, serverId, bankId) {
       id: model.id,
       ext_id: model.ext_id,
       name: model.name,
-      template_role: model.template_role,
+      template_ext_id: model.ext_id,
       returns: model.returns || 'json',
       concatenation: model.concatenation || 'merge',
       is_template: isTemplate,
@@ -105,10 +105,13 @@ function buildCandidatesForRole(localModels, entityIds, db, serverId, bankId) {
       continue;
     }
 
-    // System templates have no mental_model_entities rows and use placeholder
-    // substitution like contextual graph add-context.
-    if (isSystemTemplateRole(model.template_role)) {
-      if (model.template_role === 'sys_edge_context') {
+    // Scoped templates expand graph-wide (add-context style) only when they
+    // have no attachment rows; with attachments they derive per attachment
+    // via the normal path below.
+    const scope = model.derivation_scope || 'none';
+    const hasAttachments = Array.isArray(model.entities) && model.entities.length > 0;
+    if ((scope === 'node' || scope === 'edge') && !hasAttachments) {
+      if (scope === 'edge') {
         // Edge-context requires actual graph edges between selected entities.
         if (!db || !serverId || !bankId) continue;
         const edgesResult = listEdges(db, serverId, bankId, { undirected: true, limit: 10000 });
@@ -144,8 +147,8 @@ function buildCandidatesForRole(localModels, entityIds, db, serverId, bankId) {
         continue;
       }
 
-      // Single-entity system templates (entity-summary, entity-capabilities, discovery).
-      // Use the FULL type-prefixed id for ext_id placeholders; bare id for display name fallback.
+      // Single-entity scoped templates. Use the FULL type-prefixed id for
+      // ext_id placeholders; bare id for display name fallback.
       for (const entityId of entityIds) {
         const bareId = stripTypePrefix(entityId);
         const values = {
@@ -314,19 +317,19 @@ export async function discoverMentalModelsByRoles(db, serverId, bankId, options 
   }
 
   const entityIds = Array.isArray(options.entities) ? options.entities : [];
-  const roles = Array.isArray(options.roles) && options.roles.length > 0
+  const templateExtIds = Array.isArray(options.roles) && options.roles.length > 0
     ? options.roles
-    : ['sys_entity_summary'];
+    : ['entity-summary-{entity-id}'];
   const timeoutMs = typeof options.timeoutMs === 'number' && options.timeoutMs > 0
     ? options.timeoutMs
     : DEFAULT_TIMEOUT_MS;
 
   const roleResults = {};
 
-  for (const role of roles) {
-    const localResult = await listLocalMentalModels(db, { templateRole: role, limit: 1000 });
+  for (const templateExtId of templateExtIds) {
+    const localResult = await listLocalMentalModels(db, { templateExtId, limit: 1000 });
     if (!localResult.success) {
-      logger.error('Failed to list local mental models', { role, error: localResult.error, code: localResult.code });
+      logger.error('Failed to list local mental models', { templateExtId, error: localResult.error, code: localResult.code });
       return { success: false, error: localResult.error, code: localResult.code || 'DATABASE_ERROR' };
     }
 
@@ -336,10 +339,10 @@ export async function discoverMentalModelsByRoles(db, serverId, bankId, options 
     const found = populated.filter((c) => c.found);
     const missing = populated.filter((c) => !c.found);
 
-    logger.info('Discovered mental models for role', {
+    logger.info('Discovered mental models for template', {
       serverId,
       bankId,
-      role,
+      templateExtId,
       entityCount: entityIds.length,
       candidateCount: populated.length,
       foundCount: found.length,
@@ -347,7 +350,7 @@ export async function discoverMentalModelsByRoles(db, serverId, bankId, options 
       candidateExtIds: populated.map((c) => ({ ext_id: c.ext_id, found: c.found, error: c.error })),
     });
 
-    roleResults[role] = {
+    roleResults[templateExtId] = {
       candidates: populated,
       found_count: found.length,
       missing_count: missing.length,

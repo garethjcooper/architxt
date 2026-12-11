@@ -96,7 +96,7 @@ router.get('/entity-format', (req, res) => {
  *     summary: Contextual graph feature flags
  *     description: |
  *       Deprecated endpoint retained for compatibility. The contextual graph
- *       is now controlled per-bank via allowed_model_types on the Hindsight
+ *       is now controlled per-bank via allowed_models on the Hindsight
  *       bank; this route returns an empty object.
  *     tags: [Config]
  *     responses:

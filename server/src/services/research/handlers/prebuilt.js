@@ -29,7 +29,7 @@ export async function handlePrebuilt(serverId, bankId, query, options = {}) {
     entityIds.push(...extractEntityIds(query));
   }
 
-  const role = options.role || 'sys_entity_summary';
+  const role = options.role || 'entity-summary-{entity-id}';
 
   logger.info('Prebuilt research query', {
     serverId,

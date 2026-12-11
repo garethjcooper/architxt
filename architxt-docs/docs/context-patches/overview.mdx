@@ -4,24 +4,23 @@ sidebar_position: 1
 
 # Overview
 
-**Context Graph** is the part of architxt that builds and maintains a **contextual graph** on top of a Hindsight memory bank. It imports the bank's skeleton, discovers candidate nodes and edges, deploys contextual mental models, and keeps everything in sync through background jobs.
+**Context Graph** is the part of architxt that builds and maintains a **contextual graph** on top of a Hindsight memory bank. It imports the bank's skeleton, deploys contextual mental models as graph patches, and keeps everything in sync through background jobs.
 
-Think of it as the ongoing bridge between Hindsight's raw memory data and architxt's structured graph view. While Hindsight Sync moves documents, entities, mental models, directives, and settings between architxt and a bank, Context Graph keeps the graph itself alive: importing what Hindsight knows, proposing new candidates, deploying role-based models, and rerunning patches when config changes.
+Think of it as the ongoing bridge between Hindsight's raw memory data and architxt's structured graph view. While Hindsight Sync moves documents, entities, mental models, directives, and settings between architxt and a bank, Context Graph keeps the graph itself alive: importing what Hindsight knows, deploying the enabled template models, and rerunning patches when config changes.
 
 ## What Context Graph does
 
 When you open the **Context Graph** page and choose a server and bank, you can:
-
 - Inspect the grounded **Graph** of entities and relationships already imported from Hindsight.
-- Review **Candidates** — nodes and edges the system discovered but has not yet promoted into the graph.
-- Manage **Mental Models** that are attached to graph nodes, edges, or seeds.
+- Choose which template **Patches** are enabled for the bank.
+- Manage **Mental Models** that are attached to graph nodes or edges.
 - Monitor and trigger **Sync Jobs** that run the import, deploy, and refresh pipeline.
 
 ## Page components
 
 ### Server and bank selectors
 
-At the top of the page you choose the Hindsight **server** and **bank** you want to work with. Everything on the page — the graph, candidates, models, and jobs — is scoped to that server and bank.
+At the top of the page you choose the Hindsight **server** and **bank** you want to work with. Everything on the page — the graph, patches, models, and jobs — is scoped to that server and bank. The bank selector row also has edit (pencil) and destructive-action (trash) icons that open the bank's graph settings for that single bank — see [Bank graph settings](./bank-graph-settings).
 
 ### Config badges
 
@@ -34,7 +33,8 @@ Once a bank is selected, a row of badges describes how the bank is configured fo
 | **Unmanaged** | The bank has no contextual-graph configuration yet. |
 | **Import top N nodes** | Only the top N nodes from Hindsight are imported into the graph. |
 | **Deploy max N** | Each sync run deploys at most N contextual mental models. |
-| **Model type** / **All types** | Which template-role types are allowed for deployment. |
+
+The allowed-models list is no longer a header badge — it lives on the [Patches](./patches) tab.
 
 These values come from the server's `contextual_graph_banks` configuration and determine what the sync job is allowed to do.
 
@@ -45,9 +45,9 @@ When the bank is in **Manual refresh** mode, a **Run sync job** button appears. 
 A sync job runs these stages in order:
 
 1. **Import Hindsight skeleton** — pull entities and relationships from Hindsight into the contextual graph.
-2. **Remove disallowed models** — delete contextual mental models whose template role is no longer allowed.
+2. **Remove disallowed models** — delete contextual mental models whose template is no longer in the bank's allowed-models list.
 3. **Remove orphaned models** — delete models that are no longer attached to existing graph nodes or edges.
-4. **Deploy contextual models** — create or update role-based mental models for nodes, edges, and seeds.
+4. **Deploy contextual models** — create or update patches from the enabled templates for nodes and edges.
 5. **Sync mental-model config** — align per-entity overrides and refresh settings between architxt and Hindsight.
 6. **Refresh patches** — rerun mental models whose config changed so their content stays current.
 
@@ -58,7 +58,7 @@ The **Sync Jobs** tab shows the status of each stage, any issues, and the full l
 The page is organized into four tabs:
 
 - [Graph](./graph) — grounded entities and relationships imported from Hindsight.
-- [Candidates](./candidates) — discovered nodes and edges waiting to be promoted.
+- [Patches](./patches) — which mental-model templates are enabled for this bank.
 - [Mental Models](./mental-models) — contextual mental models attached to the graph and their content.
 - [Sync Jobs](./sync-jobs) — history, status, and manual triggers for contextual sync jobs.
 
@@ -78,8 +78,8 @@ The page is organized into four tabs:
    Sync Jobs  ◄──────────  Retain / Observe / Reflect
 ```
 
-Context Graph takes the bank's skeleton, builds the graph, proposes candidates, and deploys the contextual models that feed back into Hindsight's retention, observation, and reflection pipeline.
+Context Graph takes the bank's skeleton, builds the graph, deploys the enabled template patches, and feeds the resulting contextual models back into Hindsight's retention, observation, and reflection pipeline.
 
 ## Summary
 
-Context Graph is where you manage the living graph on top of a Hindsight bank. Choose a server and bank, read the config badges, run or monitor sync jobs, and inspect the graph, candidates, mental models, and job history across the four tabs.
+Context Graph is where you manage the living graph on top of a Hindsight bank. Choose a server and bank, read the config badges, run or monitor sync jobs, and inspect the graph, patches, mental models, and job history across the four tabs.

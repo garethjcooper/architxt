@@ -4,7 +4,7 @@
  * 100% decoupled - only HTTP calls to Express backend
  */
 
-import type { Document, DocumentProcessingOptions, Context, Directive, Tag, Server, ContextualGraphBankConfig, Metadata, Entity, EntityType, EdgeType, MentalModel, DerivedMentalModel, MentalModelEntityOverrides, MentalModelReturns, BankSettings, View, ViewGroup, CreateViewGroupRequest, UpdateViewGroupRequest, CreateViewRequest, UpdateViewRequest, ViewTimelineSlice, C4Element, ArchiMateElement, LikeC4Shape, TraceProfile, TraceProfileVersion, TraceEngineManifest, TraceProfileValidationResult, TraceProfileSuggestionResult, TraceProfileFieldExtractionResult, TraceProfileDiscoveryHistogramResult, TraceProfileSequencePreviewResult, EntityHistogramResult } from '../types';
+import type { Document, DocumentProcessingOptions, Context, Directive, Tag, Server, ContextualGraphBankConfig, Metadata, Entity, EntityType, EdgeType, MentalModel, DerivedMentalModel, MentalModelEntityOverrides, MentalModelEdgeEntityPair, MentalModelReturns, BankSettings, View, ViewGroup, CreateViewGroupRequest, UpdateViewGroupRequest, CreateViewRequest, UpdateViewRequest, ViewTimelineSlice, C4Element, ArchiMateElement, LikeC4Shape, TraceProfile, TraceProfileVersion, TraceEngineManifest, TraceProfileValidationResult, TraceProfileSuggestionResult, TraceProfileFieldExtractionResult, TraceProfileDiscoveryHistogramResult, TraceProfileSequencePreviewResult, EntityHistogramResult } from '../types';
 
 const API_URL = '/api/v1';  // Relative - uses Next.js rewrite to backend
 
@@ -803,13 +803,7 @@ export const mentalModelsApi = {
   },
   listDimensions: () => fetchApi<string[]>('/mentalmodels/dimensions'),
   listStandardDimensions: () => fetchApi<{ value: string; label: string }[]>('/mentalmodels/dimensions/standard'),
-  listTemplateRoles: (options?: { available?: boolean; exclude_mm_id?: number }) => {
-    const params = new URLSearchParams();
-    if (options?.available) params.set('available', 'true');
-    if (options?.exclude_mm_id != null) params.set('exclude_mm_id', options.exclude_mm_id.toString());
-    const queryString = params.toString();
-    return fetchApi<{ value: string; label: string; derivation_scope: string }[]>(`/mentalmodels/roles/template${queryString ? '?' + queryString : ''}`);
-  },
+  listTemplateRoles: () => fetchApi<Array<{ value: string; label: string; derivation_scope?: string }>>('/mentalmodels/roles/template'),
   getSystemTemplateDefaults: () => fetchApi<{ role: string; ext_id: string; name: string; source_query: string }[]>('/mentalmodels/system-template-defaults'),
   get: (id: number) => fetchApi<MentalModel>(`/mentalmodels/${id}`),
   create: (data: {
@@ -825,7 +819,7 @@ export const mentalModelsApi = {
     fact_types?: string[];
     tags_match_mode?: 'all_strict' | 'any_strict' | 'all' | 'any' | 'exact';
     is_template?: boolean;
-    template_role?: string;
+    derivation_scope?: 'node' | 'edge' | 'none';
     viewp_description?: string | null;
   }) => fetchApi<{ id: number }>('/mentalmodels', {
     method: 'POST',
@@ -844,6 +838,7 @@ export const mentalModelsApi = {
     fact_types?: string[];
     tags_match_mode?: 'all_strict' | 'any_strict' | 'all' | 'any' | 'exact';
     is_template?: boolean;
+    derivation_scope?: 'node' | 'edge' | 'none';
     viewp_description?: string | null;
   }) => fetchApi<{ success: boolean }>(`/mentalmodels/${id}`, {
     method: 'PUT',
@@ -923,8 +918,21 @@ export const mentalModelsApi = {
       body: JSON.stringify({ id: entId }),
     }),
 
+  // Edge-entity pairs (edge-scope templates)
+  getEdgeEntityPairs: (id: number) => fetchApi<MentalModelEdgeEntityPair[]>(`/mentalmodels/${id}/edge-entities`),
+  addEdgeEntityPair: (mmId: number, fromEntId: number, toEntId: number) =>
+    fetchApi<{ mental_model_id: number; from_ent_id: number; to_ent_id: number }>(`/mentalmodels/${mmId}/edge-entities/add`, {
+      method: 'POST',
+      body: JSON.stringify({ from_ent_id: fromEntId, to_ent_id: toEntId }),
+    }),
+  removeEdgeEntityPair: (mmId: number, fromEntId: number, toEntId: number) =>
+    fetchApi<{ success: boolean }>(`/mentalmodels/${mmId}/edge-entities/remove`, {
+      method: 'POST',
+      body: JSON.stringify({ from_ent_id: fromEntId, to_ent_id: toEntId }),
+    }),
+
   // Compose preview for mental-model prompts (templates and system templates)
-  composePreview: (items: { returns?: string | null; source_query?: string | null; role?: string | null; template_role?: string | null }[]) =>
+  composePreview: (items: { returns?: string | null; source_query?: string | null; model_ext_id?: string | null }[]) =>
     fetchApi<{ results: { composed_query: string | null; compose_error?: string }[] }>('/mentalmodels/compose-preview', {
       method: 'POST',
       body: JSON.stringify({ items }),
@@ -980,40 +988,6 @@ export const mentalModelsApi = {
         body: JSON.stringify({ mental_model_ids: mmIds, ...config }),
       }
     ),
-};
-
-// Template Roles API
-export interface TemplateRole {
-  role_id: string;
-  display_name: string;
-  derivation_scope: 'node' | 'edge' | 'seed';
-  sort_order: number;
-  is_system: boolean;
-  usage_count: number;
-  created_at: string;
-  updated_at: string;
-}
-
-export const templateRolesApi = {
-  list: () => fetchApi<TemplateRole[]>('/template-roles'),
-  create: (data: {
-    role_id: string;
-    display_name: string;
-    derivation_scope: 'node' | 'edge' | 'seed';
-    sort_order?: number;
-  }) => fetchApi<{ role_id: string }>('/template-roles', {
-    method: 'POST',
-    body: JSON.stringify(data),
-  }),
-  update: (roleId: string, data: {
-    display_name?: string;
-    derivation_scope?: 'node' | 'edge' | 'seed';
-    sort_order?: number;
-  }) => fetchApi<{ success: boolean }>(`/template-roles/${roleId}`, {
-    method: 'PATCH',
-    body: JSON.stringify(data),
-  }),
-  delete: (roleId: string) => fetchApi<void>(`/template-roles/${roleId}`, { method: 'DELETE' }),
 };
 
 // Health check
@@ -1268,7 +1242,6 @@ export const hindsightApi = {
         ext_id: string | null;
         name: string | null;
         is_template: boolean;
-        template_role: string | null;
         derived: {
           ext_id: string;
           name: string | null;
@@ -1548,7 +1521,7 @@ export interface GraphNode {
   provenance?: 'known' | 'discovered' | 'inferred' | string;
   mental_model_applied?: boolean;
   /** Attached contextual mental-model refs, if any. */
-  modelRefs?: Array<{ role?: string; ext_id?: string; attached_at?: string; fetched_at?: string; content_hash?: string }>;
+  modelRefs?: Array<{ model_ext_id?: string; ext_id?: string; attached_at?: string; fetched_at?: string; content_hash?: string }>;
   /** Raw contextual-graph properties stored on this node. */
   properties?: Record<string, any>;
   /** Patch health status (green = all roles present, orange = some, red = none). */
@@ -1579,7 +1552,7 @@ export interface GraphEdge {
   source_fact_ids?: string[];
   evidence?: string[];
   /** Attached contextual mental-model refs, if any. */
-  modelRefs?: Array<{ role?: string; ext_id?: string; attached_at?: string; fetched_at?: string; content_hash?: string }>;
+  modelRefs?: Array<{ model_ext_id?: string; ext_id?: string; attached_at?: string; fetched_at?: string; content_hash?: string }>;
   /** Raw contextual-graph properties stored on this edge. */
   properties?: Record<string, any>;
   /** Patch health status (green = all roles present, orange = some, red = none). */
@@ -1640,7 +1613,7 @@ export interface EntityInfoCatalog {
 }
 
 export interface EntityInfoContextualRef {
-  role: string;
+  model_ext_id: string;
   ext_id: string;
   name: string | null;
   scope: Record<string, unknown> | null;
@@ -1657,7 +1630,7 @@ export interface EntityInfoMentalModel {
   ext_id: string;
   name: string;
   source_query: string | null;
-  template_role: string | null;
+  derivation_scope: 'node' | 'edge' | 'none' | null;
   is_template: boolean;
   returns: string | null;
   refresh_mode: string | null;
@@ -1835,7 +1808,6 @@ export interface ContextEnvelopeItem {
   scope?: Record<string, any> | null;
   node_id?: string | null;
   entity_id?: string | null;
-  template_role?: string | null;
   derivation_type?: string | null;
   related_entity_refs?: string[];
   related_entity_hits?: ContextRelatedEntityHit[];

@@ -48,9 +48,7 @@ const navItems: NavItem[] = [
   { href: '/views', label: 'Views', icon: Map },
   { href: '/workspace', label: 'Workspace', icon: LayoutTemplate },
   { href: '/contextual-graph/manager', label: 'Context Graph', icon: Network },
-  { href: '/models', label: 'Mental Models', icon: Layers, children: [
-    { href: '/template-roles', label: 'Template Roles', icon: Puzzle },
-  ] },
+  { href: '/models', label: 'Mental Models', icon: Layers },
   {
     href: '/documents',
     label: 'Documents',

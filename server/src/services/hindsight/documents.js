@@ -210,6 +210,49 @@ export async function deleteDocument(serverId, bankId, documentId) {
 }
 
 /**
+ * Patch mutable document fields without re-processing content.
+ * PATCH {server_url}/v1/default/banks/{bank_id}/documents/{document_id}
+ *
+ * `tags` REPLACES the document's tag set (send `[]` to clear); it propagates
+ * to memory units without triggering re-extraction.
+ *
+ * @param {number} serverId
+ * @param {string} bankId
+ * @param {string} documentId
+ * @param {Object} update - e.g. { tags: string[] }
+ * @returns {Promise<{success: boolean, error?: string}>}
+ */
+export async function patchDocument(serverId, bankId, documentId, update) {
+  const configResult = await getServerConfig(serverId);
+  if (!configResult.success) return configResult;
+  if (!bankId) return { success: false, error: 'bankId is required' };
+  if (!documentId) return { success: false, error: 'documentId is required' };
+
+  const { serviceUrl } = configResult.config;
+  const url = `${serviceUrl}/v1/default/banks/${encodeURIComponent(bankId)}/documents/${encodeURIComponent(documentId)}`;
+
+  try {
+    const response = await fetch(url, {
+      method: 'PATCH',
+      headers: buildHeaders(configResult.config),
+      body: JSON.stringify(update),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      logger.error('Hindsight patchDocument failed', { serverId, bankId, documentId, status: response.status, error: errorText });
+      return { success: false, error: `HTTP ${response.status}: ${errorText}` };
+    }
+
+    logger.info('Hindsight patchDocument OK', { serverId, bankId, documentId, fields: Object.keys(update) });
+    return { success: true };
+  } catch (error) {
+    logger.error('Hindsight patchDocument error', { serverId, bankId, documentId, error: error.message });
+    return { success: false, error: error.message };
+  }
+}
+
+/**
  * List ALL documents in a bank by paging through Hindsight's cap.
  *
  * @param {number} serverId

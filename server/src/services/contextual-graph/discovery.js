@@ -1,10 +1,7 @@
-import { createLogger } from '../../utils/logger.js';
 import { getMentalModel as getHindsightMentalModel } from '../hindsight/mental-models.js';
 import { parseJsonString } from '../../prompts/graph-parser.js';
 import { dedupeCandidates, buildUndirectedEdgeId, modelNodeLookupKeys } from './identity.js';
 import { upsertNode, upsertEdge } from '../../db/crud/contextual-graph.js';
-
-const logger = createLogger('contextual-graph-discovery');
 
 /**
  * Fetch candidates from an existing discover mental model on Hindsight.
@@ -133,7 +130,6 @@ export async function ingestCandidates(db, serverId, bankId, seedId, candidates,
     if (Array.isArray(candidate.hypothesizedEdges)) {
       for (const he of candidate.hypothesizedEdges) {
         if (!existingNodes.some((n) => n.cgn_id === he.target)) continue;
-        const targetNode = existingNodes.find((n) => n.cgn_id === he.target);
 
         // Candidate edges are parked; do not derive edge-ctx specs until promoted.
 
@@ -164,7 +160,6 @@ export async function ingestCandidates(db, serverId, bankId, seedId, candidates,
     if (Array.isArray(candidate.hypothesized_edges)) {
       for (const he of candidate.hypothesized_edges) {
         if (!existingNodes.some((n) => n.cgn_id === he.target)) continue;
-        const targetNode = existingNodes.find((n) => n.cgn_id === he.target);
 
         // Candidate edges are parked; do not derive edge-ctx specs until promoted.
 

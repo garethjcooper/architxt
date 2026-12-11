@@ -2,6 +2,42 @@
 
 All notable changes to architxt are documented in this file.
 
+## [0.5.6] - 2026-12-12
+
+### Added
+
+- **Tabbed Views detail panel** (feat/v056): selecting entities or edges opens one pinnable tab per item in the detail panel, with per-envelope sub-tabs (narrative / table / diagram / graph). Mixed node+edge selections open one tab per item; clicking a new item replaces only same-kind unpinned tabs, so pinned tabs stay for side-by-side comparison. Edge selections get one detail tab per visible bundled edge in full/byType merge modes.
+- **Patches tab on the Context Graph page** (feat/v056): the model-type selector moved here as a single collapsible list grouped into **Nodes** and **Edges** by derivation scope, with a detail pane per template. Rows show the template name, its description line, and external ID (`ext_id`). The checked set is stored on the bank as `restriction.deploy.allowed_models` (template ext_ids) and drives the sync job's deploy + cleanup stages.
+- **Import/Deploy restriction limits** (feat/v056) in the Context Graph bank settings dialog: Top K nodes, min edge weight, include patterns, max models per run, and the allowed-models list. Bank edit (pencil) / destructive (trash) actions moved to the right end of the bank selector row.
+- **Derivation Scope on mental models** (feat/v056): templates are scoped Node or Edge (`none` = plain). Scope is immutable after creation (409 `SCOPE_IMMUTABLE` on update). Node-scope templates accept entity attachments as expansion filters via the **Entities** button; edge-scope templates accept exact `(from, to)` edge-entity pairs via a pair manager (`/mentalmodels/:id/edge-entities*`), rendered as `type:id → type:id` pills in the models table.
+- **MCP server: 37 query tools** (feat/v056) — new `list_entities` (paged enumeration with `entity_type`/`query` filters), `find_paths` gains `mode=longest` + `direction=any`, new `common_links` and `graph_stats` tools, `list_context_artifacts` gains a `models=` convergence and always runs the bank mental-model search (Hindsight 1.3.2), `search_content` reframed as a keyword/topic Ladder-1 parallel path, and a new `ask_initial` ladder-1 raw-memory probe.
+- **`mental_model_edge_entities` junction table** for edge-scope template attachments.
+
+### Changed
+
+- **Legacy template roles removed** (feat/v056): the `template_roles` table, `/template-roles` route, and `mm_template_role` column are gone (idempotent migration). UI labels "Template Role" → "Model"; model refs, MCP, research discovery, and contextual-graph read paths key off template `ext_id` + `derivation_scope`. Legacy `allowed_model_types` entries are translated to system template ext_ids automatically.
+- **Context Graph page layout**: Candidates tab hidden; Patches tab is the single source of truth for the bank's deploy scope; the per-ext_id "Models" badge group was removed from the header. Servers page no longer carries a graph-banks column — bank graph settings are managed per-bank from the Context Graph page.
+- **Discovery/seed scope removed**: the `sys_discovery_context` seed template and its prompt fragment are no longer seeded and are cleaned up on existing databases.
+- **Two-tier Hindsight document push** (feat/v056): tags-only divergence issues a single modify-only `PATCH /documents/{id}` (no re-extraction); any other divergence does a full retain. Metadata diff is now strict key-set comparison with order-insensitive and ISO-instant timestamp comparison; the `architxt-tags` system metadata preset was removed (migration guarded on legacy schemas).
+- **Contextual mental-model diff semantics** (feat/v056): diff candidates derive from the template row via the ref's `model_ext_id` + scope (placeholders substituted), never from attachment rows; node/edge-scope templates are always classed contextual regardless of attachments; bank models with no local template row land in **Only in Hindsight**.
+- Hindsight 1.3.2 mental-model search wired through REST + MCP.
+- Version bumped to 0.5.6 across root/server/ui/docs/package versions, workspace deps (`@architxt/aql`, `@architxt/entity-matcher` → `^0.5.6`), the `architxt:0.5.6` compose tag, and `ui/public/version.json`.
+
+### Removed
+
+- Template roles system (see above), Discovery/seed mental-model scope, Candidates tab on the Context Graph page, Servers-page graph-banks column/dialog.
+
+### Fixed
+
+- Contextual-graph diff no longer misclassifies graph-provisioned or row-less models; edge-pair model ext_ids derive with type-prefixed node ids so the diff matches graph-provisioned ext_ids; well-formed row-less edge envelopes are a successful no-op instead of an error; out-of-pair edge-context rows are reported instead of failing wholesale.
+- Hindsight sync: tags no longer double-sent (PATCH before retain vs retain payload fixed), pulled reserved metadata keys link to system preset rows, system context preamble stripped on pull.
+- Entity summary prompts capped (6 sentences per paragraph, 12 total, single-focus query); `sys_edge_context` seed uses `Name (id)` form and scoped pair only.
+- Views detail-panel eslint errors cleared (19 pre-existing → 0).
+
+### Docs
+
+- architxt-docs updated for all of the above: mental-model scope/attachment rules, Patches tab, bank graph settings on the Context Graph page, MCP tool catalog (37 tools), tabbed detail panel, two-tier push, template-row diff semantics; retired Seed-scope and template-role vocabulary scrubbed tree-wide; README UI pages/API routes synced; `llms-full.txt` regenerated.
+
 ## [0.5.5] - 2026-12-04
 
 ### Added

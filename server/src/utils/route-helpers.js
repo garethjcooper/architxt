@@ -399,9 +399,9 @@ export const handleDeleteById = ({ db, crudFn, resourceName, logger, basePath })
 export const callCrudLogged = async ({ 
   crudFn, 
   args, 
-  logger, 
-  method, 
-  path,
+  logger: _logger, 
+  method: _method, 
+  path: _path,
   db
 }) => {
   const start = Date.now();

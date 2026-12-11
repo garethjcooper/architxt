@@ -1,21 +1,100 @@
 import { createLogger } from '../../utils/logger.js';
 import { importHindsightSkeleton } from './import-hindsight-skeleton.js';
 import { listNodes, listEdges, upsertNode, upsertEdge, getNode } from '../../db/crud/contextual-graph.js';
+import { listMentalModels, getMentalModelRowByExtId } from '../../db/crud/mental-models.js';
 import {
   deriveContextualModelSpec,
   SCOPE_VALUES,
-  CONTEXTUAL_GRAPH_ROLES,
 } from './template-models.js';
 import { deployMentalModelBatch } from './deploy-models.js';
-import { getRoleScopeMap, MODEL_TYPE_TO_ROLE, isContextualGraphRole } from '../../db/crud/template-roles.js';
 
 const logger = createLogger('contextual-graph-add-context');
 
-const DEFAULT_NEIGHBORHOOD = {
-  top_k_neighbors: 5,
-  min_weight: 0,
-  min_count: 1,
-};
+/** Resolve a template's attached node-entity ids to canonical entity_id strings. */
+function entityIdsForNodeAttachment(db, mmId) {
+  const rows = db.prepare(`
+    SELECT e.ent_entity_id FROM mental_model_entities mme
+    JOIN entities e ON mme.ent_id = e.ent_id
+    WHERE mme.mm_id = ?
+  `).all(mmId);
+  return new Set(rows.map((r) => r.ent_entity_id));
+}
+
+/**
+ * Graph node ids are `type:bare-id` while entities.ent_entity_id is the bare
+ * id, so match a node against an attachment set in both forms (case-insensitive).
+ */
+function nodeMatchesAttachments(nodeId, allowedEntityIds) {
+  if (allowedEntityIds.has(nodeId)) return true;
+  const lower = String(nodeId).toLowerCase();
+  if (lower.includes(':')) {
+    const bare = lower.slice(lower.indexOf(':') + 1);
+    for (const allowed of allowedEntityIds) {
+      if (String(allowed).toLowerCase() === bare) return true;
+    }
+  }
+  return false;
+}
+
+/** Resolve a template's attached (from,to) pairs to canonical sorted entity_id pair keys. */
+function pairEntityIdsForEdgeAttachment(db, mmId) {
+  const rows = db.prepare(`
+    SELECT fe.ent_entity_id AS src, te.ent_entity_id AS dst
+    FROM mental_model_edge_entities mee
+    JOIN entities fe ON mee.from_ent_id = fe.ent_id
+    JOIN entities te ON mee.to_ent_id = te.ent_id
+    WHERE mee.mm_id = ?
+  `).all(mmId);
+  if (rows.length === 0) return null;
+  return new Set(rows.map((r) => sortPair(r.src, r.dst)));
+}
+
+/** Legacy model-type slug → system template ext_id (pre-ext_id configs). */
+const LEGACY_SLUG_TO_EXT_ID = new Map(
+  Object.entries({
+    'entity-summary': 'entity-summary-{entity-id}',
+    'entity-capabilities': 'entity-capabilities-{entity-id}',
+    'edge-ctx': 'edge-ctx-{source-id}|{target-id}',
+  }),
+);
+
+/**
+ * Resolve the deployable template mental models for this run.
+ * allowedModelIds is a list of mental-model ext_ids (new) or legacy
+ * model-type slugs (old configs); undefined/null means "all templates".
+ */
+function resolveAllowedTemplates(db, allowedModelIds) {
+  const listResult = listMentalModels(db, { limit: 10000 });
+  const all = Array.isArray(listResult) ? listResult : (listResult?.data || []);
+  const templates = all.filter(
+    (m) => m.mm_is_template === 'true' || m.mm_is_template === true,
+  );
+  if (!Array.isArray(allowedModelIds)) {
+    return templates.filter((m) => m.mm_derivation_scope === 'node' || m.mm_derivation_scope === 'edge');
+  }
+  const allowed = new Set(allowedModelIds);
+  const isAllowedTemplate = (m) => {
+    if (allowed.has(m.mm_ext_id)) return true;
+    // Legacy slug/role entries match their system template.
+    for (const [slug, extId] of LEGACY_SLUG_TO_EXT_ID) {
+      if (allowed.has(slug) && m.mm_ext_id === extId) return true;
+    }
+    // Legacy role ids map to their system template ext_id.
+    const LEGACY_ROLE_TO_EXT_ID = {
+      sys_entity_summary: 'entity-summary-{entity-id}',
+      sys_entity_capabilities: 'entity-capabilities-{entity-id}',
+      sys_edge_context: 'edge-ctx-{source-id}|{target-id}',
+    };
+    for (const [role, extId] of Object.entries(LEGACY_ROLE_TO_EXT_ID)) {
+      if (allowed.has(role) && m.mm_ext_id === extId) return true;
+    }
+    return false;
+  };
+  return templates.filter((m) => {
+    if (m.mm_derivation_scope !== 'node' && m.mm_derivation_scope !== 'edge') return false;
+    return isAllowedTemplate(m);
+  });
+}
 
 /**
  * Add context to the working graph for a given Hindsight bank.
@@ -23,10 +102,9 @@ const DEFAULT_NEIGHBORHOOD = {
  * User-led job that:
  * 1. Imports the current Hindsight entity graph skeleton.
  * 2. Derives and deploys mental models for active graph elements based on the
- *    configured template roles in `template_roles` and the bank's
- *    `allowed_model_types`.
+ *    bank's `allowed_models` (mental-model ext_ids).
  *
- * Derived models are rendered from templates (mm_template_role) and pushed
+ * Derived models are rendered from template models and pushed
  * directly to Hindsight; no per-instance mental_models rows are created.
  *
  * Existing working-graph nodes that are absent from the import are never deleted.
@@ -42,7 +120,7 @@ const DEFAULT_NEIGHBORHOOD = {
  * @param {string[]} [options.seed_node_ids] - manual seed nodes to discover around
  * @param {Object} [options.neighborhood] - discovery scope
  * @param {number} [options.neighborhood.top_k_neighbors]
- * @param {string[]} [options.allowed_model_types] - which model roles to deploy; defaults to all configured roles
+ * @param {string[]} [options.allowed_models] - mental-model ext_ids to deploy; defaults to all node/edge-scoped templates
  * @param {number} [options.max_models_per_run] - cap total models deployed in one run
  * @param {string[]} [options.exclude_node_ids] - never deploy models for these nodes
  * @param {string[]} [options.include_node_ids] - if provided, only deploy models for these nodes
@@ -58,29 +136,18 @@ export async function addContext(
     return { success: false, error: 'server_id and bank_id are required', code: 'MISSING_PARAMS' };
   }
 
-  const scopeMap = getRoleScopeMap(db);
-  const configuredRoleIds = new Set(
-    [...scopeMap.keys()].filter((role) => isContextualGraphRole(role)),
-  );
-
   const importSkeleton = options.import_skeleton !== false;
-  const neighborhood = { ...DEFAULT_NEIGHBORHOOD, ...options.neighborhood };
+  // neighborhood was only used by discovery seeding, which has been removed;
+  // keep accepting the option for API compatibility.
+  void options.neighborhood;
 
-  // Normalize allowed_model_types to role IDs. Accept legacy slugs and raw role IDs.
-  // An empty array is treated as "no roles allowed", not "all roles allowed".
-  let allowedRoleIds;
-  if (Array.isArray(options.allowed_model_types)) {
-    allowedRoleIds = new Set(
-      options.allowed_model_types
-        .map((t) => MODEL_TYPE_TO_ROLE[t] || (configuredRoleIds.has(t) ? t : null))
-        .filter(Boolean)
-        .filter((role) => isContextualGraphRole(role)),
-    );
-  } else {
-    // Treat undefined/null as "all configured roles" for back-compat with callers
-    // that do not pass the option at all. Explicit empty array means none.
-    allowedRoleIds = new Set(configuredRoleIds);
-  }
+  // Resolve allowed templates by ext_id (with legacy slug/role compat).
+  // An empty array means "no models allowed"; undefined/null means "all".
+  const allowedTemplates = resolveAllowedTemplates(db, options.allowed_models ?? options.allowed_model_types);
+  const allowedByScope = {
+    node: allowedTemplates.filter((m) => m.mm_derivation_scope === 'node'),
+    edge: allowedTemplates.filter((m) => m.mm_derivation_scope === 'edge'),
+  };
 
   const maxModelsPerRun = typeof options.max_models_per_run === 'number' && options.max_models_per_run > 0
     ? options.max_models_per_run
@@ -140,13 +207,20 @@ export async function addContext(
     : existingEdges;
 
   // Step 3: derive node-scoped models for active, grounded/canonical nodes
-  // without an existing ref for each allowed node-scoped role.
-  const nodeScopedRoles = [...scopeMap.entries()]
-    .filter(([role, scope]) => scope === 'node' && allowedRoleIds.has(role))
-    .map(([role]) => role);
-  const specsByRole = new Map();
-  for (const role of nodeScopedRoles) {
-    specsByRole.set(role, []);
+  // without an existing ref for each allowed node-scoped template.
+  // Attachment rows (mental_model_entities) on a node-scope template filter
+  // expansion to those entities; no rows means expand to all nodes.
+  const nodeTemplates = allowedByScope.node;
+  // Resolve each node-scope template's attachment rows to the set of canonical
+  // entity_id strings it is limited to (null = expand to all nodes).
+  const nodeAttachmentByMmId = new Map();
+  for (const t of nodeTemplates) {
+    const entityIds = entityIdsForNodeAttachment(db, t.mm_id);
+    nodeAttachmentByMmId.set(t.mm_id, entityIds.size > 0 ? entityIds : null);
+  }
+  const specsByExtId = new Map();
+  for (const t of nodeTemplates) {
+    specsByExtId.set(t.mm_ext_id, []);
   }
 
   for (const node of filteredNodes) {
@@ -160,22 +234,30 @@ export async function addContext(
       displayName: node.cgn_properties?.display_name || node.cgn_id,
     };
 
-    for (const role of nodeScopedRoles) {
-      if (hasModelRef(node.cgn_properties, role)) continue;
+    for (const t of nodeTemplates) {
+      const allowed = nodeAttachmentByMmId.get(t.mm_id);
+      // Graph node ids are `type:bare-id`; the attachment set holds bare
+      // entity_id strings — nodeMatchesAttachments tolerates both forms.
+      if (allowed && !nodeMatchesAttachments(node.cgn_id, allowed)) continue;
+      if (hasModelRef(node.cgn_properties, t.mm_ext_id)) continue;
       const values = SCOPE_VALUES.node(target);
-      const spec = await deriveContextualModelSpec(db, role, 'node', values);
-      specsByRole.get(role).push(spec);
+      const spec = await deriveContextualModelSpec(db, t, 'node', values);
+      specsByExtId.get(t.mm_ext_id).push(spec);
     }
   }
 
   // Step 4: derive edge-scoped models for active undirected edge pairs
-  // without an existing ref for each allowed edge-scoped role.
-  const edgeScopedRoles = [...scopeMap.entries()]
-    .filter(([role, scope]) => scope === 'edge' && allowedRoleIds.has(role))
-    .map(([role]) => role);
+  // without an existing ref for each allowed edge-scoped template.
+  // Attachment rows (mental_model_edge_entities) on an edge-scope template
+  // filter expansion to those exact (from, to) pairs; no rows = all edges.
+  const edgeTemplates = allowedByScope.edge;
+  const edgeAttachmentByMmId = new Map();
+  for (const t of edgeTemplates) {
+    edgeAttachmentByMmId.set(t.mm_id, pairEntityIdsForEdgeAttachment(db, t.mm_id));
+  }
 
-  for (const role of edgeScopedRoles) {
-    specsByRole.set(role, []);
+  for (const t of edgeTemplates) {
+    if (!specsByExtId.has(t.mm_ext_id)) specsByExtId.set(t.mm_ext_id, []);
   }
 
   const seenEdgePairs = new Set();
@@ -200,8 +282,13 @@ export async function addContext(
     if (seenEdgePairs.has(pk)) continue;
     seenEdgePairs.add(pk);
 
-    for (const role of edgeScopedRoles) {
-      if (hasModelRef(edge.cge_properties, role)) continue;
+    for (const t of edgeTemplates) {
+      const allowed = edgeAttachmentByMmId.get(t.mm_id);
+      if (allowed) {
+        const pkCanonical = sortPair(edge.cge_source_id, edge.cge_target_id);
+        if (!allowed.has(pkCanonical)) continue;
+      }
+      if (hasModelRef(edge.cge_properties, t.mm_ext_id)) continue;
       const sourceTarget = {
         id: sourceNode.cgn_id,
         displayName: sourceNode.cgn_properties?.display_name || sourceNode.cgn_id,
@@ -211,88 +298,34 @@ export async function addContext(
         displayName: targetNode.cgn_properties?.display_name || targetNode.cgn_id,
       };
       const values = SCOPE_VALUES.edge(sourceTarget, targetTarget);
-      const spec = await deriveContextualModelSpec(db, role, 'edge', values);
-      specsByRole.get(role).push(spec);
+      const spec = await deriveContextualModelSpec(db, t, 'edge', values);
+      specsByExtId.get(t.mm_ext_id).push(spec);
     }
   }
 
-  // Step 5: queue seed-scoped (discovery) models around seeds.
-  const seedScopedRoles = [...scopeMap.entries()]
-    .filter(([, scope]) => scope === 'seed')
-    .map(([role]) => role);
-  const allowedSeedScopedRoles = seedScopedRoles.filter((role) => allowedRoleIds.has(role));
-  for (const role of seedScopedRoles) {
-    if (!specsByRole.has(role)) specsByRole.set(role, []);
-  }
-
-  const discoverQueue = new Set();
-  if (Array.isArray(options.seed_node_ids)) {
-    for (const seedId of options.seed_node_ids) {
-      if (existingNodeIds.has(seedId) && inSubset(seedId)) discoverQueue.add(seedId);
-    }
-  }
-
-  // Auto-rank high-degree nodes as additional discovery seeds only when at
-  // least one allowed seed-scoped role is configured.
-  if (allowedSeedScopedRoles.length > 0) {
-    const nodeDegrees = new Map();
-    for (const edge of filteredEdges) {
-      nodeDegrees.set(edge.cge_source_id, (nodeDegrees.get(edge.cge_source_id) || 0) + 1);
-      nodeDegrees.set(edge.cge_target_id, (nodeDegrees.get(edge.cge_target_id) || 0) + 1);
-    }
-
-    const ranked = filteredNodes
-      .filter((n) => !n.cgn_labels?.includes('candidate') && (n.cgn_labels?.includes('grounded') || n.cgn_labels?.includes('canonical')))
-      .map((n) => ({ id: n.cgn_id, degree: nodeDegrees.get(n.cgn_id) || 0 }))
-      .sort((a, b) => b.degree - a.degree || a.id.localeCompare(b.id))
-      .slice(0, neighborhood.top_k_neighbors);
-
-    for (const { id } of ranked) {
-      discoverQueue.add(id);
-    }
-  }
-
-  for (const seedId of discoverQueue) {
-    const seedNode = existingNodes.find((n) => n.cgn_id === seedId);
-    const neighbors = filteredEdges
-      .filter((e) => e.cge_source_id === seedId || e.cge_target_id === seedId)
-      .map((e) => (e.cge_source_id === seedId ? e.cge_target_id : e.cge_source_id))
-      .slice(0, neighborhood.top_k_neighbors);
-
-    // Manual seeds always derive all configured seed-scoped roles; auto-ranked
-    // seeds only derive roles explicitly allowed for the bank.
-    const isManualSeed = Array.isArray(options.seed_node_ids) && options.seed_node_ids.includes(seedId);
-    const rolesToDerive = isManualSeed ? seedScopedRoles : allowedSeedScopedRoles;
-
-    for (const role of rolesToDerive) {
-      if (hasModelRef(seedNode?.cgn_properties, role)) {
-        logger.info('Skipping duplicate seed-scoped model for seed', { serverId, bankId, seedId, role });
-        continue;
-      }
-      const seedTarget = {
-        id: seedNode.cgn_id,
-        displayName: seedNode.cgn_properties?.display_name || seedNode.cgn_id,
-      };
-      const values = SCOPE_VALUES.seed(seedTarget, neighbors);
-      const spec = await deriveContextualModelSpec(db, role, 'seed', values);
-      specsByRole.get(role).push(spec);
-    }
-  }
+  // Step 5: discovery/seed models are no longer seeded or derived — the
+  // `discover-{seed-id}` template was removed from the seed data, so any
+  // remaining discover specs would have no template row to render from.
 
   // Step 6: dedupe, cap, deploy, and record provenance.
-  const dedupedSpecsByRole = new Map();
-  for (const [role, specs] of specsByRole) {
-    dedupedSpecsByRole.set(role, dedupeSpecsByExtId(specs));
+  const dedupedSpecsByExtId = new Map();
+  for (const [key, specs] of specsByExtId) {
+    dedupedSpecsByExtId.set(key, dedupeSpecsByExtId(specs));
   }
+  // Discover specs are no longer derived (the seed template was removed);
+  // keep the count at zero for the result shape.
+  const discoverSpecs = [];
 
-  const entitySummarySpecs = dedupedSpecsByRole.get(CONTEXTUAL_GRAPH_ROLES.entitySummary) || [];
-  const entityCapabilitiesSpecs = dedupedSpecsByRole.get(CONTEXTUAL_GRAPH_ROLES.entityCapabilities) || [];
-  const edgeSpecs = dedupedSpecsByRole.get(CONTEXTUAL_GRAPH_ROLES.edge) || [];
-  const discoverSpecs = dedupedSpecsByRole.get(CONTEXTUAL_GRAPH_ROLES.discover) || [];
+  const nodeSpecCount = [...dedupedSpecsByExtId.entries()]
+    .filter(([key]) => allowedByScope.node.some((t) => t.mm_ext_id === key))
+    .reduce((sum, [, specs]) => sum + specs.length, 0);
+  const edgeSpecCount = [...dedupedSpecsByExtId.entries()]
+    .filter(([key]) => allowedByScope.edge.some((t) => t.mm_ext_id === key))
+    .reduce((sum, [, specs]) => sum + specs.length, 0);
 
-  const roleOrder = [...scopeMap.keys()];
-  const allUnrestrictedSpecs = [...dedupedSpecsByRole.entries()]
-    .sort(([a], [b]) => roleOrder.indexOf(a) - roleOrder.indexOf(b))
+  const extIdOrder = allowedTemplates.map((t) => t.mm_ext_id);
+  const allUnrestrictedSpecs = [...dedupedSpecsByExtId.entries()]
+    .sort(([a], [b]) => extIdOrder.indexOf(a) - extIdOrder.indexOf(b))
     .flatMap(([, specs]) => specs);
 
   const skippedByRestriction = Math.max(0, allUnrestrictedSpecs.length - maxModelsPerRun);
@@ -318,9 +351,8 @@ export async function addContext(
   return {
     success: true,
     queued: {
-      entitySummary: entitySummarySpecs.length,
-      entityCapabilities: entityCapabilitiesSpecs.length,
-      edge: edgeSpecs.length,
+      node: nodeSpecCount,
+      edge: edgeSpecCount,
       discover: discoverSpecs.length,
       total: allUnrestrictedSpecs.length,
     },
@@ -333,12 +365,12 @@ export async function addContext(
 }
 
 async function recordModelProvenance(db, serverId, bankId, spec, now) {
-  const role = spec.role;
   const scope = spec.scope;
-  const scopeMap = getRoleScopeMap(db);
-  const roleScope = scopeMap.get(role);
+  const scopeType = spec.scopeType
+    || (spec.model_ext_id ? (getMentalModelRowByExtId(db, spec.model_ext_id)?.mm_derivation_scope || null) : null)
+    || (spec.scope?.seed_id ? 'seed' : null);
 
-  if (roleScope === 'node') {
+  if (scopeType === 'node') {
     const nodeId = scope?.node_id;
     if (!nodeId) return;
     const node = getNode(db, serverId, bankId, nodeId)?.data;
@@ -349,7 +381,7 @@ async function recordModelProvenance(db, serverId, bankId, spec, now) {
     return;
   }
 
-  if (roleScope === 'edge') {
+  if (scopeType === 'edge') {
     const sourceId = scope?.source_id;
     const targetId = scope?.target_id;
     if (!sourceId || !targetId) return;
@@ -370,7 +402,7 @@ async function recordModelProvenance(db, serverId, bankId, spec, now) {
     return;
   }
 
-  if (roleScope === 'seed') {
+  if (scopeType === 'seed') {
     const seedId = scope?.seed_id;
     if (!seedId) return;
 
@@ -385,10 +417,10 @@ async function recordModelProvenance(db, serverId, bankId, spec, now) {
   }
 }
 
-function hasModelRef(properties, role) {
+function hasModelRef(properties, extId) {
   const refs = properties?.provenance?.model_refs;
   if (Array.isArray(refs)) {
-    return refs.some((ref) => ref?.role === role);
+    return refs.some((ref) => ref?.ext_id === extId || (ref?.model_ext_id === extId));
   }
   return false;
 }
@@ -396,7 +428,7 @@ function hasModelRef(properties, role) {
 function mergeProperties(current, spec, now) {
   const existingRefs = current?.provenance?.model_refs || [];
   const dedupedRefs = existingRefs.filter((ref) => ref?.ext_id !== spec.ext_id);
-  const modelRefs = [...dedupedRefs, { role: spec.role, ext_id: spec.ext_id, scope: spec.scope, attached_at: now }];
+  const modelRefs = [...dedupedRefs, { model_ext_id: spec.model_ext_id || null, ext_id: spec.ext_id, scope: spec.scope, attached_at: now }];
   return {
     ...current,
     provenance: {
@@ -418,6 +450,13 @@ function dedupeSpecsByExtId(specs) {
   });
 }
 
+function normPairMember(id) {
+  const lower = String(id).toLowerCase();
+  return lower.includes(':') ? lower.slice(lower.indexOf(':') + 1) : lower;
+}
+
 function sortPair(a, b) {
-  return a < b ? `${a}|${b}` : `${b}|${a}`;
+  const na = normPairMember(a);
+  const nb = normPairMember(b);
+  return na <= nb ? `${na}|${nb}` : `${nb}|${na}`;
 }

@@ -116,15 +116,6 @@ function buildEdgesCsv(edges, undirected = false) {
 }
 
 /**
- * Build the delimiter line used by some multi-file CSV import tools.
- *
- * @returns {string}
- */
-function buildDelimiter() {
-  return 'delimiter=,';
-}
-
-/**
  * Export a graph as a two-file CSV package.
  *
  * Returns an object with a `files` array describing each file and a

@@ -46,7 +46,7 @@ describe('addContext discovery integration', () => {
     serverId = seedServer(db);
   });
 
-  it('queues discover-ctx models for seeds but does not fetch candidates', async () => {
+  it('does not queue discover-ctx models — the discovery seed template was removed', async () => {
     seedEntities(db, [
       { type: 'svc', entityId: 'SVC-AAG', name: 'Billing Service' },
       { type: 'svc', entityId: 'SVC-AAH', name: 'Invoice Service' },
@@ -73,68 +73,15 @@ describe('addContext discovery integration', () => {
       fetchGraph,
       deployBatch,
       seed_node_ids: ['svc:SVC-AAG'],
-            allowed_model_types: ['entity-summary', 'entity-capabilities', 'edge-ctx'],
- neighborhood: { top_k_neighbors: 5 },
-      import_skeleton: false });
-
-    assert.equal(result.success, true);
-    assert.equal(result.queued.discover, 1);
-    assert.ok(queued.includes('discover-svc:SVC-AAG'));
-    // No candidates were ingested during addContext.
-    assert.equal(result.queued.entitySummary, 2);
-    assert.equal(result.queued.entityCapabilities, 2);
-    assert.equal(result.queued.edge, 0); // auto-ranking is disabled
-  });
-
-  it('does not queue a second discover model for a seed that already has one', async () => {
-    seedEntities(db, [
-      { type: 'svc', entityId: 'SVC-AAG', name: 'Billing Service' },
-    ]);
-
-    const { upsertNode } = await import('../src/db/crud/contextual-graph.js');
-    upsertNode(db, serverId, 'Demo-API', 'svc:SVC-AAG', ['canonical', 'active'], { display_name: 'Billing Service' });
-
-    const fetchGraph = makeFetchGraph({
-      nodes: [{ data: { id: 'h1', label: 'svc:SVC-AAG' } }],
-      edges: [] });
-
-    const firstDeployed = [];
-    const firstDeployBatch = async (_db, _serverId, _bankId, specs) => {
-      for (const spec of specs) firstDeployed.push(spec.ext_id);
-      return { success: true, composed: specs.map((s) => s.ext_id), pushed: specs.map((s) => s.ext_id), unchanged: [], failed: [] };
-    };
-
-    await addContext(db, serverId, 'Demo-API', {
-      fetchGraph,
-      deployBatch: firstDeployBatch,
-      seed_node_ids: ['svc:SVC-AAG'],
-            allowed_model_types: ['entity-summary', 'entity-capabilities', 'edge-ctx'],
- neighborhood: { top_k_neighbors: 5 },
-      import_skeleton: false });
-
-    const discoverExtId = firstDeployed.find((id) => id === 'discover-svc:SVC-AAG');
-    assert.equal(discoverExtId, 'discover-svc:SVC-AAG', 'first run should deploy deterministic discover model');
-
-    const secondQueued = [];
-    const secondDeployBatch = async (_db, _serverId, _bankId, specs) => {
-      for (const spec of specs) secondQueued.push(spec.ext_id);
-      return { success: true, composed: specs.map((s) => s.ext_id), pushed: [], unchanged: specs.map((s) => s.ext_id), failed: [] };
-    };
-
-    const result = await addContext(db, serverId, 'Demo-API', {
-      fetchGraph,
-      deployBatch: secondDeployBatch,
-      seed_node_ids: ['svc:SVC-AAG'],
-            allowed_model_types: ['entity-summary', 'entity-capabilities', 'edge-ctx'],
+            allowed_models: ['entity-summary-{entity-id}', 'entity-capabilities-{entity-id}', 'edge-ctx-{source-id}|{target-id}'],
  neighborhood: { top_k_neighbors: 5 },
       import_skeleton: false });
 
     assert.equal(result.success, true);
     assert.equal(result.queued.discover, 0);
-    assert.ok(!secondQueued.includes('discover-svc:SVC-AAG'));
-    // Real deploy path records provenance; mocks don't, so entity-summary re-queues
-    // deterministically because the seed lacks a sys_entity_summary ref. This is a
-    // test artifact; the behavior under real deployBatch is idempotent.
+    assert.ok(!queued.some((id) => id.startsWith('discover-')), 'no discover-* model should be queued');
+    assert.equal(result.queued.node, 4); // 2 nodes × 2 node-scoped models
+    assert.equal(result.queued.edge, 0);
   });
 });
 

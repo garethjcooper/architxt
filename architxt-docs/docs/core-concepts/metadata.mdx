@@ -31,7 +31,6 @@ architxt seeds a set of read-only metadata keys automatically. These keys are po
 
 | System key | Populated from | Example value |
 |---|---|---|
-| `architxt-tags` | The document's assigned tags. | `Billing, Project-Alpha` |
 | `architxt-entities` | Entities recognized in the document. | `Payment Gateway, Customer Registry` |
 | `architxt-entity-match-pattern` | The detection pattern used for entity matching. | `APP-{id}` |
 | `architxt-document-size` | The document's size in bytes. | `1048576` |
@@ -39,6 +38,10 @@ architxt seeds a set of read-only metadata keys automatically. These keys are po
 | `architxt-file-name` | The original uploaded file name. | `invoice.pdf` |
 | `architxt-document-date` | The user-defined document date. | `2024-01-15` |
 | `architxt-author` | Authors parsed from the document. | `Jane Doe` |
+
+:::note
+`architxt-tags` is **no longer** a metadata preset. The tag list is fully derived from the document's assigned tags, and carrying it as metadata made a pure tag change look like a metadata divergence during Hindsight sync — forcing a full re-retain instead of a lightweight tags-only update. The key stays reserved so it cannot be re-created, and existing databases are migrated automatically (the preset row and all document links are removed on startup). Tags sync via their own field, not via metadata.
+:::
 
 System metadata rows are highlighted in the table and labeled **System Preset — Read Only**. You cannot edit or delete them, but you can see them when assigning metadata to documents.
 

@@ -52,7 +52,7 @@ Full plain-text dump: https://architxtlabs.com/llms-full.txt
 ## Context Graph
 - Overview: https://architxtlabs.com/context-patches/overview
 - Graph: https://architxtlabs.com/context-patches/graph
-- Candidates: https://architxtlabs.com/context-patches/candidates
+- Patches: https://architxtlabs.com/context-patches/patches
 - Mental Models: https://architxtlabs.com/context-patches/mental-models
 - Sync Jobs: https://architxtlabs.com/context-patches/sync-jobs
 - Bank graph settings: https://architxtlabs.com/context-patches/bank-graph-settings

@@ -1,4 +1,9 @@
-import { getRoleScopeMap } from '../../db/crud/template-roles.js';
+/**
+ * Scope-format rules for contextual-graph derivation scopes.
+ *
+ * The scope of a template (mm_derivation_scope) is the source of truth; the
+ * legacy template_roles table and mm_template_role column are removed.
+ */
 
 const SCOPE_RULES = {
   node: {
@@ -25,39 +30,20 @@ const SCOPE_RULES = {
 };
 
 /**
- * Get the derivation scope for a template role from the DB.
- *
- * @param {object} db
- * @param {string} roleId
- * @returns {string|null} 'node'|'edge'|'seed'|'graph'|null
- */
-export function getRoleDerivationScope(db, roleId) {
-  if (!roleId) return null;
-  const scopeMap = getRoleScopeMap(db);
-  return scopeMap.get(roleId) || null;
-}
-
-/**
- * Validate the format of a role-based contextual template.
+ * Validate the format of a scope-based contextual template.
  *
  * Returns an object describing whether the template ext_id, name, and source_query
- * conform to the required patterns for the role's derivation_scope. Generic
- * templates (no role) are not validated by this function.
+ * conform to the required patterns for the given derivation_scope. Generic
+ * templates (scope 'none') are not validated by this function.
  *
- * @param {object} db
  * @param {object} params
- * @param {string} params.roleId
+ * @param {string} params.scope 'node'|'edge'|'seed'
  * @param {string} params.extId
  * @param {string} params.name
  * @param {string} params.sourceQuery
  * @returns {{ valid: boolean, errors: string[] }}
  */
-export function validateRoleBasedTemplate(db, { roleId, extId, name, sourceQuery }) {
-  const scope = getRoleDerivationScope(db, roleId);
-  if (!scope) {
-    return { valid: false, errors: [`Unknown template role: ${roleId}`] };
-  }
-
+export function validateScopeBasedTemplate({ scope, extId, name, sourceQuery }) {
   const rules = SCOPE_RULES[scope];
   if (!rules) {
     return { valid: false, errors: [`Unhandled derivation scope: ${scope}`] };
@@ -84,15 +70,15 @@ export function validateRoleBasedTemplate(db, { roleId, extId, name, sourceQuery
 }
 
 /**
- * Extract the user-editable prefix from a role-based template ext_id or name.
- * Returns null if the value does not match the expected role format.
+ * Extract the user-editable prefix from a scope-based template ext_id or name.
+ * Returns null if the value does not match the expected scope format.
  *
  * @param {string} scope
  * @param {'extId'|'name'} field
  * @param {string} value
  * @returns {string|null}
  */
-export function extractRoleTemplatePrefix(scope, field, value) {
+export function extractScopeTemplatePrefix(scope, field, value) {
   const rules = SCOPE_RULES[scope];
   if (!rules) return null;
   const regex = field === 'name' ? rules.nameRegex : rules.extIdRegex;
@@ -101,14 +87,14 @@ export function extractRoleTemplatePrefix(scope, field, value) {
 }
 
 /**
- * Build the full ext_id/name for a role-based template from a user prefix.
+ * Build the full ext_id/name for a scope-based template from a user prefix.
  *
  * @param {string} scope
  * @param {'extId'|'name'} field
  * @param {string} prefix
  * @returns {string|null}
  */
-export function buildRoleTemplateValue(scope, field, prefix) {
+export function buildScopeTemplateValue(scope, field, prefix) {
   const rules = SCOPE_RULES[scope];
   if (!rules) return null;
   const tail = field === 'name' ? rules.nameTail : rules.extIdTail;
@@ -116,13 +102,13 @@ export function buildRoleTemplateValue(scope, field, prefix) {
 }
 
 /**
- * Human-readable instruction describing the required format for a role scope.
+ * Human-readable instruction describing the required format for a derivation scope.
  *
  * @param {string} scope
  * @returns {string|null}
  */
-export function getRoleTemplateInstructions(scope) {
+export function getScopeTemplateInstructions(scope) {
   const rules = SCOPE_RULES[scope];
   if (!rules) return null;
-  return `External ID must end with "${rules.extIdTail}" and Name must end with "${rules.nameTail}". Source query must include: ${rules.requiredQueryPlaceholders.join(', ')}.`;
+  return `External ID must end with \"${rules.extIdTail}\" and Name must end with \"${rules.nameTail}\". Source query must include: ${rules.requiredQueryPlaceholders.join(', ')}.`;
 }

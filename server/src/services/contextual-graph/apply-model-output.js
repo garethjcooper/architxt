@@ -11,31 +11,31 @@ import {
 import { buildDirectedEdgeId, normalizeModelNodeId, modelNodeLookupKeys, stripDiscoveryPrefix } from './identity.js';
 import { createLogger } from '../../utils/logger.js';
 import { contentHash } from './normalize-model-output.js';
-import { getRoleScopeMap } from '../../db/crud/template-roles.js';
+
 import { deriveEdgeContextEdges } from './table-to-edges.js';
 
-const logger = createLogger('contextual-graph-apply-model-output');
+function getModelScopeByExtId(db, extId) {
+  try {
+    return db.prepare('SELECT mm_derivation_scope FROM mental_models WHERE mm_ext_id = ?').get(extId)?.mm_derivation_scope || null;
+  } catch {
+    return null;
+  }
+}
 
-const ROLES = {
-  entitySummary: 'sys_entity_summary',
-  entityCapabilities: 'sys_entity_capabilities',
-  edgeContext: 'sys_edge_context',
-  discoveryContext: 'sys_discovery_context',
-};
+const logger = createLogger('contextual-graph-apply-model-output');
 
 /**
  * Build a model_ref entry for provenance.
  *
  * @param {object} model
  * @param {string} model.mm_ext_id
- * @param {string} model.mm_template_role
  * @param {string} rawContent
  * @param {string} [now]
  * @returns {object}
  */
 function buildModelRef(model, rawContent, now = new Date().toISOString()) {
   return {
-    role: model.mm_template_role,
+    model_ext_id: model.mm_ext_id,
     ext_id: model.mm_ext_id,
     scope: model.scope,
     attached_at: now,
@@ -57,7 +57,7 @@ function mergeModelRefs(currentRefs, newRef) {
  * @param {number} serverId
  * @param {string} bankId
  * @param {object} model - mental_model row from Hindsight-ish shape:
- *   mm_ext_id, mm_template_role, mm_dimension, mm_name, etc.
+ *   mm_ext_id, mm_derivation_scope, mm_name, etc.
  * @param {object} output - unified envelope from Hindsight reflect_response.structured_output.
  * @param {object} [options]
  * @param {string} [options.now] - ISO timestamp override.
@@ -65,9 +65,15 @@ function mergeModelRefs(currentRefs, newRef) {
  */
 export async function applyModelOutput(db, serverId, bankId, model, output, options = {}) {
   const timestamp = options.now || now();
-  const role = model.mm_template_role;
-  const scopeMap = getRoleScopeMap(db);
-  const roleScope = scopeMap.get(role);
+  const role = model.mm_ext_id;
+  const scopeShape = model.scope?.source_id ? 'edge'
+    : model.scope?.seed_id ? 'seed'
+    : model.scope?.node_id ? 'node'
+    : null;
+  const roleScope = model.mm_derivation_scope
+    || scopeShape
+    || (model.model_ext_id ? getModelScopeByExtId(db, model.model_ext_id) : null)
+    || (model.mm_ext_id ? getModelScopeByExtId(db, model.mm_ext_id) : null);
 
   try {
     if (roleScope === 'node') {
@@ -75,10 +81,10 @@ export async function applyModelOutput(db, serverId, bankId, model, output, opti
       // legacy summary/capabilities fields are no longer persisted.
       return applyEntityNodeRef(db, serverId, bankId, model, output, timestamp);
     }
-    if (role === ROLES.edgeContext || roleScope === 'edge') {
+    if (roleScope === 'edge') {
       return applyEdgeContext(db, serverId, bankId, model, output, timestamp);
     }
-    if (role === ROLES.discoveryContext || roleScope === 'seed') {
+    if (roleScope === 'seed' || roleScope === 'none' && String(role||'').startsWith('discover-')) {
       return applyDiscoveryContext(db, serverId, bankId, model, output, timestamp);
     }
     return { success: false, error: `Unknown template role scope: ${roleScope}`, code: 'UNKNOWN_ROLE_SCOPE' };
@@ -132,10 +138,66 @@ function applyEdgeContext(db, serverId, bankId, model, output, timestamp) {
   // graph envelope. Normalize both into the same edge list.
   const effective = deriveEdgeContextEdges(output);
 
+  // A well-formed envelope with no edge rows is a valid answer (e.g. an
+  // edge model that can only produce narrative about the pair). Treat it as
+  // a successful no-op: the stale generated edges are still removed below so
+  // the graph converges to the model's current answer, and the model ref is
+  // recorded as refreshed. Only a structurally malformed envelope fails.
+  const envelopeIsWellFormed =
+    output && typeof output === 'object'
+    && (Array.isArray(output.tables) || (output.graph && typeof output.graph === 'object'));
+
   const warnings = [];
-  if (effective.edges.length === 0) {
-    return { success: false, error: 'edge-ctx model returned no edges', code: 'NO_EDGES' };
+  if (effective.edges.length === 0 && !envelopeIsWellFormed) {
+    return { success: false, error: 'edge-ctx model returned a malformed envelope', code: 'NO_EDGES' };
   }
+
+  // Partition emitted edges against the model's scoped pair (either
+  // orientation, since skeleton pairs are undirected). Models sometimes emit
+  // "neighbourhood" rows touching other nodes; those are skipped and reported
+  // in warnings AND in the result (scopeMismatches), never persisted and
+  // never silently dropped. In-pair rows are still applied.
+  const inPairEdges = [];
+  const scopeMismatches = [];
+  for (const modelEdge of effective.edges) {
+    if (!modelEdge.from || !modelEdge.to || !modelEdge.type) continue;
+    const inPair =
+      (modelEdge.from === sourceId && modelEdge.to === targetId) ||
+      (modelEdge.from === targetId && modelEdge.to === sourceId);
+    if (inPair) {
+      inPairEdges.push(modelEdge);
+    } else {
+      const entry = {
+        from: modelEdge.from,
+        to: modelEdge.to,
+        type: modelEdge.type,
+        label: modelEdge.label || null,
+        scope: `${sourceId}|${targetId}`,
+      };
+      scopeMismatches.push(entry);
+      warnings.push(
+        `Skipping edge ${modelEdge.from}->${modelEdge.to} (${modelEdge.label || modelEdge.type}): endpoints do not match model scope ${sourceId}|${targetId}`,
+      );
+    }
+  }
+  if (scopeMismatches.length > 0) {
+    logger.warn('edge-ctx model emitted out-of-scope edges; skipped', {
+      extId: model.mm_ext_id,
+      scope: `${sourceId}|${targetId}`,
+      skipped: scopeMismatches.length,
+      mismatches: scopeMismatches,
+    });
+  }
+  if (inPairEdges.length === 0 && effective.edges.length > 0) {
+    return {
+      success: false,
+      error: `edge-ctx model ${model.mm_ext_id} emitted no edges on its scope ${sourceId}|${targetId} (${scopeMismatches.length} out-of-scope rows)`,
+      code: 'SCOPE_MISMATCH',
+      scopeMismatches,
+      warnings,
+    };
+  }
+  effective.edges = inPairEdges;
 
   logger.debug('applyEdgeContext input source', {
     extId: model.mm_ext_id,
@@ -383,7 +445,7 @@ function applyEdgeContext(db, serverId, bankId, model, output, timestamp) {
     warnings,
   });
 
-  return { success: true, applied: { edgeIds: appliedEdges, createdNodes, deletedNodes, skippedOutOfScope }, warnings };
+  return { success: true, applied: { edgeIds: appliedEdges, createdNodes, deletedNodes, skippedOutOfScope, scopeMismatches }, warnings };
 }
 
 /**
@@ -462,8 +524,6 @@ function applyDiscoveryContext(db, serverId, bankId, model, output, timestamp) {
     return { success: false, error: 'Cannot resolve seed id from discover model scope', code: 'BAD_SCOPE' };
   }
 
-  const scopeMap = getRoleScopeMap(db);
-
   const seedNodeResult = getNode(db, serverId, bankId, seedId);
   if (!seedNodeResult?.success || !seedNodeResult.data) {
     return { success: false, error: `Seed node not found: ${seedId}`, code: 'NODE_NOT_FOUND' };
@@ -504,7 +564,7 @@ function applyDiscoveryContext(db, serverId, bankId, model, output, timestamp) {
     // Preserve nodes that are seeds for their own discovery model; they are not
     // disposable discovered nodes for this ref.
     const isOwnSeed = refs.some((ref) => {
-      const roleScope = scopeMap.get(ref?.role);
+      const roleScope = scopeMap.get(ref?.model_ext_id);
       return roleScope === 'seed' && ref?.scope?.seed_id === node.cgn_id;
     });
     if (isOwnSeed) continue;

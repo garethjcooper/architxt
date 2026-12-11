@@ -10,6 +10,7 @@ interface BankSettingsValues {
   retain_extraction_mode: string;
   retain_chunk_size: number;
   entities_allow_free_form: boolean;
+  default_observation_scopes: string;
   disposition: { empathy: number; literalism: number; skepticism: number };
 }
 
@@ -20,6 +21,7 @@ interface BankSettingsDivergence {
   retain_extraction_mode_differs: boolean;
   retain_chunk_size_differs: boolean;
   entities_allow_free_form_differs: boolean;
+  default_observation_scopes_differs: boolean;
   disposition_differs: boolean;
 }
 
@@ -41,6 +43,7 @@ const SCALAR_FIELDS: { key: keyof BankSettingsDivergence; label: string; archKey
   { key: 'retain_extraction_mode_differs', label: 'Extraction Mode', archKey: 'retain_extraction_mode', hindKey: 'retain_extraction_mode', fmt: (v) => String(v) },
   { key: 'retain_chunk_size_differs', label: 'Chunk Size', archKey: 'retain_chunk_size', hindKey: 'retain_chunk_size', fmt: (v) => String(v) },
   { key: 'entities_allow_free_form_differs', label: 'Entities Allow Free Form', archKey: 'entities_allow_free_form', hindKey: 'entities_allow_free_form', fmt: (v) => v ? 'On' : 'Off' },
+  { key: 'default_observation_scopes_differs', label: 'Default Observation Scopes', archKey: 'default_observation_scopes', hindKey: 'default_observation_scopes', fmt: (v) => String(v ?? '-') },
 ];
 
 export default function BankSettingsCompareModal({

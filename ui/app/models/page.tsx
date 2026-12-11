@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { formatDistanceToNow } from 'date-fns';
 import { mentalModelsApi, entitiesApi, ApiError } from '@/lib/api/client';
 import { useMultiSelect } from '@/hooks/useMultiSelect';
-import type { MentalModel } from '@/lib/types/index';
+import type { MentalModel, MentalModelEdgeEntityPair } from '@/lib/types/index';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -33,6 +33,7 @@ import { PageShell } from '@/app/components/page-shell';
 import type { EntityLike as AqlEntityLike } from '@/components/aql-editor';
 import { BadgeExpandIcon } from '@/components/icons/badge-expand-icon';
 import { BadgeCompactIcon } from '@/components/icons/badge-compact-icon';
+import { formatEntityRef } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { createLogger } from '@/lib/logger';
 import { DerivedModelQueryPreviewDialog } from '@/components/derived-model-query-preview-dialog';
@@ -60,6 +61,7 @@ export default function ModelsPage() {
 
 function ModelsPageContent() {
   const [models, setModels] = useState<MentalModel[]>([]);
+  const [edgePairsByModel, setEdgePairsByModel] = useState<Record<number, MentalModelEdgeEntityPair[]>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
   const [manageTagsDialogOpen, setManageTagsDialogOpen] = useState(false);
@@ -82,45 +84,34 @@ function ModelsPageContent() {
   const searchParams = useSearchParams();
 
   const [availableEntities, setAvailableEntities] = useState<AqlEntityLike[]>([]);
-  const [templateRoleOptions, setTemplateRoleOptions] = useState<{ value: string; label: string; derivation_scope: string }[]>([]);
-  const [availableTemplateRoles, setAvailableTemplateRoles] = useState<{ value: string; label: string; derivation_scope: string }[]>([]);
-
-  const roleLookup = useMemo(() => {
-    const map = new Map<string, { label: string; derivation_scope: string }>();
-    for (const role of templateRoleOptions) {
-      map.set(role.value, { label: role.label, derivation_scope: role.derivation_scope });
-    }
-    return map;
-  }, [templateRoleOptions]);
 
   const filteredModels = useMemo(() => {
     let filtered = models;
     if (search.trim()) {
       const q = search.toLowerCase();
       filtered = filtered.filter((m) => {
-        const roleInfo = m.template_role ? roleLookup.get(m.template_role) : null;
         return (
           m.id.toString().includes(q) ||
           (m.ext_id && m.ext_id.toLowerCase().includes(q)) ||
           (m.name && m.name.toLowerCase().includes(q)) ||
           (m.source_query && m.source_query.toLowerCase().includes(q)) ||
-          (m.template_role && m.template_role.toLowerCase().includes(q)) ||
-          (roleInfo?.label.toLowerCase().includes(q)) ||
-          (roleInfo?.derivation_scope.toLowerCase().includes(q)) ||
+          (m.derivation_scope && m.derivation_scope.toLowerCase().includes(q)) ||
           (m.tags?.some((t) => t.name.toLowerCase().includes(q))) ||
           (m.entities?.some((e) => e.name.toLowerCase().includes(q) || e.entity_id.toLowerCase().includes(q)))
         );
       });
     }
     return filtered;
-  }, [models, search, roleLookup]);
+  }, [models, search]);
 
   const { selected, toggleSelection, toggleAll, clearSelection } = useMultiSelect(filteredModels);
-  const hasSelectedContextualGraphModel = useMemo(() => {
-    return Array.from(selected).some((id) => {
-      const model = models.find((m) => m.id === id);
-      return !!model?.template_role && model.is_contextual_graph_role;
-    });
+  // Mixed edge/non-edge selections are ambiguous (node entities vs edge pairs) — disable the button.
+  const hasMixedScopeSelection = useMemo(() => {
+    const scopes = new Set(
+      Array.from(selected)
+        .map((id) => models.find((m) => m.id === id)?.derivation_scope ?? 'none')
+    );
+    return scopes.has('edge') && scopes.size > 1;
   }, [selected, models]);
 
   const displayModels = useMemo(() => {
@@ -140,18 +131,6 @@ function ModelsPageContent() {
 
   useEffect(() => {
     fetchModels();
-    // Load all roles for display/lookup; failure here would hide role labels/scopes in the table.
-    mentalModelsApi.listTemplateRoles().then((roles) => {
-      setTemplateRoleOptions(roles);
-    }).catch((err) => {
-      logger.error('Failed to load all template roles for display lookup', { error: err instanceof Error ? err.message : String(err) });
-    });
-    // Load only assignable roles for the create dropdown.
-    mentalModelsApi.listTemplateRoles({ available: true }).then((roles) => {
-      setAvailableTemplateRoles(roles);
-    }).catch((err) => {
-      logger.error('Failed to load available template roles for create dropdown', { error: err instanceof Error ? err.message : String(err) });
-    });
 
     // Load Architxt's own entity catalogue to power [[ completion in source queries.
     entitiesApi.list().then((entities) => {
@@ -172,7 +151,22 @@ function ModelsPageContent() {
       setError(null);
       clearSelection();
       const response = await mentalModelsApi.list({ limit: 1000 });
-      setModels(Array.isArray(response) ? response : []);
+      const list = Array.isArray(response) ? response : [];
+      setModels(list);
+      // Edge-scope templates carry their attachments as exact (from,to) pairs,
+      // fetched separately so the entity column can render them.
+      const pairsEntries = await Promise.all(
+        list
+          .filter((m) => m.derivation_scope === 'edge')
+          .map(async (m) => {
+            try {
+              return [m.id, await mentalModelsApi.getEdgeEntityPairs(m.id)] as const;
+            } catch {
+              return [m.id, []] as const;
+            }
+          })
+      );
+      setEdgePairsByModel(Object.fromEntries(pairsEntries));
     } catch (err) {
       const apiErr = err instanceof ApiError ? err : new ApiError(String(err), 500, 'CLIENT_ERROR');
       setError(apiErr);
@@ -206,19 +200,12 @@ function ModelsPageContent() {
 
   const handleViewQuery = async (model: MentalModel, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (model.is_template && !model.is_system_template && !model.template_role) {
+    if (model.is_template && !model.is_system_template && model.derivation_scope === 'none') {
       setQueryPreviewModel(model);
       return;
     }
 
-    const role = (model.is_system_template || model.template_role)
-      ? (model.template_role || model.ext_id)
-      : 'generic';
-    if (!role) {
-      toast.error('Model has no role to compose');
-      return;
-    }
-
+    const modelExtId = model.ext_id;
     setComposePreviewModel(model);
     setComposePreviewLoading(true);
     setComposePreviewResult(null);
@@ -227,8 +214,7 @@ function ModelsPageContent() {
     try {
       const res = await mentalModelsApi.composePreview([
         {
-          role,
-          template_role: (model.is_system_template || model.template_role) ? role : undefined,
+          model_ext_id: modelExtId,
           returns: 'generic',
           source_query: model.source_query || '',
         },
@@ -303,7 +289,7 @@ function ModelsPageContent() {
               )}
             </div>
             <Button onClick={() => setManageTagsDialogOpen(true)} disabled={selected.size === 0} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-accent-primary-bd text-accent-primary-fg hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><Tag className="h-3.5 w-3.5" />Tags</Button>
-            <Button onClick={() => setManageEntitiesDialogOpen(true)} disabled={selected.size === 0 || hasSelectedContextualGraphModel} title={hasSelectedContextualGraphModel ? 'Entities cannot be attached to contextual graph template roles' : undefined} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-accent-primary-bd text-accent-primary-fg hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><EntityIcon className="h-3.5 w-3.5" />Entities</Button>
+            <Button onClick={() => setManageEntitiesDialogOpen(true)} disabled={selected.size === 0 || hasMixedScopeSelection} title={hasMixedScopeSelection ? 'Selection mixes edge-scope and other templates — select one kind at a time' : undefined} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-accent-primary-bd text-accent-primary-fg hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><EntityIcon className="h-3.5 w-3.5" />Entities</Button>
             <Button onClick={() => setManageConfigDialogOpen(true)} disabled={selected.size === 0} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-border-strong text-foreground-muted hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><Settings2 className="h-3.5 w-3.5" />Config</Button>
             <div className="flex-1" />
             <div className="w-px h-5 bg-surface-panel mx-1" />
@@ -350,7 +336,7 @@ function ModelsPageContent() {
                   </TableHead>
                   <TableHead className={["w-12 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>ID</TableHead>
                   <TableHead className={["w-20 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Template</TableHead>
-                  <TableHead className={["w-[16%] text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Template Role</TableHead>
+                  <TableHead className={["w-[16%] text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Model</TableHead>
                   <TableHead className={["w-16 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Scope</TableHead>
                   <TableHead className={["w-[16%] text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>External ID</TableHead>
                   <TableHead className={["w-[16%] text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Name</TableHead>
@@ -426,21 +412,17 @@ function ModelsPageContent() {
                         )}
                       </TableCell>
                       <TableCell className="py-1.5 px-4 font-mono text-xs text-foreground-default font-semibold">
-                        {(() => {
-                          const roleInfo = model.template_role ? roleLookup.get(model.template_role) : null;
-                          if (!roleInfo) return <span className="text-foreground-placeholder">-</span>;
-                          return (
-                            <span className="truncate max-w-full inline-block" title={`${model.template_role}`}>
-                              {roleInfo.label}
-                            </span>
-                          );
-                        })()}
+                        {model.ext_id ? (
+                          <span className="truncate max-w-full inline-block" title={model.ext_id}>
+                            {model.ext_id}
+                          </span>
+                        ) : (
+                          <span className="text-foreground-placeholder">-</span>
+                        )}
                       </TableCell>
                       <TableCell className="py-1.5 px-4 text-xs">
                         {(() => {
-                          const roleInfo = model.template_role ? roleLookup.get(model.template_role) : null;
-                          if (!roleInfo) return <span className="text-foreground-placeholder">-</span>;
-                          const scope = roleInfo.derivation_scope;
+                          const scope = model.derivation_scope || 'none';
                           const scopeClass = 'bg-badge-neutral-bg text-badge-neutral-fg border-badge-neutral-bd';
                           return (
                             <span className={`inline-flex items-center justify-center px-2 py-0.5 rounded-md text-[10px] font-semibold tracking-wide border ${scopeClass}`}>
@@ -455,6 +437,37 @@ function ModelsPageContent() {
                       <TableCell className="py-1.5 px-4 text-xs text-foreground-faint">{model.name || '-'}</TableCell>
                       <TableCell className="py-1.5 px-4 text-xs whitespace-normal">
                         <div className="flex flex-wrap gap-1">
+                          {model.derivation_scope === 'edge'
+                            ? (() => {
+                                const pairs = edgePairsByModel[model.id] || [];
+                                const shown = showAllBadges ? pairs : pairs.slice(0, 3);
+                                return (
+                                  <>
+                                    {shown.map((p) => {
+                                      const fromRef = p.from_type_name && p.from_entity_id ? `${p.from_type_name}:${p.from_entity_id}` : `#${p.from_ent_id}`;
+                                      const toRef = p.to_type_name && p.to_entity_id ? `${p.to_type_name}:${p.to_entity_id}` : `#${p.to_ent_id}`;
+                                      const label = `${fromRef} → ${toRef}`;
+                                      return (
+                                        <span
+                                          key={`${p.from_ent_id}|${p.to_ent_id}`}
+                                          className={`${!compactBadges ? 'inline-flex truncate max-w-[100px]' : 'inline-block whitespace-normal break-words max-w-[200px]'} px-2.5 py-1 rounded-full text-[10px] border ${familyClass.entity}`}
+                                          title={label}
+                                        >
+                                          {badgeText(label)}
+                                        </span>
+                                      );
+                                    })}
+                                    {!showAllBadges && pairs.length > 3 && (
+                                      <span className="text-[10px] px-1 text-foreground-placeholder">+{pairs.length - 3}</span>
+                                    )}
+                                    {pairs.length === 0 && (
+                                      <span className="text-foreground-placeholder text-xs">-</span>
+                                    )}
+                                  </>
+                                );
+                              })()
+                            : (
+                              <>
                           {(showAllBadges ? model.entities : model.entities?.slice(0, 3))?.map((e) => {
                             const isHit = search.trim() && (e.name.toLowerCase().includes(search.toLowerCase()) || e.entity_id.toLowerCase().includes(search.toLowerCase()));
                             return (
@@ -465,9 +478,9 @@ function ModelsPageContent() {
                                     ? `${familyClass.entity} ring-1 ring-badge-entity-fg/50`
                                     : familyClass.entity
                                 }`}
-                                title={`${e.entity_id} — ${e.name}`}
+                                title={`${formatEntityRef(e)} — ${e.name}`}
                               >
-                                {badgeText(`${e.entity_id} — ${e.name}`)}
+                                {badgeText(`${formatEntityRef(e)} — ${e.name}`)}
                               </span>
                             );
                           })}
@@ -485,6 +498,8 @@ function ModelsPageContent() {
                           {(!model.entities || model.entities.length === 0) && (
                             <span className="text-foreground-placeholder text-xs">-</span>
                           )}
+                              </>
+                            )}
                         </div>
                       </TableCell>
                       <TableCell className="py-1.5 px-4 text-xs whitespace-normal">
@@ -587,6 +602,7 @@ function ModelsPageContent() {
         isOpen={manageEntitiesDialogOpen}
         onClose={() => setManageEntitiesDialogOpen(false)}
         selectedModelIds={useMemo(() => Array.from(selected), [selected])}
+        models={models}
         onEntitiesUpdated={() => {
           clearSelection();
           fetchModels();
@@ -625,7 +641,6 @@ function ModelsPageContent() {
             </DialogHeader>
             <ModelForm
               mode="create"
-              templateRoles={availableTemplateRoles}
               availableEntities={availableEntities}
               availableEdges={[]}
               onSubmit={async (data) => {
@@ -658,7 +673,6 @@ function ModelsPageContent() {
             setSelectedModel(null);
             fetchModels();
           }}
-          templateRoles={templateRoleOptions}
           availableEntities={availableEntities}
           availableEdges={[]}
         />
@@ -676,7 +690,7 @@ function ModelsPageContent() {
       <SystemTemplateQueryPreviewDialog
         isOpen={!!composePreviewModel}
         onClose={closeComposePreview}
-        refItem={composePreviewModel ? { role: composePreviewModel.template_role || composePreviewModel.ext_id, scope: undefined } : null}
+        refItem={composePreviewModel ? { model_ext_id: composePreviewModel.ext_id } : null}
         composedQuery={composePreviewResult}
         composeError={composePreviewError}
         loading={composePreviewLoading}

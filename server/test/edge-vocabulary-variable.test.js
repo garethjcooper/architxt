@@ -33,21 +33,12 @@ test('edge vocabulary variable is injected into sys_edge_context template', asyn
   assert.ok(!prompt.includes('edge-vocabulary.md'));
 });
 
-test('edge vocabulary variable is injected into sys_discovery_context template', async () => {
+test('sys_discovery_context template is no longer seeded', async () => {
   const db = openDb();
   ensureSchema(db);
 
-  const { prompt } = loadAndCompose(db, 'sys_discovery_context', {
-    ARCHITXT_TOPIC: 'Discover around A.',
-    ARCHITXT_CORPUS: 'Source text.',
-    ARCHITXT_NARRATIVE_FOCUS: '',
-    ARCHITXT_GRAPH_FOCUS: '',
-    ARCHITXT_TABLE_FOCUS: '',
-  });
-
-  assert.ok(prompt.includes('### Edge/Relationship vocabulary'));
-  assert.ok(prompt.includes('`calls`'));
-  assert.ok(!prompt.includes('{{ARCHITXT_EDGE_VOCABULARY}}'));
+  const row = db.prepare(`SELECT pt_name FROM prompt_templates WHERE pt_name = 'sys_discovery_context'`).get();
+  assert.equal(row, undefined, 'sys_discovery_context prompt template must not be seeded');
 });
 
 test('edge vocabulary reflects a custom edge type added to the registry', async () => {

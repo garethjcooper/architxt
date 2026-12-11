@@ -3,7 +3,8 @@ import { handleReflect } from '../services/research/handlers/reflect.js';
 import { handleRecall } from '../services/research/handlers/recall.js';
 import { indexEnvelopeSections, countSections } from './sections.js';
 import { describeUnifiedResponseSchema } from '../services/contextual-graph/unified-response-schema.js';
-import { extractSectionAuthoringRules } from '../prompts/template-service.js';
+import { extractSectionAuthoringRules, DIAGRAM_TYPE_TO_FRAGMENT } from '../prompts/template-service.js';
+import { loadFragment } from '../prompts/fragment-loader.js';
 import { createLogger } from '../utils/logger.js';
 
 const logger = createLogger('mcp-aql');
@@ -78,9 +79,31 @@ export const ENVELOPE_SCHEMA_TEXT = [
   'with those IDs (or get_context_artifact on a synthesis artifact) to trace any claim to source.',
 ].join('\n');
 
+/**
+ * Index of per-type Mermaid syntax resources (architxt://mermaid/<type>).
+ * Each resource body is the corresponding output-format-diagram-<type>.md
+ * fragment loaded verbatim at read time — the exact same text the LLM is
+ * prompted with, so agent-facing and generation syntax can never drift apart.
+ */
+export const MERMAID_SYNTAX_INDEX_TEXT = [
+  '# Mermaid diagram syntax — per-type reference',
+  '',
+  'One resource per supported #diagram-type. Read architxt://mermaid/<type> for',
+  'the full syntactically-checked rules when authoring or validating a diagram',
+  'of that type:',
+  '',
+  ...Object.keys(DIAGRAM_TYPE_TO_FRAGMENT).map((t) => `  architxt://mermaid/${t}`),
+  '',
+].join('\n');
+
+/** Load the syntax fragment for a Mermaid diagram type, or null if unknown. */
+export function getMermaidSyntaxText(type) {
+  const fragment = DIAGRAM_TYPE_TO_FRAGMENT[type];
+  return fragment ? loadFragment(fragment) : null;
+}
+
 /** Cost-aware answer ladder, served as the architxt://workflow MCP resource. */
 export const WORKFLOW_TEXT = [
-  '# Answer workflow — the cost-aware ladder for answering a question',
   '',
   'Every tool description starts with a COST token. Climb cheapest-first; parallelize freely',
   'within one tier, but NEVER put ask in a parallel block with cheaper tiers — ask is',
@@ -92,6 +115,12 @@ export const WORKFLOW_TEXT = [
   '                                      list_servers, list_banks, list_context_artifacts,',
   '                                      list_sessions,',
   '                                      get_operation, list_operations',
+  '  COST 0 · bank keyword search, no LLM · <1s: search_content  (KEYWORD/TOPIC terms only)',
+  '  COST 0 · raw-memory probe, no LLM · seconds: ask_initial  (natural-language QUESTION or',
+  '                                      concept — the question-shaped ladder-1 tool)',
+  '  LADDER 1 IS PARALLEL-SAFE: fire search_entities + search_content + ask_initial in ONE',
+  '  block — wall clock = slowest of the three (seconds), never the sum. Only Phase-B ask',
+  '  (deep) is expensive/blocking and must never be parallel-fired.',
   '  COST 0 · local write · ms          : create_session, save_curated_page, save_view',
   '  COST 0 · storage GET, no LLM · ms-s: get_context_artifact, get_memory, get_chunk,',
   '                                      resolve_memory_evidence',
@@ -111,7 +140,7 @@ export const WORKFLOW_TEXT = [
   '## A0 — KNOW WHAT CURATED PATCHES EXIST (cheap, do it first)',
   '  Call list_synthesis_templates ONCE per question (COST 0, ~4KB): every template carries',
   '  a description saying WHAT its derived patches contain and WHICH question they answer',
-  '  (e.g. sys_entity_summary = "what is X", sys_edge_context = "how does A connect to B").',
+  '  (e.g. entity-summary-{entity-id} = "what is X", edge-ctx-{source-id}|{target-id} = "how does A connect to B").',
   '  The same pointers ride along on the ladder: search_entities detail=full returns',
   '  related_patches per entity; get_entity_graph/find_paths edges carry synthesis:',
   '  [{ext_id, role, scope, description}]; list_context_artifacts rows carry role+description.',
@@ -120,16 +149,22 @@ export const WORKFLOW_TEXT = [
   '',
   '## Phase A — exhaust the COST-0 tiers before any ask',
   '  A1. search_entities        — resolve every entity/topic in the question to canonical node ids.',
+  '      In parallel, A1b. search_content with the KEYWORD/TOPIC terms of the question —',
+  '      keyword search over stored mental-model content (no LLM), returns ranked model ids;',
+  '      pass the best ids to list_context_artifacts models=[...] in A3. Use it for concepts,',
+  '      not questions.',
+  '      In parallel, A1c. ask_initial with the original question — a seconds-scale raw-memory',
+  '      probe (top ~3 rows, pinned low budget) that covers concept/topic questions with NO',
+  '      graph anchor, e.g. an AcmeCore "Service Element". Its output is discovery only; read',
+  '      rows via get_memory. A1/A1b/A1c are meant to be fired together in one block.',
   '      ZERO-HIT fallback built in: if the query matches no node but names a TYPE of thing',
   '      ("service element specification", "interface"), the entity-type catalog is matched',
   '      and all nodes of that type are returned with matched_types + a hint — continue down',
   '      the ladder with those ids.',
   '      If still zero (a true concept/topic like an AcmeCore "Service Element" — something that',
-  '      lives in stored knowledge, not in the graph): do NOT jump to a deep ask. First try',
-  '      search_entities for a related parent system (e.g. "AcmeCore") and read its node',
-  '      artifacts; failing that, call ask mode="shallow" (COST 2, seconds) with the original',
-  '      question — concept questions are usually answered from raw stored memories, so shallow',
-  '      is enough. Deep (COST 3) only if shallow shows there is material to synthesize.',
+  '      lives in stored knowledge, not in the graph): the A1c ask_initial probe already ran in',
+  '      parallel with exactly this question — read its rows (get_memory) instead of guessing.',
+  '      Deep (COST 3) only if the artifact ladder showed there is material to synthesize.',
   '      Also check list_entity_types early when the question is about a CLASS of thing, not a named system.',
   '  A2. get_entity_graph (+ find_paths between specific entities) — the local-graph skeleton',
   '      of what is in scope; check list_edge_types/list_entity_types/list_synthesis_templates',

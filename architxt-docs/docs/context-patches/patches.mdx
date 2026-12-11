@@ -1,0 +1,41 @@
+---
+sidebar_position: 3
+---
+
+# Patches
+
+The **Patches** tab controls which mental-model templates are enabled for the current bank's contextual graph. It is the single source of truth for the bank's **deploy scope**: the sync job only builds graph patches (mental models) from the templates you check here.
+
+## What a patch is
+
+A **patch** is a contextual mental model derived from a **template** by the sync pipeline. Each template has a **derivation scope** — **Node** or **Edge** — which decides what it is attached to:
+
+| Scope | Attached to | Typical use |
+|---|---|---|
+| **Node** | A single graph node | Entity summaries, capability lists. |
+| **Edge** | A pair of connected nodes | Explaining the relationship between two entities. |
+
+## The Patches list
+
+The tab shows one collapsible list with two top-level groups — **Nodes** and **Edges** — containing every template whose derivation scope matches the group. Both the seeded system templates and your own templates appear as sub-items.
+
+Each row shows the template's **name**, an optional **description** line, and its external ID, plus a checkbox. The checked set is stored on the bank as `restriction.deploy.allowed_models` — a list of template external IDs (`ext_id`) — and defines exactly which templates the sync job is allowed to deploy:
+
+- **Checked** — the sync job creates/updates patches from this template for every qualifying node or edge.
+- **Unchecked** — the template is skipped, and the **Remove disallowed models** stage of the next sync job deletes any existing patches that were created from it.
+
+Changing a checkbox does not take effect until you click **Save**. The header shows how many templates are enabled and the save button stays disabled until something changed.
+
+## How allowed models drive graph inclusion
+
+`allowed_models` is the new replacement for the old role-based allow-list. Because it stores template `ext_id`s directly, it works for both system templates (`sys_entity_summary`, `sys_entity_capabilities`, `sys_edge_context`, …) and custom templates without a separate role registry. Legacy entries that stored role slugs are translated to the matching system template ext_ids automatically, so existing bank configs keep working.
+
+## Relationship to other tabs
+
+- **Graph** — shows the nodes and edges that enabled node/edge templates are attached to.
+- **Mental Models** — lists the concrete patches created from the enabled templates.
+- **Sync Jobs** — the **Deploy contextual models** stage uses this list; the **Remove disallowed models** stage enforces it.
+
+## Summary
+
+Use the Patches tab to decide which templates may generate patches for this bank. Save the checked set as the bank's deploy scope; the sync job deploys only those templates and cleans up anything that fell out of scope.

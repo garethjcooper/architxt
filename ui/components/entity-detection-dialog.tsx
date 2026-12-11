@@ -27,7 +27,7 @@ import {
 } from './entity-tagged-content';
 import { loadFormatRegistry } from '@/lib/entity-tag-format';
 import { colorForType } from '@/lib/graph/render-utils';
-import { cn } from '@/lib/utils';
+import { cn, formatEntityRef } from '@/lib/utils';
 import { ResizeHandle } from '@/app/workspace/_components/panel-layout';
 import { usePagedScroll } from '@/hooks/usePagedScroll';
 
@@ -1014,7 +1014,7 @@ export function EntityDetectionDialog({
                 filteredHelperEntities.map((entity) => {
                   const expanded = helperExpandedIds.has(entity.entity_id);
                   const aliases = entity.aliases ?? [];
-                  const typeLine = `${entity.type_name}:${entity.entity_id}`;
+                  const typeLine = formatEntityRef(entity);
                   return (
                     <div
                       key={entity.entity_id}
@@ -1130,7 +1130,7 @@ export function EntityDetectionDialog({
         title="Add alias"
         description={
           aliasConfirmEntity && selectedText
-            ? `Add "${selectedText}" as an alias of ${aliasConfirmEntity.name} (${aliasConfirmEntity.type_name}:${aliasConfirmEntity.entity_id})?`
+            ? `Add "${selectedText}" as an alias of ${aliasConfirmEntity.name} (${formatEntityRef(aliasConfirmEntity)})?`
             : ''
         }
         confirmLabel={aliasAdding ? 'Adding…' : 'Add Alias'}

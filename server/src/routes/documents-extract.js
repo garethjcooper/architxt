@@ -133,7 +133,7 @@ router.post('/:id/extracted', async (req, res) => {
   const id = idCheck.id;
 
   // Extract markdown and images from request
-  const { success, error: errorMsg, metrics, markdown, images = [], metadata = {}, errorDetails, timestamp, authors } = req.body || {};
+  const { success, error: errorMsg, metrics, markdown, images = [], metadata: _metadata = {}, errorDetails, timestamp, authors } = req.body || {};
 
   if (typeof success !== 'boolean') {
     sendResponse({ res, status: 400, error: 'success boolean required', code: 'VALIDATION_ERROR', logger, method: 'POST', path: routePath, duration: Date.now() - start });

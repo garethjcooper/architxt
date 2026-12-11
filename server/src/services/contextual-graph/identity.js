@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { listEntitiesWithType } from '../../db/crud/entities.js';
-import { getNode, listNodes } from '../../db/crud/contextual-graph.js';
+import { getNode } from '../../db/crud/contextual-graph.js';
 
 /**
  * Build lookup maps for Architxt canonical entities.

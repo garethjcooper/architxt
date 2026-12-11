@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Loader2, FileText } from 'lucide-react';
+import { Loader2, FileText, Pin, X } from 'lucide-react';
 import { cn, downloadMarkdown } from '@/lib/utils';
 import { createLogger } from '@/lib/logger';
 import { Panel, PanelContent } from '@/app/workspace/_components/panel-layout';
@@ -14,14 +14,13 @@ import {
   type EntityInfo,
   type MentalModelContent,
   type UnifiedEnvelope,
-  type UnifiedNarrativeBlock,
   type GraphNode,
   type GraphEdge,
 } from '@/lib/api/client';
 import { buildEnvelopeMarkdown, graphToTableRows, rowsToMarkdownTable } from '@/lib/envelope-markdown';
 import { buildNarrativeBlocks, type NarrativeBlock } from '@/components/narrative-blocks';
 import { parseMentalModelContent } from '@/app/workspace/_components/model-content-utils';
-import { resolveRepresentedEdges } from '@/lib/graph/view-edges';
+import { resolveRepresentedEdges, bundleViewEdges } from '@/lib/graph/view-edges';
 import type { EdgeMergeMode } from '@/app/views/components/view-editor-options';
 import type { View, ViewEdge, ViewNode } from '@/lib/types';
 import type { EnvelopeCopyEvent } from '@/lib/envelope-copy-event';
@@ -29,6 +28,19 @@ import type { EnvelopeCopyEvent } from '@/lib/envelope-copy-event';
 const logger = createLogger('DetailPanel');
 
 const ENTITY_INFO_BATCH_SIZE = 100;
+
+interface DetailTab {
+  key: string; // `node:<ref_id>` or `edge:<viewEdgeId>`
+  kind: 'node' | 'edge';
+  label: string;
+  pinned: boolean;
+}
+
+interface SubTab {
+  id: string; // ext_id
+  label: string;
+  extId: string;
+}
 
 interface DetailPanelProps {
   serverId: number | null;
@@ -209,7 +221,7 @@ function contentToEnvelope(content: MentalModelContent | undefined): UnifiedEnve
       id: typeof t.id === 'string' ? t.id : '',
       name: String(t.name ?? ''),
       columns: Array.isArray(t.columns) ? (t.columns as string[]) : [],
-      rows: Array.isArray(t.rows) ? (t.rows as Record<string, any>[]) : [],
+      rows: Array.isArray(t.rows) ? (t.rows as Record<string, unknown>[]) : [],
       evidence: Array.isArray(t.evidence) ? (t.evidence as string[]) : [],
     } as UnifiedEnvelope['tables'][number])),
     diagrams: (parsed.diagrams || []).map((d: Record<string, unknown>) => ({
@@ -412,6 +424,9 @@ export function DetailPanel({
   const [panelWidth, setPanelWidth] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const [detailTabs, setDetailTabs] = useState<DetailTab[]>([]);
+  const [activeTabKey, setActiveTabKey] = useState<string | null>(null);
+  const [activeSubByTab, setActiveSubByTab] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!panelRef.current) return;
@@ -436,7 +451,7 @@ export function DetailPanel({
     return [...base, 'from', 'to', 'protocol', 'format', 'auth', 'encryption', 'evidence'];
   }, [panelWidth]);
 
-  const stickyRef = useRef<{
+  const [stickyDetail, setStickyDetail] = useState<{
     envelope: UnifiedEnvelope;
     summary: string;
   } | null>(null);
@@ -444,7 +459,7 @@ export function DetailPanel({
 
   useEffect(() => {
     if (lastViewIdRef.current !== activeView?.id) {
-      stickyRef.current = null;
+      setStickyDetail(null);
       lastViewIdRef.current = activeView?.id;
     }
   }, [activeView?.id]);
@@ -530,7 +545,7 @@ export function DetailPanel({
         setLoading(false);
       }
     }
-  }, [serverId, bankId, entityIdsToFetch]);
+  }, [serverId, bankId, entityIdsToFetch, selectedEdges, nodeByViewId]);
 
   useEffect(() => {
     const run = async () => {
@@ -543,14 +558,139 @@ export function DetailPanel({
     run();
   }, [loadInfo]);
 
+  // Tab management: a selection opens/focuses one tab per selected item —
+  // `node:<ref_id>` for nodes, `edge:<viewEdgeId>` for edges. A new selection
+  // replaces only the unpinned tabs of the SAME kind (a node click doesn't wipe
+  // open edge tabs and vice versa); pinned tabs always stay. Mixed node+edge
+  // selections open both kinds. Uses render-time state adjustment (React pattern).
+  const selectionKeys = useMemo(() => {
+    const keys: { key: string; kind: 'node' | 'edge'; label: string }[] = [];
+    for (const node of selectedNodes) {
+      if (!node.ref_id) continue;
+      keys.push({ key: `node:${node.ref_id}`, kind: 'node', label: node.name || node.label || node.ref_id });
+    }
+    // Key edge tabs on the VISIBLE (bundled) edges only: in full/byType merge
+    // mode resolveRepresentedEdges also returns the inner bundled edges, and
+    // one tab per inner edge would just show empty headers — the bundle's
+    // representative tab already aggregates their content.
+    const bundled = activeView
+      ? bundleViewEdges(activeView.graph.edges, edgeMergeMode).filter((e) => selectedEdgeIds.includes(e.id))
+      : [];
+    for (const edge of bundled.length > 0 ? bundled : selectedEdges) {
+      const src = edge.source_ref_id || nodeByViewId.get(edge.source)?.ref_id || edge.source;
+      const tgt = edge.target_ref_id || nodeByViewId.get(edge.target)?.ref_id || edge.target;
+      const srcName = nodeByViewId.get(edge.source)?.name || src;
+      const tgtName = nodeByViewId.get(edge.target)?.name || tgt;
+      const count = (edge as { bundledCount?: number }).bundledCount ?? 1;
+      keys.push({
+        key: `edge:${edge.id}`,
+        kind: 'edge',
+        label: `${srcName} → ${tgtName}${edge.label ? ` (${edge.label})` : ''}${count > 1 ? ` ×${count}` : ''}`,
+      });
+    }
+    return keys;
+  }, [selectedNodes, selectedEdges, selectedEdgeIds, nodeByViewId, activeView, edgeMergeMode]);
+  const selectionKey = selectionKeys.map((k) => k.key).join('');
+  const [lastSelectionKey, setLastSelectionKey] = useState('');
+  if (selectionKeys.length > 0 && selectionKey !== lastSelectionKey) {
+    setLastSelectionKey(selectionKey);
+    const newKinds = new Set(selectionKeys.map((k) => k.kind));
+    setDetailTabs((prev) => {
+      const next = prev.filter((t) => t.pinned || !newKinds.has(t.kind) || selectionKeys.some((k) => k.key === t.key));
+      for (const k of selectionKeys) {
+        if (!next.some((t) => t.key === k.key)) {
+          next.push({ key: k.key, kind: k.kind, label: k.label, pinned: false });
+        }
+      }
+      return next;
+    });
+    setActiveTabKey(selectionKeys[0].key);
+  }
+
+  const togglePin = useCallback((key: string) => {
+    setDetailTabs((prev) => prev.map((t) => (t.key === key ? { ...t, pinned: !t.pinned } : t)));
+  }, []);
+
+  const closeTab = useCallback((key: string) => {
+    const next = detailTabs.filter((t) => t.key !== key);
+    setDetailTabs(next);
+    if (activeTabKey === key) {
+      setActiveTabKey(next.length > 0 ? next[next.length - 1].key : null);
+    }
+    setActiveSubByTab((prev) => {
+      const rest = { ...prev };
+      delete rest[key];
+      return rest;
+    });
+  }, [detailTabs, activeTabKey]);
+
+  const activeTab = activeTabKey ? detailTabs.find((t) => t.key === activeTabKey) : undefined;
+  const activeInfo = activeTab?.kind === 'node' && activeTabKey?.startsWith('node:')
+    ? infoMap[activeTabKey.slice(5)]
+    : undefined;
+
+  // Sub-tabs: one per attached mental model, in collection order. For node tabs
+  // this is contextual_refs → derived_models → plain_models; for edge tabs it is
+  // the edge's edge_contexts refs.
+  const subTabs: SubTab[] = useMemo(() => {
+    const tabs: SubTab[] = [];
+    const seen = new Set<string>();
+    const push = (extId: string | undefined, label: string | null | undefined) => {
+      if (!extId || seen.has(extId)) return;
+      seen.add(extId);
+      tabs.push({ id: extId, extId, label: label || extId });
+    };
+    if (activeTab?.kind === 'node' && activeInfo) {
+      for (const ref of activeInfo.contextual_refs || []) push(ref.ext_id, ref.name);
+      for (const m of activeInfo.derived_models || []) push(m.ext_id, m.name);
+      for (const m of activeInfo.plain_models || []) push(m.ext_id, m.name);
+    } else if (activeTab?.kind === 'edge' && activeTabKey?.startsWith('edge:')) {
+      const edgeId = activeTabKey.slice(5);
+      const edge = selectedEdges.find((e) => e.id === edgeId)
+        || activeView?.graph.edges.find((e) => e.id === edgeId);
+      if (edge) {
+        const refs = (edge.properties?.provenance?.model_refs ?? []) as Array<{ ext_id?: string }>;
+        for (const ref of refs) push(ref.ext_id, undefined);
+        // Also surface edge-context refs from entity info when the endpoints were fetched.
+        const srcRef = edge.source_ref_id || nodeByViewId.get(edge.source)?.ref_id;
+        const tgtRef = edge.target_ref_id || nodeByViewId.get(edge.target)?.ref_id;
+        for (const refId of [srcRef, tgtRef]) {
+          if (!refId) continue;
+          for (const ctx of infoMap[refId]?.edge_contexts || []) {
+            if (ctx.edge_id !== edgeId) continue;
+            for (const r of ctx.refs || []) push(r.ext_id, r.name);
+          }
+        }
+      }
+    }
+    return tabs;
+  }, [activeTab, activeInfo, activeTabKey, activeView, selectedEdges, infoMap, nodeByViewId]);
+
+  const activeSubId = activeTabKey ? activeSubByTab[activeTabKey] : undefined;
+  const effectiveSubId = useMemo(() => {
+    if (activeSubId && subTabs.some((t) => t.id === activeSubId)) return activeSubId;
+    return subTabs[0]?.id ?? null;
+  }, [activeSubId, subTabs]);
+
+  // The displayed envelope is the active tab's selected sub-tab model content —
+  // no cross-model merge. Falls back to the merged node envelope / edge
+  // properties table when the tab has no sub-tabs.
+  const hasSelection = selectedNodeIds.length > 0 || selectedEdgeIds.length > 0;
   const baseEnvelope = useMemo<UnifiedEnvelope>(() => {
-    const hasSelection = selectedNodeIds.length > 0 || selectedEdgeIds.length > 0;
-    if (!hasSelection) {
-      return stickyRef.current?.envelope ?? emptyEnvelope();
+    if (!hasSelection && !activeTab) {
+      return emptyEnvelope();
     }
 
     let result: UnifiedEnvelope;
-    if (selectedNodes.length > 0) {
+    if (activeTab && effectiveSubId) {
+      const entry = contentMap[effectiveSubId];
+      result = entry?.found && entry.mental_model ? contentToEnvelope(entry.mental_model) : emptyEnvelope();
+    } else if (activeTab?.kind === 'node') {
+      result = buildNodeDetailEnvelope(infoMap, [activeTabKey!.slice(5)], contentMap);
+    } else if (activeTab?.kind === 'edge') {
+      const edge = activeView?.graph.edges.find((e) => activeTab.key === `edge:${e.id}`);
+      result = edge ? buildEdgePropertiesEnvelope(resolveRepresentedEdges(activeView!.graph.edges, [edge.id], edgeMergeMode), nodeByViewId) : emptyEnvelope();
+    } else if (selectedNodes.length > 0) {
       const nodeIds = selectedNodes.map((n) => n.ref_id).filter(Boolean) as string[];
       result = buildNodeDetailEnvelope(infoMap, nodeIds, contentMap);
     } else {
@@ -561,7 +701,7 @@ export function DetailPanel({
       result = buildEdgePropertiesEnvelope(selectedEdges, nodeByViewId);
     }
 
-    // If no mental-model content came back for a selection, fall back to a
+    // If no mental-model content came back for an edge selection, fall back to a
     // readable table built from the selected view edges themselves. This covers
     // grounded/hindsight-only edges and merged bundles that have no contextual
     // mental-model attached yet.
@@ -572,46 +712,49 @@ export function DetailPanel({
       (result.graph?.edges?.length ?? 0) > 0 ||
       (result.graph?.nodes?.length ?? 0) > 0;
 
-    if (selectedEdges.length > 0 && !hasModelContent) {
-      result = buildEdgeFallbackEnvelope(selectedEdges, nodeByViewId);
-    }
-
-    const parts: string[] = [];
-    if (selectedNodeIds.length > 0) {
-      parts.push(`${selectedNodeIds.length} node${selectedNodeIds.length === 1 ? '' : 's'}`);
-    }
-    if (selectedEdgeIds.length > 0) {
-      parts.push(`${selectedEdgeIds.length} edge${selectedEdgeIds.length === 1 ? '' : 's'}`);
-    }
-    const summary = parts.join(', ');
-
-    if (result.narratives.length > 0 || result.tables.length > 0 || result.diagrams.length > 0 || (result.graph?.edges?.length ?? 0) > 0) {
-      // Only remember a non-empty detail; a selection with no content won't wipe
-      // the previous detail.
-      stickyRef.current = {
-        envelope: result,
-        summary,
-      };
+    if ((activeTab?.kind === 'edge' || selectedEdges.length > 0) && !hasModelContent) {
+      const edges = activeTab?.kind === 'edge'
+        ? resolveRepresentedEdges(activeView!.graph.edges, [activeTab.key.slice(5)], edgeMergeMode)
+        : selectedEdges;
+      result = buildEdgeFallbackEnvelope(edges, nodeByViewId);
     }
 
     return result;
-  }, [selectedNodes, selectedEdges, selectedNodeIds, selectedEdgeIds, infoMap, contentMap, nodeByViewId]);
+  }, [selectedNodes, selectedEdges, infoMap, contentMap, nodeByViewId, activeTab, activeTabKey, effectiveSubId, activeView, edgeMergeMode, hasSelection]);
+
+  // Sticky detail: remember the last non-empty result via render-time state
+  // adjustment (React-endorsed pattern) — no ref reads during render, no effect.
+  // A selection with no content won't wipe the previous detail.
+  const computedNonEmpty = useMemo(() => {
+    if (!hasSelection && !activeTab) return null;
+    const result = baseEnvelope;
+    if (result.narratives.length > 0 || result.tables.length > 0 || result.diagrams.length > 0 || (result.graph?.edges?.length ?? 0) > 0) {
+      const parts: string[] = [];
+      if (selectedNodeIds.length > 0) parts.push(`${selectedNodeIds.length} node${selectedNodeIds.length === 1 ? '' : 's'}`);
+      if (selectedEdgeIds.length > 0) parts.push(`${selectedEdgeIds.length} edge${selectedEdgeIds.length === 1 ? '' : 's'}`);
+      return { envelope: result, summary: parts.join(', ') };
+    }
+    return null;
+  }, [baseEnvelope, selectedNodeIds, selectedEdgeIds, hasSelection, activeTab]);
+  if (computedNonEmpty && computedNonEmpty !== stickyDetail) {
+    setStickyDetail(computedNonEmpty);
+  }
 
   // Re-generate the graph-derived edge table whenever the panel width changes,
   // even when the cached selection hasn't changed.
   const envelope = useMemo<UnifiedEnvelope>(() => {
-    const base = baseEnvelope;
+    const base = (!hasSelection && !activeTab && stickyDetail) ? stickyDetail.envelope : baseEnvelope;
     const hasModelTables = base.tables && base.tables.length > 0;
     if (!hasModelTables && base.graph?.edges?.length) {
       return mergeEnvelopes([buildGraphTableEnvelope(base.graph, edgeColumnFilter), base]);
     }
     return base;
-  }, [baseEnvelope, edgeColumnFilter]);
+  }, [baseEnvelope, edgeColumnFilter, hasSelection, activeTab, stickyDetail]);
 
   const markdown = useMemo(() => buildEnvelopeMarkdown(envelope), [envelope]);
   const hasContent = markdown.trim().length > 0;
 
-  const displaySummary = stickyRef.current?.summary ?? '';
+  const displaySummary = stickyDetail?.summary ?? '';
 
   const handleCopyText = useCallback(() => {
     if (!markdown) return;
@@ -719,7 +862,64 @@ export function DetailPanel({
         onCopyText={handleCopyText}
         onSaveMd={handleSaveMd}
       />
-      <PanelContent className="p-2 flex-1 min-h-0 overflow-hidden">
+      <PanelContent className="p-2 flex-1 min-h-0 overflow-hidden flex flex-col">
+        {detailTabs.length > 0 && (
+          <div className="flex items-center gap-1 mb-1 overflow-x-auto flex-shrink-0 border-b border-border pb-1">
+            {detailTabs.map((tab) => (
+              <div
+                key={tab.key}
+                className={cn(
+                  'flex items-center gap-1 px-2 py-1 rounded text-xs whitespace-nowrap cursor-pointer select-none',
+                  tab.key === activeTabKey
+                    ? 'bg-accent-primary-bg text-accent-primary-fg'
+                    : 'text-foreground-subtle hover:bg-fill',
+                )}
+                onClick={() => setActiveTabKey(tab.key)}
+              >
+                <span className="max-w-[140px] truncate">
+                  {tab.kind === 'edge' ? '⇢ ' : ''}{tab.label}
+                </span>
+                <button
+                  type="button"
+                  title={tab.pinned ? 'Unpin tab' : 'Pin tab'}
+                  className={cn('p-0.5 rounded hover:bg-fill', tab.pinned ? 'text-accent-primary-fg' : 'text-foreground-faint')}
+                  onClick={(e) => { e.stopPropagation(); togglePin(tab.key); }}
+                >
+                  <Pin className={cn('h-3 w-3', tab.pinned && 'fill-current')} />
+                </button>
+                <button
+                  type="button"
+                  title="Close tab"
+                  className="p-0.5 rounded hover:bg-fill text-foreground-faint"
+                  onClick={(e) => { e.stopPropagation(); closeTab(tab.key); }}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {subTabs.length > 0 && (
+          <div className="flex items-center gap-1 mb-1 overflow-x-auto flex-shrink-0">
+            {subTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => activeTabKey && setActiveSubByTab((prev) => ({ ...prev, [activeTabKey]: tab.id }))}
+                className={cn(
+                  'px-2 py-0.5 rounded text-xs whitespace-nowrap max-w-[180px] truncate',
+                  tab.id === effectiveSubId
+                    ? 'bg-fill text-foreground font-medium'
+                    : 'text-foreground-subtle hover:bg-fill',
+                )}
+                title={tab.label}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="flex-1 min-h-0 overflow-hidden">
         {loading && !hasContent ? (
           <div className="flex flex-col items-center justify-center h-full text-foreground-subtle gap-2">
             <Loader2 className="h-5 w-5 animate-spin" />
@@ -747,6 +947,7 @@ export function DetailPanel({
             onAddToPage={handleAddToPage}
           />
         )}
+        </div>
       </PanelContent>
       {evidenceModal?.open && (
         <EvidenceModal

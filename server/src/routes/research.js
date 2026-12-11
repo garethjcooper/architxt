@@ -31,7 +31,6 @@ import { findEligibleTemplateModels } from '../services/research/template-eligib
 import { getMentalModel as getHindsightMentalModel, refreshMentalModel as refreshHindsightMentalModel } from '../services/hindsight/mental-models.js';
 import {
   createPendingOperation,
-  updatePendingOperationStatus,
   updatePendingOperationStatusByResearchStep,
 } from '../db/crud/pending-operations.js';
 import { toEnvelope } from '../services/contextual-graph/to-envelope.js';
@@ -82,7 +81,6 @@ function extractBalancedJson(text) {
   return null;
 }
 import { loadEntityCatalog } from '../prompts/entity-catalog.js';
-import { parseSectionDirectives } from '../prompts/section-directives.js';
 
 const logger = createLogger('research-route');
 const router = Router();
@@ -1296,7 +1294,6 @@ router.post('/mental-models/health', async (req, res) => {
 
     const results = await Promise.all(models.map(async (model) => {
       const extId = model.ext_id;
-      const returns = (model.returns || 'json').toLowerCase();
       if (!extId || typeof extId !== 'string') {
         return { ext_id: extId, healthy: false, error: 'ext_id is required' };
       }

@@ -78,7 +78,7 @@ async function persistFiles(markdown, imageAnalyses, metadata, storagePath) {
  * @param {Object} services - {} (DB would be here)
  * @returns {Promise<Object>}
  */
-async function execute(artifacts, config, data, services) {
+async function execute(artifacts, config, data, _services) {
   const startTime = Date.now();
 
   const markdown = artifacts.markdown || '';

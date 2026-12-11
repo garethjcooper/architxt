@@ -1,6 +1,6 @@
 import { createBaseCrud } from '../base.js';
 import { stmt } from '../../cache.js';
-import { requireString, requireInt, dbExec } from '../../utils/db-helpers.js';
+import { requireString, dbExec } from '../../utils/db-helpers.js';
 
 const TABLE = 'tags';
 const PK = 'tag_id';

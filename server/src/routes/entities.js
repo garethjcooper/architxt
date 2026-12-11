@@ -17,7 +17,6 @@ import {
   deleteEntityType,
   getEntityType,
   listEntityTypes,
-  entityTypeArchitecture,
   normalizeLikeC4Shape,
 } from '../db/crud/entity-types.js';
 import {
@@ -29,7 +28,6 @@ import {
   normalizeEdgeTypeName,
   normalizeDescription,
   normalizeArchimateRelationship,
-  ARCHIMATE_RELATIONSHIPS,
 } from '../db/crud/edge-types.js';
 import { buildEdgeVocabularyFragment } from '../prompts/edge-vocabulary.js';
 import {
@@ -1210,7 +1208,7 @@ router.post('/resolve-from-text', async (req, res) => {
 router.post('/histogram', async (req, res) => {
   const start = Date.now();
   const path = '/entities/histogram';
-  const { documentIds, options, maskTags } = req.body || {};
+  const { options, maskTags } = req.body || {};
 
   const idCheck = validateIdArray({ req, res, field: 'documentIds', logger, path, start });
   if (!idCheck.valid) return;

@@ -1,5 +1,5 @@
 import { parse as parseCsv } from 'csv-parse/sync';
-import { BaseTraceParser, buildUnparsedRecord, normalizeTraceConfig } from './base-parser.js';
+import { BaseTraceParser } from './base-parser.js';
 import { createLogger } from '../../../utils/logger.js';
 import { normaliseDelimitedSource, findDelimitedRecordRanges } from './delimited-normaliser.js';
 

@@ -122,7 +122,7 @@ export function MentalModelsTab({ serverId, bankId, modelRefs, nodes, edges, isA
   const refs = useMemo(() => {
     const byId = new Map<string, ModelRef>();
     for (const ref of modelRefs) {
-      const id = ref.ext_id || ref.role || '';
+      const id = ref.ext_id || ref.model_ext_id || '';
       if (!id) continue;
       const existing = byId.get(id);
       if (!existing) {
@@ -154,9 +154,9 @@ export function MentalModelsTab({ serverId, bankId, modelRefs, nodes, edges, isA
     if (q) {
       list = list.filter((r) => {
         const id = (r.ext_id || '').toLowerCase();
-        const role = (r.role || '').toLowerCase();
-        const roleLabel = getRoleLabel(r.role, roleLabelMap).toLowerCase();
-        const roleScopeLabel = getRoleScopeLabel(r.role, roleScopeMap).toLowerCase();
+        const role = (r.model_ext_id || '').toLowerCase();
+        const roleLabel = getRoleLabel(r.model_ext_id, roleLabelMap).toLowerCase();
+        const roleScopeLabel = getRoleScopeLabel(r.model_ext_id, roleScopeMap).toLowerCase();
         const scopeLabel = getScopeLabel(r, nodes, edges).toLowerCase();
         const errorMessage = (r.last_refresh_error || '').toLowerCase();
         return (
@@ -389,9 +389,9 @@ export function MentalModelsTab({ serverId, bankId, modelRefs, nodes, edges, isA
   }, [serverId, bankId, selectedRefIds, fetchPendingOps]);
 
   const handleQuery = useCallback(async (ref: ModelRef) => {
-    const role = ref.role;
+    const modelExtId = ref.model_ext_id || ref.ext_id;
     const extId = ref.ext_id;
-    if (!role) {
+    if (!modelExtId) {
       toast.error('Query preview is not available for this model');
       return;
     }
@@ -401,17 +401,16 @@ export function MentalModelsTab({ serverId, bankId, modelRefs, nodes, edges, isA
     setQueryError(null);
     try {
       const all = await mentalModelsApi.list({ limit: 1000 });
-      // Prefer the actual attached mental model, then fall back to its system template role.
+      // Prefer the actual attached mental model, then fall back to a system template with the same ext_id.
       const model = all.find((m) => extId && m.ext_id === extId)
-        || all.find((m) => m.template_role === role || (m.is_system_template && m.ext_id === role));
+        || all.find((m) => m.is_system_template && m.ext_id === modelExtId);
       if (!model) {
-        throw new Error(`No mental model found for role "${role}"`);
+        throw new Error(`No mental model found for model "${modelExtId}"`);
       }
       const res = await mentalModelsApi.composePreview([
         {
-          role,
-          template_role: role,
-          returns: role,
+          model_ext_id: modelExtId,
+          returns: modelExtId,
           source_query: model.source_query || '',
         },
       ]);
@@ -605,7 +604,7 @@ export function MentalModelsTab({ serverId, bankId, modelRefs, nodes, edges, isA
                   aria-label="Select all visible mental models"
                 />
               </div>
-              <div className="w-[16%] px-3">Template Role</div>
+              <div className="w-[16%] px-3">Model</div>
               <div className="w-[8%] px-3">Scope</div>
               <div className="w-[16%] px-3">Target</div>
               <div className="flex-1 px-3">External ID</div>
@@ -631,13 +630,13 @@ export function MentalModelsTab({ serverId, bankId, modelRefs, nodes, edges, isA
                   items={filteredRefs}
                   estimateSize={52}
                   overscan={10}
-                  getItemKey={(_, ref) => ref.ext_id || `${ref.role}-${Math.random()}`}
+                  getItemKey={(_, ref) => ref.ext_id || ref.model_ext_id || `${Math.random()}`}
                   className="h-full"
                   itemClassName="border-b border-border-subtle"
                   renderItem={(ref) => {
                     const extId = ref.ext_id || '';
-                    const roleLabel = getRoleLabel(ref.role, roleLabelMap);
-                    const scopeBadge = getDerivationScope(ref.role, ref.scope, roleScopeMap);
+                    const roleLabel = getRoleLabel(ref.model_ext_id, roleLabelMap);
+                    const scopeBadge = getDerivationScope(ref.model_ext_id, ref.scope, roleScopeMap);
                     const scopeDetail = getScopeLabel(ref, nodes, edges);
                     const op = getOperationForRow(extId);
                     const isRefreshing = Boolean(op) || refreshingIds.has(extId);
@@ -660,7 +659,7 @@ export function MentalModelsTab({ serverId, bankId, modelRefs, nodes, edges, isA
                           />
                         </div>
                         <div className="py-2 px-3 w-[16%] shrink-0 flex items-center">
-                          <span className="text-xs text-foreground-default truncate" title={ref.role}>{roleLabel}</span>
+                          <span className="text-xs text-foreground-default truncate" title={ref.model_ext_id || ref.ext_id}>{roleLabel}</span>
                         </div>
                         <div className="py-2 px-3 w-[8%] shrink-0 flex items-center">
                           <Badge className="text-[10px] bg-badge-neutral-bg text-badge-neutral-fg border-badge-neutral-bd w-fit">
@@ -740,7 +739,7 @@ export function MentalModelsTab({ serverId, bankId, modelRefs, nodes, edges, isA
         {/* Content panel */}
         <Card className="min-w-0 border-border-default bg-surface-card flex flex-col overflow-hidden pt-0" style={{ width: `${panelWidth}%` }}>
           <EnvelopeControls
-            headerTitle={selectedRef ? getRoleLabel(selectedRef.role, roleLabelMap) : 'Content'}
+            headerTitle={selectedRef ? getRoleLabel(selectedRef.model_ext_id, roleLabelMap) : 'Content'}
             plain={plainView}
             onPlainChange={setPlainView}
             onCopyText={copyContent}

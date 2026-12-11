@@ -1,21 +1,25 @@
-import { createLogger } from '../../utils/logger.js';
-import { CONTEXTUAL_GRAPH_ROLES } from './template-models.js';
-import { getTemplateRoleIds, ROLE_TO_MODEL_TYPE, isContextualGraphRole } from '../../db/crud/template-roles.js';
+import { CONTEXTUAL_GRAPH_TEMPLATE_EXT_IDS, templateExtIdMatches } from './template-models.js';
 
-const logger = createLogger('contextual-graph-model-refs');
+/** Known template ext_ids; initialised lazily per DB. */
+let knownTemplateExtIds = null;
 
-/** Known roles from the template_roles table; initialised lazily per DB. */
-let knownRoleIds = null;
-
-function getKnownRoles(db) {
-  if (!knownRoleIds) {
-    knownRoleIds = getTemplateRoleIds(db);
+function getKnownTemplates(db) {
+  if (!knownTemplateExtIds) {
+    knownTemplateExtIds = new Set(Object.values(CONTEXTUAL_GRAPH_TEMPLATE_EXT_IDS));
+    try {
+      const rows = db
+        .prepare(`SELECT DISTINCT mm_ext_id FROM mental_models WHERE mm_is_template = 'true' AND mm_derivation_scope IN ('node','edge')`)
+        .all();
+      for (const r of rows) if (r.mm_ext_id) knownTemplateExtIds.add(r.mm_ext_id);
+    } catch {
+      // fall back to constants
+    }
   }
-  return knownRoleIds;
+  return knownTemplateExtIds;
 }
 
 export function resetKnownRolesCache() {
-  knownRoleIds = null;
+  knownTemplateExtIds = null;
 }
 
 /**
@@ -68,21 +72,32 @@ function extractRefObjectsFromProperties(db, properties, options = {}) {
   if (!provenance || typeof provenance !== 'object') return [];
 
   const refs = [];
-  const KNOWN_ROLES = db ? getKnownRoles(db) : new Set(Object.values(CONTEXTUAL_GRAPH_ROLES));
+  const KNOWN_TEMPLATES = db ? getKnownTemplates(db) : new Set(Object.values(CONTEXTUAL_GRAPH_TEMPLATE_EXT_IDS));
 
   if (Array.isArray(provenance.model_refs)) {
     for (const ref of provenance.model_refs) {
       if (ref && typeof ref.ext_id === 'string' && ref.ext_id) {
-        const role = ref.role;
-        if (!role || !KNOWN_ROLES.has(role) || !isContextualGraphRole(role)) continue;
-        refs.push({ role, ext_id: ref.ext_id, scope: ref.scope });
+        // A ref is contextual if it points at a known template model (by
+        // model_ext_id, or by ext_id prefix match for derived instances).
+        // Legacy discovery refs (discover-*) are always treated as known so
+        // stale refs from before the seed template was removed still get
+        // cleaned up.
+        const modelExtId = ref.model_ext_id || null;
+        const isLegacyDiscovery = ref.ext_id.startsWith('discover-') || ref.role === 'sys_discovery_context';
+        const known = isLegacyDiscovery || (modelExtId
+          ? KNOWN_TEMPLATES.has(modelExtId)
+          : [...KNOWN_TEMPLATES].some((t) => (
+            templateExtIdMatches(t, ref.ext_id) || ref.ext_id.startsWith(t.split('-{')[0] + '-')
+          )));
+        if (!known) continue;
+        refs.push({ model_ext_id: modelExtId, ext_id: ref.ext_id, scope: ref.scope, role: ref.role });
       }
     }
   }
 
-  const { role, filterFn } = options;
+  const { model_ext_id: extIdFilter, filterFn } = options;
   return refs.filter((item) => {
-    if (role && item.role !== role) return false;
+    if (extIdFilter && item.model_ext_id !== extIdFilter) return false;
     if (typeof filterFn === 'function' && !filterFn(item)) return false;
     return true;
   });
@@ -211,8 +226,14 @@ export async function extractModelRefsFromDb(db, serverId, bankId, options = {})
 }
 
 /**
- * Map a contextual-graph role to the model-type shorthand used in API options.
+ * Map a template ext_id to the legacy model-type shorthand used in API options.
  */
-export function roleToModelType(role) {
-  return ROLE_TO_MODEL_TYPE[role] || null;
+export function roleToModelType(extId) {
+  const map = {
+    'entity-summary-{entity-id}': 'entity-summary',
+    'entity-capabilities-{entity-id}': 'entity-capabilities',
+    'edge-ctx-{source-id}|{target-id}': 'edge-ctx',
+    'discover-{seed-id}': 'discover',
+  };
+  return map[extId] || null;
 }

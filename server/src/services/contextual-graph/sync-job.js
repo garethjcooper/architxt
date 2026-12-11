@@ -167,10 +167,10 @@ function buildRunner(deps) {
         return result;
       });
 
-      const allowedModelTypes = options.restriction?.deploy?.allowed_model_types;
+      const allowedModelExtIds = options.restriction?.deploy?.allowed_models ?? options.restriction?.deploy?.allowed_model_types;
 
       await runStage(db, jobId, 'cleaning_up_models', async () => {
-        const result = await cleanupDisallowedModels(db, serverId, bankId, allowedModelTypes);
+        const result = await cleanupDisallowedModels(db, serverId, bankId, allowedModelExtIds);
         if (!result.success) {
           throw new StageError(result.error, result.code || 'CLEANUP_FAILED');
         }
@@ -194,7 +194,7 @@ function buildRunner(deps) {
           node_ids: options.node_ids,
           seed_node_ids: options.seed_node_ids,
           neighborhood: options.neighborhood,
-          allowed_model_types: restriction.allowed_model_types,
+          allowed_models: restriction.allowed_models ?? restriction.allowed_model_types,
           max_models_per_run: restriction.max_models_per_run,
           include_node_ids: restriction.include_node_ids,
           exclude_node_ids: restriction.exclude_node_ids,

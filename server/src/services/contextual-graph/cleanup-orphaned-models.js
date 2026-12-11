@@ -3,9 +3,27 @@ import { extractModelRefsFromDb } from './graph-model-refs.js';
 import { deleteMentalModel } from '../hindsight/mental-models.js';
 import { clearLocalModelData } from './cleanup-disallowed-models.js';
 import { deriveSpecForRef } from './specs.js';
-import { getRoleScopeMap } from '../../db/crud/template-roles.js';
+import { CONTEXTUAL_GRAPH_TEMPLATE_EXT_IDS, templateExtIdMatches } from './template-models.js';
 
 const logger = createLogger('contextual-graph-orphan-cleanup');
+
+/**
+ * Template ext_ids that may participate in contextual-graph patches. Derived
+ * from the template mental models themselves (plus the hard-coded system
+ * constants) so this does not depend on the legacy template_roles table.
+ */
+function getContextualTemplateExtIds(db) {
+  const ids = new Set(Object.values(CONTEXTUAL_GRAPH_TEMPLATE_EXT_IDS));
+  try {
+    const rows = db
+      .prepare(`SELECT DISTINCT mm_ext_id AS ext_id FROM mental_models WHERE mm_is_template = 'true' AND mm_derivation_scope IN ('node','edge') AND mm_ext_id IS NOT NULL`)
+      .all();
+    for (const r of rows) if (r.ext_id) ids.add(r.ext_id);
+  } catch {
+    // table/column missing in older schemas — fall back to the constants
+  }
+  return ids;
+}
 
 /**
  * Delete contextual-graph mental models that still exist locally (and/or in
@@ -34,12 +52,25 @@ export async function cleanupOrphanedModels(db, serverId, bankId, options = {}) 
     return { success: false, error: 'server_id and bank_id are required', code: 'MISSING_PARAMS' };
   }
 
-  const scopeMap = getRoleScopeMap(db);
-  const knownRoleIds = new Set(scopeMap.keys());
+  const knownTemplateExtIds = getContextualTemplateExtIds(db);
 
-  // Extract only refs for known contextual roles.
+  // Extract only refs for known contextual templates (by model_ext_id, or by
+  // ext_id prefix for derived instances without a resolved model_ext_id).
   const refs = await extractModelRefsFromDb(db, serverId, bankId, {
-    filterFn: ({ role }) => knownRoleIds.has(role),
+    filterFn: ({ model_ext_id, ext_id }) => {
+      if (model_ext_id && knownTemplateExtIds.has(model_ext_id)) return true;
+      // A ref with a model_ext_id matches when it is a derived instance of that
+      // template (placeholders replaced), with a legacy prefix fallback for
+      // old refs whose shape predates strict placeholder ids.
+      if (model_ext_id) {
+        return templateExtIdMatches(String(model_ext_id), String(ext_id || ''))
+          || String(ext_id || '').startsWith(String(model_ext_id).split('{')[0]);
+      }
+      // No model_ext_id: match any known template, strictly or by legacy prefix.
+      return ext_id != null && [...knownTemplateExtIds].some((t) => (
+        templateExtIdMatches(t, String(ext_id)) || String(ext_id).startsWith(t.split('-{')[0] + '-')
+      ));
+    },
   });
 
   const orphanedExtIds = new Set();
@@ -78,7 +109,7 @@ export async function cleanupOrphanedModels(db, serverId, bankId, options = {}) 
 
   // Always strip local refs and generated data for ids we attempted to delete,
   // matching the disallowed-cleanup behavior.
-  const cleared = await clearLocalModelData(db, serverId, bankId, orphanedExtIds, refs, scopeMap);
+  const cleared = await clearLocalModelData(db, serverId, bankId, orphanedExtIds, refs);
 
   return {
     success: true,
@@ -96,11 +127,22 @@ export async function cleanupOrphanedModels(db, serverId, bankId, options = {}) 
  * remote-only orphan state.
  */
 export async function isOrphanedExtId(db, serverId, bankId, extId, _options = {}) {
-  const scopeMap = getRoleScopeMap(db);
-  const knownRoleIds = new Set(scopeMap.keys());
+  const knownTemplateExtIds = getContextualTemplateExtIds(db);
 
   const refs = await extractModelRefsFromDb(db, serverId, bankId, {
-    filterFn: ({ role, ext_id: id }) => knownRoleIds.has(role) && id === extId,
+    filterFn: ({ ext_id: id, model_ext_id }) => {
+      if (model_ext_id && knownTemplateExtIds.has(model_ext_id)) return id === extId;
+      if (model_ext_id) {
+        return String(id || '') === extId
+          || templateExtIdMatches(String(model_ext_id), String(id || ''))
+          || String(id || '').startsWith(String(model_ext_id).split('{')[0]);
+      }
+      return [...knownTemplateExtIds].some((t) => (
+        String(id || '') === extId
+        || templateExtIdMatches(t, String(id || ''))
+        || String(id || '').startsWith(t.split('-{')[0] + '-')
+      ));
+    },
   });
 
   if (!refs.byExtId.has(extId)) {

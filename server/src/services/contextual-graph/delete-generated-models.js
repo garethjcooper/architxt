@@ -1,13 +1,9 @@
-import { createLogger } from '../../utils/logger.js';
 import {
-  extractModelRefs,
   extractModelRefsFromDb,
   stripModelRefsFromProperties,
 } from './graph-model-refs.js';
 import { deleteMentalModel } from '../hindsight/mental-models.js';
 import { listNodes, listEdges, upsertNode, upsertEdge } from '../../db/crud/contextual-graph.js';
-
-const logger = createLogger('contextual-graph-delete-generated');
 
 /**
  * Delete generated contextual-graph mental models from Hindsight and clear
@@ -44,7 +40,7 @@ export async function deleteGeneratedModels(
     extIds = [...new Set(options.ext_ids.filter((id) => typeof id === 'string' && id))];
   } else {
     const refs = await extractModelRefsFromDb(db, serverId, bankId, {
-      role: options.role,
+      model_ext_id: options.model_ext_id,
       filterFn: options.filterFn,
     });
     extIds = refs.extIds;

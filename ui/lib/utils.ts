@@ -6,6 +6,16 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/**
+ * Standard display reference for an entity: `type_name:entity_id`.
+ * Falls back to `#<numeric id>` (or the bare entity id) when parts are missing.
+ */
+export function formatEntityRef(entity: { entity_id?: string | null; type_name?: string | null; id?: number | null }): string {
+  const idPart = entity.entity_id ?? (entity.id != null ? `#${entity.id}` : '');
+  const typePart = entity.type_name ? `${entity.type_name}:` : '';
+  return `${typePart}${idPart}`;
+}
+
 /** Sanitize a string so it can be used as a file name base. */
 export function sanitizeFilenameBase(name: string): string {
   return name.replace(/[^a-zA-Z0-9\\-_]/g, '_').slice(0, 50);

@@ -1,12 +1,17 @@
 import { createBaseCrud } from '../base.js';
 import { stmt } from '../../cache.js';
-import { requireInt, dbExec } from '../../utils/db-helpers.js';
+import { dbExec } from '../../utils/db-helpers.js';
 
 const TABLE = 'metadata';
 const PK = 'meta_id';
 const JSON_FIELDS = [];  // No JSON fields in this table
 
 // Reserved system metadata keys — cannot be created or renamed to by users
+// NOTE: 'architxt-tags' stays reserved (v056) to block re-creating it, but its
+// seed row and expander were removed: it is fully derived from document_tags,
+// and carrying it as metadata made tag changes look like metadata divergence,
+// forcing a full retain instead of a tags-only PATCH. With no system row
+// present, hindsight pull skips the key (reserved branch, no system row).
 export const RESERVED_METADATA_KEYS = [
   'architxt-tags',
   'architxt-entity-match-pattern',
@@ -148,6 +153,20 @@ export const updateMetadata = (db, id, data) => dbExec(() => {
 export const getMetadataByKeyValue = (db, key, value) => dbExec(() => {
   const sql = `SELECT * FROM ${TABLE} WHERE meta_key = ? AND meta_value = ?`;
   const result = stmt(db, sql).get(key, value);
-  
+
   return result || null;
 }, 'metadata.getByKeyValue');
+
+/**
+ * Get the system-preset metadata row for a reserved key (by key only).
+ * System rows store a placeholder meta_value; the live value is computed
+ * per-document by DOCUMENT_FIELD_EXPANDERS, so linking is by key alone.
+ * @param {Object} db - Database connection
+ * @param {string} key - Reserved metadata key
+ */
+export const getSystemMetadataByKey = (db, key) => dbExec(() => {
+  const sql = `SELECT * FROM ${TABLE} WHERE meta_key = ? AND meta_generated_by = 'system' LIMIT 1`;
+  const result = stmt(db, sql).get(key);
+
+  return result || null;
+}, 'metadata.getSystemByKey');

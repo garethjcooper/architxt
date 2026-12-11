@@ -4,8 +4,7 @@ import { fromJson, requireInt, requireString, dbExec } from '../../utils/db-help
 import { getOrCreateTagByName } from './tags.js';
 import { createLogger } from '../../utils/logger.js';
 import { composeMentalModelPrompt } from '../../prompts/template-service.js';
-import { validateRoleBasedTemplate } from '../../services/contextual-graph/template-validation.js';
-import { getRoleScopeMap, isContextualGraphRole } from './template-roles.js';
+import { validateScopeBasedTemplate } from '../../services/contextual-graph/template-validation.js';
 
 const logger = createLogger('mental-models-crud');
 
@@ -17,91 +16,52 @@ const base = createBaseCrud(TABLE, PK, JSON_FIELDS, { pkType: 'integer' });
 
 export const getMentalModel = base.get;
 
-/** Roles owned by the system. User actions must not mutate these rows. */
-export const SYSTEM_TEMPLATE_ROLES = new Set([
-  'sys_entity_summary',
-  'sys_entity_capabilities',
-  'sys_edge_context',
-  'sys_discovery_context',
-]);
-
-/** Returns values used by contextual-graph system templates. */
-export const CONTEXTUAL_RETURNS = new Set(['sys_patch']);
-
-export function isSystemTemplateRole(role) {
-  return SYSTEM_TEMPLATE_ROLES.has(role);
+/**
+ * Returns true when a template expands graph-wide via the contextual-graph
+ * service — i.e. it is scoped (node/edge) with no attachment rows. Standard
+ * (none-scope) entity templates and attachment-filtered templates derive
+ * concrete instances instead.
+ */
+export function isGraphExpandedTemplate(template, attachmentCount = 0) {
+  const scope = template?.derivation_scope || 'none';
+  if (scope !== 'node' && scope !== 'edge') return false;
+  return attachmentCount === 0;
 }
 
-/** Returns true if the role is in template_roles (system or user). */
-export function isTemplateRole(db, role) {
-  if (!role) return false;
-  return isKnownTemplateRole(db, role);
+/**
+ * Returns true when a template is managed by the contextual graph sync —
+ * i.e. its derivation scope is node or edge. Attachment rows only narrow
+ * which nodes/edges it covers; they do not change the fact that the
+ * contextual-graph service owns (and provisions) these models. Scope
+ * 'none' templates derive standard per-entity instances instead.
+ */
+export function isContextualScopeTemplate(template) {
+  const scope = template?.derivation_scope || 'none';
+  return scope === 'node' || scope === 'edge';
 }
 
-/** Read the template role and external id for a mental model directly from the current DB. */
-function getMentalModelTemplateIdentity(db, id) {
-  const row = db.prepare(`SELECT mm_template_role, mm_ext_id FROM ${TABLE} WHERE ${PK} = ?`).get(requireInt(PK, id));
-  return row ? { role: row.mm_template_role, extId: row.mm_ext_id } : null;
+/** Read the external id for a mental model directly from the current DB. */
+function getMentalModelExtId(db, id) {
+  const row = db.prepare(`SELECT mm_ext_id FROM ${TABLE} WHERE ${PK} = ?`).get(requireInt(PK, id));
+  return row ? row.mm_ext_id : null;
 }
 
-/** Read the template role for a mental model directly from the current DB. */
-function getMentalModelTemplateRole(db, id) {
-  const identity = getMentalModelTemplateIdentity(db, id);
-  return identity ? identity.role : null;
-}
-
-/** Reusable guard result for system-template mutations. */
-function systemTemplateGuard(role, action) {
-  if (!isSystemTemplateRole(role)) return { blocked: false };
+/** Guard entity mutations on edge-scope contextual templates: node-scope templates may also attach entities. */
+function contextualGraphEntityGuard(scope) {
+  if (scope !== 'edge') return { blocked: false };
   return {
     blocked: true,
-    error: `System template cannot be ${action}.`,
-    code: 'SYSTEM_TEMPLATE_IMMUTABLE',
-  };
-}
-
-/** Returns true if the role is a built-in role that should be protected in admin. */
-export function isBuiltInTemplateRole(role) {
-  return role === 'user_entity_derived' || isSystemTemplateRole(role);
-}
-
-/** Reusable guard result for built-in template-role mutations. */
-function builtInTemplateRoleGuard(role, action) {
-  if (!isBuiltInTemplateRole(role)) return { blocked: false };
-  return {
-    blocked: true,
-    error: `Built-in template role cannot be ${action}.`,
-    code: 'BUILT_IN_TEMPLATE_ROLE_IMMUTABLE',
-  };
-}
-
-export function getMentalModelSystemTemplateGuard(db, id, action) {
-  const role = getMentalModelTemplateRole(db, id);
-  return systemTemplateGuard(role, action);
-}
-
-/** Guard entity mutations on any contextual-graph template role. */
-function contextualGraphEntityGuard(role) {
-  if (!role || !isContextualGraphRole(role)) return { blocked: false };
-  return {
-    blocked: true,
-    error: 'Contextual graph template roles cannot have attached entities.',
+    error: 'Edge-scope templates use edge-entity pair associations instead of node entities.',
     code: 'CONTEXTUAL_TEMPLATE_NO_ENTITIES',
   };
 }
 
 function getMentalModelContextualGraphEntityGuard(db, id) {
-  const role = getMentalModelTemplateRole(db, id);
-  return contextualGraphEntityGuard(role);
+  const row = db.prepare(`SELECT mm_derivation_scope FROM ${TABLE} WHERE ${PK} = ?`).get(requireInt(PK, id));
+  return contextualGraphEntityGuard(row ? row.mm_derivation_scope : null);
 }
 
 export const deleteMentalModel = (db, id) => dbExec(() => {
-  const guard = getMentalModelSystemTemplateGuard(db, id, 'deleted');
-  if (guard.blocked) {
-    const err = new Error(guard.error);
-    err.code = guard.code;
-    throw err;
-  }
   return base.del(db, id);
 }, 'mentalModels.delete');
 
@@ -346,22 +306,15 @@ export function validateEntityTemplateEligibility({
   mm_is_template,
   mm_name,
   mm_ext_id,
-  mm_template_role,
+  mm_derivation_scope,
   mm_source_query,
 }) {
   if (mm_is_template !== 'true') {
     return { valid: true };
   }
 
-  // System templates are pre-seeded and do not require user entity placeholders.
-  if (isSystemTemplateRole(mm_template_role)) {
-    return { valid: true };
-  }
-
-  // The default user entity role is a plain template; it only needs the
-  // generic entity placeholders used during derivation, not the strict
-  // contextual role format enforced by validateRoleBasedTemplate.
-  if (isUnlimitedTemplateRole(mm_template_role)) {
+  // Scope-none templates are plain templates; they only need a source query.
+  if (!mm_derivation_scope || mm_derivation_scope === 'none') {
     if (!mm_source_query || mm_source_query.trim() === '') {
       return {
         valid: false,
@@ -384,20 +337,18 @@ export function validateEntityTemplateEligibility({
 }
 
 /**
- * Validate that a role-based template conforms to the required format for its
+ * Validate that a scope-based template conforms to the required format for its
  * derivation scope. Called after the generic placeholder check.
  *
- * @param {object} db
  * @param {object} params
  * @returns {{valid: boolean, error?: string, code?: string}}
  */
-export function validateRoleBasedTemplateEligibility(db, { mm_template_role, mm_ext_id, mm_name, mm_source_query }) {
-  if (!mm_template_role) return { valid: true };
-  if (isSystemTemplateRole(mm_template_role)) return { valid: true };
-  if (isUnlimitedTemplateRole(mm_template_role)) return { valid: true };
+export function validateScopeBasedTemplateEligibility({ mm_derivation_scope, mm_ext_id, mm_name, mm_source_query }) {
+  const scope = mm_derivation_scope || 'none';
+  if (scope === 'none') return { valid: true };
 
-  const result = validateRoleBasedTemplate(db, {
-    roleId: mm_template_role,
+  const result = validateScopeBasedTemplate({
+    scope,
     extId: mm_ext_id,
     name: mm_name,
     sourceQuery: mm_source_query,
@@ -419,27 +370,13 @@ export function validateRoleBasedTemplateEligibility(db, { mm_template_role, mm_
  * @param {string} [context.bankId]
  * @param {number|string} [context.serverId]
  * @param {string|Date} [context.now]
- * @param {Object} [context.db] - optional database connection for role scope lookup
+ * @param {Object} [context.db] - optional database connection for scope lookup
  */
-export function deriveMentalModels(template, context = {}, { includeSystemTemplates = false } = {}) {
+export function deriveMentalModels(template, context = {}, { includeSystemTemplates: _includeSystemTemplates = false } = {}) {
   const entities = template?.entities;
-  if (template?.is_template !== true || !Array.isArray(entities) || entities.length === 0) {
-    return [];
-  }
+  const scope = template?.derivation_scope || 'none';
 
-  // System templates are normally derived by the contextual-graph service from
-  // graph state, but the prebuilt research path needs per-entity derivation too.
-  if (!includeSystemTemplates && isSystemTemplateRole(template.template_role)) {
-    return [];
-  }
-
-  const effectiveRole = template.template_role || 'user_entity_derived';
-  const scopeMap = getRoleScopeMap(context?.db);
-  const scope = scopeMap.get(effectiveRole) || null;
-
-  if (scope === 'edge') {
-    // Edge role templates cannot derive per-entity instances from attached
-    // entities. Derivation for edges is handled by the contextual graph.
+  if (template?.is_template !== true) {
     return [];
   }
 
@@ -457,12 +394,79 @@ export function deriveMentalModels(template, context = {}, { includeSystemTempla
     fact_types: template.fact_types ?? ['observation'],
     tags_match_mode: normaliseTagsMatchMode(template.tags_match_mode),
     is_template: template.is_template,
-    template_role: template.template_role || null,
+    derivation_scope: template.derivation_scope || 'none',
+    model_ext_id: template.ext_id || null,
     tags: template.tags || [],
     entities: entities,
     created_at: template.created_at,
     updated_at: template.updated_at,
   };
+
+  if (scope === 'edge') {
+    // Edge-scope templates derive one instance per attached exact (from,to)
+    // pair via mental_model_edge_entities. With no pairs attached there is
+    // nothing to derive here — graph-wide expansion is the contextual-graph
+    // service's job (add-context), which expands to all edges.
+    const pairRows = context.db ? (listMentalModelEdgeEntityPairs(context.db, template.id).data || []) : [];
+    if (!Array.isArray(pairRows) || pairRows.length === 0) return [];
+    return pairRows.map((pair) => {
+      const fromEntity = {
+        id: pair.from_ent_id,
+        entity_id: pair.from_entity_id,
+        name: pair.from_name,
+        type_name: pair.from_type_name || null,
+      };
+      const toEntity = {
+        id: pair.to_ent_id,
+        entity_id: pair.to_entity_id,
+        name: pair.to_name,
+        type_name: pair.to_type_name || null,
+      };
+      // The contextual-graph sync derives edge instances from working-graph
+      // node ids, which are `type:bare-id`. Derive with the same type-prefixed
+      // form so the diff compares matching ext_ids; fall back to the bare
+      // entity_id when the type is unknown.
+      const fromId = fromEntity.type_name ? `${fromEntity.type_name}:${fromEntity.entity_id}` : fromEntity.entity_id;
+      const toId = toEntity.type_name ? `${toEntity.type_name}:${toEntity.entity_id}` : toEntity.entity_id;
+      const edgeValues = {
+        '{source-id}': fromId,
+        '{source-name}': fromEntity.name,
+        '{target-id}': toId,
+        '{target-name}': toEntity.name,
+      };
+      const substitute = (tpl) => (tpl || '')
+        .replaceAll('{source-id}', edgeValues['{source-id}'])
+        .replaceAll('{source-name}', edgeValues['{source-name}'])
+        .replaceAll('{target-id}', edgeValues['{target-id}'])
+        .replaceAll('{target-name}', edgeValues['{target-name}']);
+      return {
+        ...baseModel,
+        id: `${template.id}:${pair.from_ent_id}|${pair.to_ent_id}`,
+        ext_id: substitute(template.ext_id),
+        name: substitute(template.name),
+        source_query: substitute(template.source_query),
+        derived_entity: fromEntity,
+        derived_edge: { from: fromEntity, to: toEntity },
+        is_derived: true,
+      };
+    });
+  }
+
+  // Scope 'none' keeps the legacy user_entity_derived behavior: standard
+  // entity templates derive one instance per attached entity.
+  // Node-scope templates with attached entities derive per attached entity;
+  // with no attachments they are expanded graph-wide by the contextual-graph
+  // service, not here.
+  if (scope === 'node' && Array.isArray(entities) && entities.length > 0) {
+    // fall through to the per-entity derivation below
+  } else if (scope === 'node') {
+    return [];
+  }
+
+  // Final per-entity derivation requires at least one attached entity.
+  if (!Array.isArray(entities) || entities.length === 0) {
+    return [];
+  }
 
   return entities.map((entity) => {
     const overrides = entity.overrides || {};
@@ -554,7 +558,7 @@ const ENTITIES_SQL = `
  * List all mental models with their associated tags and entities as JSON arrays.
  */
 export const listMentalModels = (db, options = {}) => dbExec(() => {
-  const { limit = 1000, offset = 0, dimension, dimensions, templateRole, templateRoles, returns } = options;
+  const { limit = 1000, offset = 0, dimension, dimensions, templateExtId, templateExtIds, returns } = options;
   const conditions = [];
   const params = [];
   if (dimension !== undefined && dimension !== null) {
@@ -565,13 +569,13 @@ export const listMentalModels = (db, options = {}) => dbExec(() => {
     conditions.push(`m.mm_dimension IN (${dimensions.map(() => '?').join(',')})`);
     params.push(...dimensions);
   }
-  if (templateRole !== undefined && templateRole !== null) {
-    conditions.push('m.mm_template_role = ?');
-    params.push(templateRole);
+  if (templateExtId !== undefined && templateExtId !== null) {
+    conditions.push('m.mm_ext_id = ?');
+    params.push(templateExtId);
   }
-  if (Array.isArray(templateRoles) && templateRoles.length > 0) {
-    conditions.push(`m.mm_template_role IN (${templateRoles.map(() => '?').join(',')})`);
-    params.push(...templateRoles);
+  if (Array.isArray(templateExtIds) && templateExtIds.length > 0) {
+    conditions.push(`m.mm_ext_id IN (${templateExtIds.map(() => '?').join(',')})`);
+    params.push(...templateExtIds);
   }
   if (returns !== undefined && returns !== null) {
     conditions.push('m.mm_returns = ?');
@@ -650,58 +654,35 @@ export const listMentalModelsForDiff = (db, options = {}) => dbExec(() => {
   const rows = stmt(db, sql).all(requireInt('limit', limit), requireInt('offset', offset));
   return rows.map(r => fromJson(r, ['mm_tag_names', 'mm_entities']));
 }, 'mentalModels.listForDiff');
+
 /**
- * List distinct template roles with display labels from template_roles table.
- * Falls back to sys_* roles discovered in mental_models if template_roles missing.
+ * Map of template ext_id -> derivation_scope for all template mental models
+ * with a non-none scope. Used in place of the legacy template_roles lookup.
  */
-const ROLE_LABELS = {
-  sys_entity_summary: 'Entity summary',
-  sys_entity_capabilities: 'Entity capabilities',
-  sys_edge_context: 'Edge context',
-  sys_discovery_context: 'Discovery',
-};
+export function getTemplateScopeMap(db) {
+  const rows = stmt(db, `
+    SELECT mm_ext_id AS ext_id, mm_derivation_scope AS scope
+    FROM mental_models
+    WHERE mm_is_template = 'true'
+      AND mm_ext_id IS NOT NULL
+      AND mm_derivation_scope IN ('node', 'edge', 'seed')
+  `).all();
+  return new Map(rows.map((r) => [r.ext_id, r.scope]));
+}
 
-export const listTemplateRoles = (db, { availableOnly = false, excludeMmId = null } = {}) => {
-  const result = dbExec(() => {
-    const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'template_roles'").get();
-    if (tableExists) {
-      let rows = stmt(db, `
-        SELECT tr_role_id AS role,
-               tr_display_name AS label,
-               tr_derivation_scope AS derivation_scope
-        FROM template_roles
-        ORDER BY COALESCE(tr_sort_order, 9999) ASC, tr_role_id ASC
-      `).all();
-      if (availableOnly) {
-        // Roles already assigned to another mental model are not available for a new assignment.
-        // user_entity_derived is intentionally unlimited and always available.
-        const inUseRows = stmt(db, `
-          SELECT DISTINCT mm_template_role AS role
-          FROM ${TABLE}
-          WHERE mm_template_role IS NOT NULL
-            AND mm_template_role != 'user_entity_derived'
-            ${excludeMmId != null ? 'AND mm_id != ?' : ''}
-        `).all(...(excludeMmId != null ? [excludeMmId] : []));
-        const inUse = new Set(inUseRows.map((r) => r.role));
-        rows = rows.filter((r) => !inUse.has(r.role));
-      }
-      return rows;
-    }
-
-    // Legacy fallback for old schemas before template_roles migration.
-    const rows = stmt(db, `
-      SELECT DISTINCT mm_template_role AS role
-      FROM ${TABLE}
-      WHERE mm_template_role IS NOT NULL
-        AND mm_template_role LIKE 'sys_%'
-      ORDER BY mm_template_role ASC
-    `).all();
-    return rows.map((r) => ({
-      value: r.role,
-      label: ROLE_LABELS[r.role] ?? r.role,
-    }));
-  }, 'mentalModels.listTemplateRoles');
-  return result.success ? result.data : [];
+/**
+ * List template mental models as { value, label, derivation_scope } for the
+ * roles/template endpoint. Keyed by ext_id; the legacy template_roles table is
+ * gone.
+ */
+export const listTemplateRoles = (db) => {
+  const rows = stmt(db, `
+    SELECT mm_ext_id AS role, mm_name AS label, COALESCE(mm_derivation_scope, 'none') AS derivation_scope
+    FROM ${TABLE}
+    WHERE mm_is_template = 'true' AND mm_ext_id IS NOT NULL AND mm_ext_id != ''
+    ORDER BY mm_name ASC
+  `).all();
+  return rows;
 };
 
 /**
@@ -731,16 +712,10 @@ export const getMentalModelIdByExtId = (db, extId) => dbExec(() => {
   return row ? row[PK] : null;
 }, `${TABLE}.getIdByExtId`);
 
-export function isUnlimitedTemplateRole(role) {
-  return role === 'user_entity_derived';
-}
-
-/** Read the mental model id that currently owns a non-null template role, if any. */
-function getMentalModelIdByTemplateRole(db, role) {
-  if (!role || isUnlimitedTemplateRole(role)) return null;
-  const row = db.prepare(`SELECT ${PK} FROM ${TABLE} WHERE mm_template_role = ?`).get(role);
-  return row ? row[PK] : null;
-}
+export const getMentalModelRowByExtId = (db, extId) => {
+  if (!extId) return null;
+  return db.prepare(`SELECT * FROM ${TABLE} WHERE mm_ext_id = ?`).get(extId) || null;
+};
 
 /**
  * Create mental model.
@@ -749,34 +724,7 @@ function getMentalModelIdByTemplateRole(db, role) {
 export const createMentalModel = (db, data) => dbExec(() => {
   requireString('mm_ext_id', data.mm_ext_id);
 
-  // Prevent anyone from minting a new system-template row via the API.
-  if (isSystemTemplateRole(data.mm_template_role)) {
-    const err = new Error('Reserved system template role cannot be assigned.');
-    err.code = 'SYSTEM_TEMPLATE_IMMUTABLE';
-    throw err;
-  }
-  if (SYSTEM_TEMPLATE_ROLES.has(data.mm_ext_id)) {
-    const err = new Error('Reserved system template external id cannot be used.');
-    err.code = 'SYSTEM_TEMPLATE_IMMUTABLE';
-    throw err;
-  }
-
-  // Each non-null template role may be assigned to at most one mental model.
-  const existingId = getMentalModelIdByTemplateRole(db, data.mm_template_role);
-  if (existingId) {
-    const err = new Error(`Template role is already assigned to mental model ${existingId}.`);
-    err.code = 'TEMPLATE_ROLE_IN_USE';
-    throw err;
-  }
-
-  // Contextual roles require a source query so derivation has something to compose.
-  if (data.mm_template_role && !data.mm_source_query) {
-    const err = new Error('Contextual template role requires a source_query.');
-    err.code = 'VALIDATION_ERROR';
-    throw err;
-  }
-
-  const cols = ['mm_ext_id', 'mm_name', 'mm_source_query', 'mm_refresh_after_consolidation', 'mm_refresh_mode', 'mm_exclude_all_mental_models', 'mm_exclude_mental_model_list', 'mm_tags_match_mode', 'mm_is_template', 'mm_max_tokens', 'mm_budget', 'mm_fact_types', 'mm_template_role', 'mm_viewp_description'];
+  const cols = ['mm_ext_id', 'mm_name', 'mm_source_query', 'mm_refresh_after_consolidation', 'mm_refresh_mode', 'mm_exclude_all_mental_models', 'mm_exclude_mental_model_list', 'mm_tags_match_mode', 'mm_is_template', 'mm_max_tokens', 'mm_budget', 'mm_fact_types', 'mm_derivation_scope', 'mm_viewp_description'];
   const presentCols = cols.filter(c => data[c] !== undefined && data[c] !== null);
   const placeholders = presentCols.map(() => '?').join(',');
   const values = presentCols.map(c => data[c]);
@@ -790,53 +738,12 @@ export const createMentalModel = (db, data) => dbExec(() => {
  * Update mental model. Only present fields are updated.
  */
 export const updateMentalModel = (db, id, data) => dbExec(() => {
-  const cols = ['mm_ext_id', 'mm_name', 'mm_source_query', 'mm_refresh_after_consolidation', 'mm_refresh_mode', 'mm_exclude_all_mental_models', 'mm_exclude_mental_model_list', 'mm_tags_match_mode', 'mm_is_template', 'mm_max_tokens', 'mm_budget', 'mm_fact_types', 'mm_template_role', 'mm_viewp_description'];
+  const cols = ['mm_ext_id', 'mm_name', 'mm_source_query', 'mm_refresh_after_consolidation', 'mm_refresh_mode', 'mm_exclude_all_mental_models', 'mm_exclude_mental_model_list', 'mm_tags_match_mode', 'mm_is_template', 'mm_max_tokens', 'mm_budget', 'mm_fact_types', 'mm_derivation_scope', 'mm_viewp_description'];
   const updates = [];
   const values = [];
 
-  const identity = getMentalModelTemplateIdentity(db, id);
-  const role = identity?.role ?? null;
-
-  // For system templates, keep the historical SYSTEM_TEMPLATE_IMMUTABLE code
-  // when any role change is attempted. Otherwise use the generic immutability
-  // code for all other mental models.
-  if (data.mm_template_role !== undefined && data.mm_template_role !== role) {
-    const isSystem = isSystemTemplateRole(role);
-    const err = new Error(isSystem ? 'System template role cannot be changed.' : 'Template role cannot be changed after creation.');
-    err.code = isSystem ? 'SYSTEM_TEMPLATE_IMMUTABLE' : 'TEMPLATE_ROLE_IMMUTABLE';
-    throw err;
-  }
-
-  // Guard against assigning a role that is already owned by a different model
-  // during an update that introduces a new role (e.g., from null to a role).
-  if (role === null && data.mm_template_role !== undefined && data.mm_template_role !== null) {
-    const existingId = getMentalModelIdByTemplateRole(db, data.mm_template_role);
-    if (existingId && existingId !== id) {
-      const err = new Error(`Template role is already assigned to mental model ${existingId}.`);
-      err.code = 'TEMPLATE_ROLE_IN_USE';
-      throw err;
-    }
-  }
-
-  if (isSystemTemplateRole(role)) {
-    // System templates cannot stop being templates, change role, change
-    // their reserved ext_id, or be renamed. Other configurable fields remain editable.
-    if (data.mm_is_template === 'false') {
-      const err = new Error('System template cannot be converted to a non-template.');
-      err.code = 'SYSTEM_TEMPLATE_IMMUTABLE';
-      throw err;
-    }
-    if (data.mm_ext_id !== undefined && data.mm_ext_id !== identity.extId) {
-      const err = new Error('System template external id cannot be changed.');
-      err.code = 'SYSTEM_TEMPLATE_IMMUTABLE';
-      throw err;
-    }
-    if (data.mm_name !== undefined) {
-      const err = new Error('System template name cannot be changed.');
-      err.code = 'SYSTEM_TEMPLATE_IMMUTABLE';
-      throw err;
-    }
-  }
+  const extId = getMentalModelExtId(db, id);
+  void extId; // reserved for future seeded-template protections; templates are now mutable like any other row
 
   for (const c of cols) {
     // mm_viewp_description may be explicitly cleared to NULL; all other
@@ -878,12 +785,6 @@ export const getMentalModelTags = (db, mmId) => dbExec(() => {
  */
 export const addMentalModelTag = (db, mmId, tagId) => dbExec(() => {
   const mId = requireInt('mm_id', mmId);
-  const guard = getMentalModelSystemTemplateGuard(db, mId, 'modified: tags are managed by the system');
-  if (guard.blocked) {
-    const err = new Error(guard.error);
-    err.code = guard.code;
-    throw err;
-  }
   const tId = requireInt('tag_id', tagId);
   const sql = `INSERT OR IGNORE INTO mental_model_tags (mm_id, tag_id) VALUES (?, ?)`;
   stmt(db, sql).run(mId, tId);
@@ -895,12 +796,6 @@ export const addMentalModelTag = (db, mmId, tagId) => dbExec(() => {
  */
 export const removeMentalModelTag = (db, mmId, tagId) => dbExec(() => {
   const mId = requireInt('mm_id', mmId);
-  const guard = getMentalModelSystemTemplateGuard(db, mId, 'modified: tags are managed by the system');
-  if (guard.blocked) {
-    const err = new Error(guard.error);
-    err.code = guard.code;
-    throw err;
-  }
   const tId = requireInt('tag_id', tagId);
   const sql = `DELETE FROM mental_model_tags WHERE mm_id = ? AND tag_id = ?`;
   const result = stmt(db, sql).run(mId, tId);
@@ -919,12 +814,6 @@ export const removeMentalModelTag = (db, mmId, tagId) => dbExec(() => {
  */
 export const syncMentalModelTags = (db, mmId, tagNames) => dbExec(() => {
   const mId = requireInt('mm_id', mmId);
-  const guard = getMentalModelSystemTemplateGuard(db, mId, 'modified: tags are managed by the system');
-  if (guard.blocked) {
-    const err = new Error(guard.error);
-    err.code = guard.code;
-    throw err;
-  }
 
   // Remove existing tags
   const deleteSql = `DELETE FROM mental_model_tags WHERE mm_id = ?`;
@@ -992,12 +881,6 @@ function getMentalModelTemplateValues(db, mmId) {
  */
 export const addMentalModelEntity = (db, mmId, entId) => dbExec(() => {
   const mId = requireInt('mm_id', mmId);
-  const guard = getMentalModelSystemTemplateGuard(db, mId, 'modified: entity associations are managed by the system');
-  if (guard.blocked) {
-    const err = new Error(guard.error);
-    err.code = guard.code;
-    throw err;
-  }
   const contextualGuard = getMentalModelContextualGraphEntityGuard(db, mId);
   if (contextualGuard.blocked) {
     const err = new Error(contextualGuard.error);
@@ -1060,12 +943,6 @@ export const getMentalModelEntityOverrides = (db, mmId, entId) => dbExec(() => {
  */
 export const updateMentalModelEntityOverrides = (db, mmId, entId, overrides) => dbExec(() => {
   const mId = requireInt('mm_id', mmId);
-  const guard = getMentalModelSystemTemplateGuard(db, mId, 'modified: entity overrides are managed by the system');
-  if (guard.blocked) {
-    const err = new Error(guard.error);
-    err.code = guard.code;
-    throw err;
-  }
   const contextualGuard = getMentalModelContextualGraphEntityGuard(db, mId);
   if (contextualGuard.blocked) {
     const err = new Error(contextualGuard.error);
@@ -1159,12 +1036,6 @@ export const updateMentalModelEntityOverrides = (db, mmId, entId, overrides) => 
  */
 export const deleteMentalModelEntityOverrides = (db, mmId, entId) => dbExec(() => {
   const mId = requireInt('mm_id', mmId);
-  const guard = getMentalModelSystemTemplateGuard(db, mId, 'modified: entity overrides are managed by the system');
-  if (guard.blocked) {
-    const err = new Error(guard.error);
-    err.code = guard.code;
-    throw err;
-  }
   const contextualGuard = getMentalModelContextualGraphEntityGuard(db, mId);
   if (contextualGuard.blocked) {
     const err = new Error(contextualGuard.error);
@@ -1182,12 +1053,6 @@ export const deleteMentalModelEntityOverrides = (db, mmId, entId) => dbExec(() =
  */
 export const clearMentalModelEntityOverrides = (db, mmId) => dbExec(() => {
   const mId = requireInt('mm_id', mmId);
-  const guard = getMentalModelSystemTemplateGuard(db, mId, 'modified: entity overrides are managed by the system');
-  if (guard.blocked) {
-    const err = new Error(guard.error);
-    err.code = guard.code;
-    throw err;
-  }
   const contextualGuard = getMentalModelContextualGraphEntityGuard(db, mId);
   if (contextualGuard.blocked) {
     const err = new Error(contextualGuard.error);
@@ -1204,12 +1069,6 @@ export const clearMentalModelEntityOverrides = (db, mmId) => dbExec(() => {
  */
 export const batchUpdateMentalModelEntityOverrides = (db, mmId, entityIds, overrides) => dbExec(() => {
   const mId = requireInt('mm_id', mmId);
-  const guard = getMentalModelSystemTemplateGuard(db, mId, 'modified: entity overrides are managed by the system');
-  if (guard.blocked) {
-    const err = new Error(guard.error);
-    err.code = guard.code;
-    throw err;
-  }
   const contextualGuard = getMentalModelContextualGraphEntityGuard(db, mId);
   if (contextualGuard.blocked) {
     const err = new Error(contextualGuard.error);
@@ -1239,12 +1098,6 @@ export const batchUpdateMentalModelEntityOverrides = (db, mmId, entityIds, overr
  */
 export const removeMentalModelEntity = (db, mmId, entId) => dbExec(() => {
   const mId = requireInt('mm_id', mmId);
-  const guard = getMentalModelSystemTemplateGuard(db, mId, 'modified: entity associations are managed by the system');
-  if (guard.blocked) {
-    const err = new Error(guard.error);
-    err.code = guard.code;
-    throw err;
-  }
   const contextualGuard = getMentalModelContextualGraphEntityGuard(db, mId);
   if (contextualGuard.blocked) {
     const err = new Error(contextualGuard.error);
@@ -1257,19 +1110,122 @@ export const removeMentalModelEntity = (db, mmId, entId) => dbExec(() => {
   return result.changes > 0;
 }, 'mentalModelEntities.remove');
 
+/* ── Edge-entity pairs (mental_model_edge_entities) ─────────────── */
+
+/** Guard for edge-pair mutations: only edge-scope templates may have pairs. */
+function edgeScopePairGuard(scope) {
+  if (scope === 'edge') return { blocked: false };
+  return {
+    blocked: true,
+    error: 'Edge-entity pairs can only be attached to edge-scope templates.',
+    code: 'NOT_EDGE_SCOPE_TEMPLATE',
+  };
+}
+
+function getMentalModelEdgeScopeGuard(db, id) {
+  const row = db.prepare(`SELECT mm_derivation_scope FROM ${TABLE} WHERE ${PK} = ?`).get(requireInt(PK, id));
+  return edgeScopePairGuard(row ? row.mm_derivation_scope : null);
+}
+
+/**
+ * Attach an exact (from, to) entity pair to an edge-scope template.
+ * Both endpoints must be real entity ids.
+ */
+export const addMentalModelEdgeEntityPair = (db, mmId, fromEntId, toEntId) => dbExec(() => {
+  const mId = requireInt('mm_id', mmId);
+  const fromId = requireInt('from_ent_id', fromEntId);
+  const toId = requireInt('to_ent_id', toEntId);
+  const scopeGuard = getMentalModelEdgeScopeGuard(db, mId);
+  if (scopeGuard.blocked) {
+    const err = new Error(scopeGuard.error);
+    err.code = scopeGuard.code;
+    throw err;
+  }
+  for (const [label, eId] of [['from_ent_id', fromId], ['to_ent_id', toId]]) {
+    const exists = stmt(db, 'SELECT ent_id FROM entities WHERE ent_id = ?').get(eId);
+    if (!exists) {
+      const err = new Error(`Unknown entity for ${label}: ${eId}`);
+      err.code = 'ENTITY_NOT_FOUND';
+      throw err;
+    }
+  }
+  const template = getMentalModelTemplateValues(db, mId);
+  if (template) {
+    const sql = `INSERT OR IGNORE INTO mental_model_edge_entities (
+      mm_id, from_ent_id, to_ent_id,
+      mm_ee_refresh_mode, mm_ee_refresh_after_consolidation,
+      mm_ee_exclude_all_mental_models, mm_ee_max_tokens
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)`;
+    stmt(db, sql).run(
+      mId, fromId, toId,
+      normaliseRefreshMode(template.refresh_mode),
+      toDbBool(template.refresh_after_consolidation),
+      toDbBool(template.exclude_all_mental_models),
+      normaliseMaxTokens(template.max_tokens)
+    );
+  } else {
+    const sql = `INSERT OR IGNORE INTO mental_model_edge_entities (mm_id, from_ent_id, to_ent_id) VALUES (?, ?, ?)`;
+    stmt(db, sql).run(mId, fromId, toId);
+  }
+  return { mm_id: mId, from_ent_id: fromId, to_ent_id: toId };
+}, 'mentalModelEdgeEntities.addPair');
+
+/** Remove an exact (from, to) entity pair from an edge-scope template. */
+export const removeMentalModelEdgeEntityPair = (db, mmId, fromEntId, toEntId) => dbExec(() => {
+  const mId = requireInt('mm_id', mmId);
+  const fromId = requireInt('from_ent_id', fromEntId);
+  const toId = requireInt('to_ent_id', toEntId);
+  const scopeGuard = getMentalModelEdgeScopeGuard(db, mId);
+  if (scopeGuard.blocked) {
+    const err = new Error(scopeGuard.error);
+    err.code = scopeGuard.code;
+    throw err;
+  }
+  const sql = `DELETE FROM mental_model_edge_entities WHERE mm_id = ? AND from_ent_id = ? AND to_ent_id = ?`;
+  const result = stmt(db, sql).run(mId, fromId, toId);
+  return result.changes > 0;
+}, 'mentalModelEdgeEntities.removePair');
+
+/** List all (from, to) pairs attached to a template, resolved to entity info. */
+export const listMentalModelEdgeEntityPairs = (db, mmId) => dbExec(() => {
+  const mId = requireInt('mm_id', mmId);
+  const sql = `
+    SELECT mee.from_ent_id, mee.to_ent_id,
+           mee.mm_ee_refresh_mode, mee.mm_ee_refresh_after_consolidation,
+           mee.mm_ee_exclude_all_mental_models, mee.mm_ee_max_tokens,
+           fe.ent_entity_id AS from_entity_id, fe.ent_name AS from_name,
+           fte.et_type_name AS from_type_name,
+           te.ent_entity_id AS to_entity_id, te.ent_name AS to_name,
+           tte.et_type_name AS to_type_name
+    FROM mental_model_edge_entities mee
+    JOIN entities fe ON mee.from_ent_id = fe.ent_id
+    JOIN entity_types fte ON fe.ent_type_id = fte.et_id
+    JOIN entities te ON mee.to_ent_id = te.ent_id
+    JOIN entity_types tte ON te.ent_type_id = tte.et_id
+    WHERE mee.mm_id = ?
+    ORDER BY fe.ent_entity_id, te.ent_entity_id
+  `;
+  return stmt(db, sql).all(mId);
+}, 'mentalModelEdgeEntities.listPairs');
+
+/** Entity ids (node form) attached to a template via mental_model_entities. */
+export const listMentalModelEntityIds = (db, mmId) => dbExec(() => {
+  const mId = requireInt('mm_id', mmId);
+  const rows = stmt(db, 'SELECT ent_id FROM mental_model_entities WHERE mm_id = ? ORDER BY ent_id').all(mId);
+  return rows.map((r) => r.ent_id);
+}, 'mentalModelEntities.listIds');
+
+/** (from, to) entity-id pairs attached to a template via mental_model_edge_entities. */
+export const listMentalModelEdgeEntityPairIds = (db, mmId) => dbExec(() => {
+  const mId = requireInt('mm_id', mmId);
+  return stmt(db, 'SELECT from_ent_id, to_ent_id FROM mental_model_edge_entities WHERE mm_id = ? ORDER BY from_ent_id, to_ent_id').all(mId);
+}, 'mentalModelEdgeEntities.listPairIds');
+
 /**
  * Batch update tags for multiple mental models (transactional).
  */
 export const batchUpdateMentalModelTags = (db, mmIds, tagsToAdd, tagsToRemove) => dbExec(() => {
   const ids = mmIds.map((id) => requireInt('mm_id', id));
-  for (const mId of ids) {
-    const guard = getMentalModelSystemTemplateGuard(db, mId, 'modified: tags are managed by the system');
-    if (guard.blocked) {
-      const err = new Error(guard.error);
-      err.code = guard.code;
-      throw err;
-    }
-  }
   let tagsAdded = 0;
   let tagsRemoved = 0;
 
@@ -1306,12 +1262,6 @@ export const batchUpdateMentalModelTags = (db, mmIds, tagsToAdd, tagsToRemove) =
 export const batchUpdateMentalModelEntities = (db, mmIds, entitiesToAdd, entitiesToRemove) => dbExec(() => {
   const ids = mmIds.map((id) => requireInt('mm_id', id));
   for (const mId of ids) {
-    const guard = getMentalModelSystemTemplateGuard(db, mId, 'modified: entity associations are managed by the system');
-    if (guard.blocked) {
-      const err = new Error(guard.error);
-      err.code = guard.code;
-      throw err;
-    }
     const contextualGuard = getMentalModelContextualGraphEntityGuard(db, mId);
     if (contextualGuard.blocked) {
       const err = new Error(contextualGuard.error);

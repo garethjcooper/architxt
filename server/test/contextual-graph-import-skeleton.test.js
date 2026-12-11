@@ -166,7 +166,7 @@ describe('importHindsightSkeleton', () => {
       provenance: {
         source: 'entity-ctx',
         note: 'Original note',
-        model_refs: [{ role: 'entity-ctx', ext_id: 'entity-ctx-svc:SVC-AAG', attached_at: '2026-08-02T00:00:00.000Z' }] } });
+        model_refs: [{ ext_id: 'entity-ctx-svc:SVC-AAG', attached_at: '2026-08-02T00:00:00.000Z' }] } });
 
     const fetchGraph = makeFetchGraph({
       nodes: [

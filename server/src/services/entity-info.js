@@ -2,9 +2,8 @@ import { stmt } from '../cache.js';
 import { dbExec } from '../utils/db-helpers.js';
 import { createLogger } from '../utils/logger.js';
 import { listEdges } from '../db/crud/contextual-graph.js';
-import { deriveMentalModels } from '../db/crud/mental-models.js';
-import { getRoleScopeMap, isContextualGraphRole } from '../db/crud/template-roles.js';
-import { getContextualGraphTemplate, SCOPE_VALUES, substituteTemplateFields } from './contextual-graph/template-models.js';
+import { deriveMentalModels, getTemplateScopeMap } from '../db/crud/mental-models.js';
+import { getTemplateByExtId, SCOPE_VALUES, substituteTemplateFields } from './contextual-graph/template-models.js';
 import { getMentalModel } from '../services/hindsight/mental-models.js';
 
 const logger = createLogger('entity-info');
@@ -137,19 +136,19 @@ function loadMentalModelNamesByExtIds(db, extIds) {
 
 /**
  * Extract model refs from a node/edge properties object, keeping only refs
- * whose role is a known template role. Returns full ref objects including
- * role/ext_id/scope.
+ * whose backing template has a derivation scope (node/edge/seed). Returns
+ * full ref objects including model_ext_id/ext_id/scope.
  */
-function extractContextualRefs(properties, knownRoleIds) {
+function extractContextualRefs(properties, knownTemplateExtIds) {
   const provenance = properties.provenance;
   if (!provenance || typeof provenance !== 'object') return [];
   const refs = provenance.model_refs;
   if (!Array.isArray(refs)) return [];
 
   return refs
-    .filter((ref) => ref && typeof ref.ext_id === 'string' && knownRoleIds.has(ref.role))
+    .filter((ref) => ref && typeof ref.ext_id === 'string' && ref.model_ext_id && knownTemplateExtIds.has(ref.model_ext_id))
     .map((ref) => ({
-      role: ref.role,
+      model_ext_id: ref.model_ext_id,
       ext_id: ref.ext_id,
       name: null,
       scope: ref.scope || null,
@@ -182,14 +181,13 @@ function targetFromGraphNode(node, catalog) {
  */
 function deriveContextualRefName(db, ref, graphNodeById, catalogByEntityId, templateCache) {
   const scope = ref.scope || {};
-  const role = ref.role;
-  if (!role) return null;
+  const modelExtId = ref.model_ext_id;
+  if (!modelExtId) return null;
 
-  let template = templateCache.get(role);
+  let template = templateCache.get(modelExtId);
   if (template === undefined) {
-    const result = getContextualGraphTemplate(db, role);
-    template = result?.success ? result.data : null;
-    templateCache.set(role, template);
+    template = getTemplateByExtId(db, modelExtId);
+    templateCache.set(modelExtId, template);
   }
   if (!template || typeof template.name !== 'string') return null;
 
@@ -224,7 +222,7 @@ function deriveContextualRefName(db, ref, graphNodeById, catalogByEntityId, temp
   try {
     return substituteTemplateFields(template.name, values);
   } catch (err) {
-    logger.warn('Failed to derive contextual ref name', { role, ext_id: ref.ext_id, error: err.message });
+    logger.warn('Failed to derive contextual ref name', { model_ext_id: modelExtId, ext_id: ref.ext_id, error: err.message });
     return null;
   }
 }
@@ -261,7 +259,7 @@ function loadMentalModelsByEntities(db, entIds) {
           ext_id: r.mm_ext_id,
           name: r.mm_name,
           source_query: r.mm_source_query,
-          template_role: r.mm_template_role,
+          derivation_scope: r.mm_derivation_scope || 'none',
           is_template: r.mm_is_template === 'true',
           returns: r.mm_returns,
           refresh_mode: r.mm_refresh_mode,
@@ -325,10 +323,10 @@ function deriveInstancesForEntity(template, entity, db, serverId, bankId) {
  * as one of the physical edge's endpoints. The other endpoint in the scope need
  * not be part of the request.
  * @param {string[]} requestedEntityIds
- * @param {Map<string, string>} roleScopes
+ * @param {Map<string, string>} templateScopes - template ext_id -> derivation scope
  * @param {Set<string>} [allowedEdgeIds] - if provided, only return edge contexts for edges whose id is in this set
  */
-async function loadEdgeContextsForEntities(db, serverId, bankId, requestedEntityIds, roleScopes, allowedEdgeIds) {
+async function loadEdgeContextsForEntities(db, serverId, bankId, requestedEntityIds, templateScopes, allowedEdgeIds) {
   const allowedEdgeIdSet = allowedEdgeIds && allowedEdgeIds.size > 0 ? allowedEdgeIds : null;
   const edgesResult = await listEdges(db, serverId, bankId, { limit: 10000 });
   if (!edgesResult.success) {
@@ -336,10 +334,10 @@ async function loadEdgeContextsForEntities(db, serverId, bankId, requestedEntity
     return { success: true, data: new Map() };
   }
 
-  const edgeRoleIds = new Set(
-    Array.from(roleScopes.entries())
+  const edgeTemplateExtIds = new Set(
+    Array.from(templateScopes.entries())
       .filter(([, scope]) => scope === 'edge')
-      .map(([roleId]) => roleId),
+      .map(([extId]) => extId),
   );
 
   const byEntityId = new Map();
@@ -347,8 +345,8 @@ async function loadEdgeContextsForEntities(db, serverId, bankId, requestedEntity
 
   for (const edge of edgesResult.data || []) {
   if (allowedEdgeIdSet && !allowedEdgeIdSet.has(edge.cge_id)) continue;
-  const refs = extractContextualRefs(edge.properties, new Set(roleScopes.keys()))
-      .filter((r) => edgeRoleIds.has(r.role));
+  const refs = extractContextualRefs(edge.properties, new Set(templateScopes.keys()))
+      .filter((r) => edgeTemplateExtIds.has(r.model_ext_id));
     if (refs.length === 0) continue;
 
     for (const ref of refs) {
@@ -493,11 +491,13 @@ export async function buildEntityInfoMap(db, serverId, bankId, entityIds, option
 
     for (const model of mentalModels) {
       if (model.is_template) {
-        // Contextual-graph template roles (system + user-defined) are never
-        // derived from mental_model_entities; add-context renders their instances
-        // directly from the working graph. Skip them here so we don't create
-        // stale local rows whose mm_name shadows the derived display name.
-        if (isContextualGraphRole(model.template_role)) continue;
+        // Scoped templates with no attached entities are expanded graph-wide by
+        // add-context, which renders their instances directly from the working
+        // graph. Skip them here so we don't create stale local rows whose
+        // mm_name shadows the derived display name. Templates with attachment
+        // rows derive concrete instances per attachment below.
+        const scope = model.derivation_scope || 'none';
+        if ((scope === 'node' || scope === 'edge') && (!Array.isArray(model.entities) || model.entities.length === 0)) continue;
 
         for (const entity of model.entities) {
           const derived = deriveInstancesForEntity(model, entity, db, serverId, bankId);
@@ -510,7 +510,7 @@ export async function buildEntityInfoMap(db, serverId, bankId, entityIds, option
             ext_id: derived.ext_id,
             name: derived.name,
             source_query: derived.source_query,
-            template_role: model.template_role,
+            template_ext_id: model.ext_id,
             is_template: true,
             returns: model.returns,
             refresh_mode: derived.refresh_mode,
@@ -547,7 +547,7 @@ export async function buildEntityInfoMap(db, serverId, bankId, entityIds, option
             ext_id: model.ext_id,
             name: model.name,
             source_query: model.source_query,
-            template_role: model.template_role,
+            template_ext_id: model.is_template ? model.ext_id : null,
             is_template: model.is_template,
             returns: model.returns,
             refresh_mode: model.refresh_mode,
@@ -572,10 +572,10 @@ export async function buildEntityInfoMap(db, serverId, bankId, entityIds, option
       }
     }
 
-    const roleScopes = getRoleScopeMap(db);
-    const knownRoleIds = new Set(roleScopes.keys());
+    const templateScopes = getTemplateScopeMap(db);
+    const knownTemplateExtIds = new Set(templateScopes.keys());
 
-    const edgeContextsResult = await loadEdgeContextsForEntities(db, serverId, bankId, entityIds, roleScopes, edgeIdSet);
+    const edgeContextsResult = await loadEdgeContextsForEntities(db, serverId, bankId, entityIds, templateScopes, edgeIdSet);
     if (!edgeContextsResult.success) {
       return { success: false, error: edgeContextsResult.error, code: edgeContextsResult.code };
     }
@@ -591,22 +591,14 @@ export async function buildEntityInfoMap(db, serverId, bankId, entityIds, option
       const localId = parseEntityId(id).localId;
 
       const catalogEntityId = catalog?.entity_id || localId;
-      const contextualRefs = graphNode ? extractContextualRefs(graphNode.properties, knownRoleIds) : [];
-      const attachedContextualRoles = new Set(contextualRefs.map((r) => r.role));
+      const contextualRefs = graphNode ? extractContextualRefs(graphNode.properties, knownTemplateExtIds) : [];
 
       for (const ref of contextualRefs) {
         if (ref.ext_id) allExtIds.add(ref.ext_id);
       }
 
       const rawDerivedModels = derivedByEntityId.get(catalogEntityId) || [];
-      const derivedModels = rawDerivedModels.filter((m) => {
-        // Standard user entity derived models are always surfaced.
-        if (!m.template_role || m.template_role === 'user_entity_derived') return true;
-        // Contextual-graph template-role models (system + custom) are only
-        // surfaced when the graph node actually carries a model ref for that role.
-        if (isContextualGraphRole(m.template_role)) return attachedContextualRoles.has(m.template_role);
-        return true;
-      });
+      const derivedModels = rawDerivedModels;
 
       const plainModels = plainByEntityId.get(catalogEntityId) || [];
       for (const m of derivedModels) allExtIds.add(m.ext_id);

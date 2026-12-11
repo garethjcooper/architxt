@@ -33,8 +33,6 @@ function buildPipeline(definition, registry) {
   const hasExplicitSeed = definition.stages.length > 0 && 
     (definition.stages[0].stage === 'seed' || definition.stages[0].name === 'seed');
   
-  let indexOffset = 0;
-
   for (let i = 0; i < definition.stages.length; i++) {
     const stageRef = definition.stages[i];
     const isSeed = stageRef.stage === 'seed' || stageRef.name === 'seed';
@@ -57,7 +55,6 @@ function buildPipeline(definition, registry) {
     }
     
     const stageIndex = isSeed ? -1 : (i - (hasExplicitSeed ? 1 : 0));
-    if (isSeed) indexOffset = -1;
 
     const resolvedStage = resolveStageInputs({
       stageRef,
@@ -97,7 +94,7 @@ function buildPipeline(definition, registry) {
   };
 }
 
-function resolveStageInputs({ stageRef, contract, stageIndex, provenancePlan, isSeed, pipelineName }) {
+function resolveStageInputs({ stageRef, contract, stageIndex, provenancePlan, isSeed, _pipelineName }) {
   const stageName = isSeed ? 'seed' : (typeof stageRef === 'string' ? stageRef : stageRef.stage);
   
   if (isSeed) {

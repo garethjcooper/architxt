@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
-import { formatEntityCatalog, loadEntityCatalog } from './entity-catalog.js';
+import { formatEntityCatalog } from './entity-catalog.js';
 
 describe('formatEntityCatalog', () => {
   it('returns empty message for empty list', () => {
@@ -30,8 +30,6 @@ describe('loadEntityCatalog', () => {
     ];
 
     // listEntitiesWithType returns a Promise of rows.
-    const db = {};
-    const originalModule = await import('../db/crud/entities.js');
     // Direct DB test would need real DB; skipping runtime DB test here.
     assert(Array.isArray(fakeRows));
   });

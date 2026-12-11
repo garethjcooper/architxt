@@ -162,7 +162,7 @@ function objectDiff(prev, next, prefix = '') {
 function normalizeGraphForDiff(graph) {
   const normalizeProperties = (properties) => {
     if (!properties || typeof properties !== 'object') return properties;
-    const { last_seen_at, updated_at, provenance, ...rest } = properties;
+    const { last_seen_at: _last_seen_at, updated_at: _updated_at, provenance: _provenance, ...rest } = properties;
     return rest;
   };
 
@@ -615,8 +615,6 @@ function deriveGraphFromContextualGraph(db, serverId, bankId, view) {
   if (!edgeResult.success) throw new Error(`Failed to list contextual graph edges: ${edgeResult.error}`);
   const contextualNodes = nodeResult.data || [];
   const contextualEdges = edgeResult.data || [];
-
-  const contextualNodeById = new Map(contextualNodes.map((n) => [n.cgn_id, n]));
 
   const entityNodes = [];
   const validEntityIds = new Set();

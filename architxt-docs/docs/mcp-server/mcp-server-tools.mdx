@@ -4,22 +4,30 @@ sidebar_position: 2
 
 # Tools and the Exploration Ladder
 
-The MCP server exposes **21 query tools** on `POST /mcp` plus two manage tools on `POST /mcp/manage`, and three resources on the query endpoint. Tool descriptions are the primary guidance surface: each one names when to use it, its place in the workflow, and its tuning knobs. The server `instructions` and the `architxt://workflow` resource define the required answer sequence (below).
+The MCP server exposes **37 query tools** on `POST /mcp` plus two manage tools on `POST /mcp/manage`, and three resources on the query endpoint. Tool descriptions are the primary guidance surface: each one names when to use it, its place in the workflow, and its tuning knobs. The server `instructions` and the `architxt://workflow` resource define the required answer sequence (below).
 
 ## The answer workflow (required sequence)
 
 ```
-PHASE A — gather what is already known (all local, sub-100ms):
-  A1. search_entities            — resolve entities in the question to node ids
-  A2. get_entity_graph / find_paths (+ list_synthesis_templates to learn what the graph holds)
-  A3. list_context_artifacts entities=[ids from A1] → get_context_artifact format=content — stored artifacts for related entities. ALWAYS pass entities: omit = unscoped dump of the whole bank (resolved_entities=null flags a dropped scope)
+PHASE A — gather what is already known (ladder 1 is PARALLEL-SAFE: fire A1a/A1b/A1c in ONE block,
+          wall clock = slowest of the three ≈ seconds):
+  A1a. search_entities            — resolve entities in the question to node ids
+  A1b. search_content             — KEYWORD/TOPIC terms → ranked mental-model ids from the bank
+                                   (keyword search, not a question)
+  A1c. ask_initial                — the question itself → top raw memories probe (no LLM, seconds)
+  A2. get_entity_graph / find_paths / common_links / graph_stats (+ list_synthesis_templates to learn what the graph holds)
+  A3. list_context_artifacts entities=[ids from A1a] models=[ids from A1b] → get_context_artifact — stored artifacts:
+      graph-linked artifacts via entities=, bank-side mental models via models= (they merge as
+      content_location="hindsight" synthesis rows). ALWAYS pass entities: omit = unscoped dump
+      of the whole bank (resolved_entities=null flags a dropped scope)
   A4. get_memory / resolve_memory_evidence / get_chunk — ground specific claims via evidence ids
 DECISION 1: enough to answer? YES → answer now (cite mental-model ext_ids / memory ids). NO → Phase B.
-PHASE B — ask ONCE with a narrow question (optionally AQL-structured) targeting the named gaps (async handle → get_operation).
+PHASE B — ask ONCE with a narrow question (optionally AQL-structured) targeting the named gaps
+          (async handle → get_operation; default is synchronous).
 DECISION 2: enough now? YES → answer. NO → formulate the deeper question but ASK THE USER first.
 ```
 
-Rules: never call `ask` before Phase A; never call it twice without user approval; graph node selection happens in `search_entities`/`get_entity_graph`, not inside `query` text.
+Rules: never call `ask` before Phase A; never call it twice without user approval; graph node selection happens in `search_entities`/`get_entity_graph`, not inside `query` text; `search_content` takes keywords (not NL questions — that is `ask_initial`'s job), and `ask_initial` output is a discovery probe, not a final answer.
 
 ## Tool reference
 
@@ -29,10 +37,12 @@ Rules: never call `ask` before Phase A; never call it twice without user approva
 |---|---|---|
 | `list_servers` | — | Configured Hindsight servers incl. MCP defaults |
 | `list_banks` | `server_id` | Banks on a server |
-| `list_edge_types` | — | `edge_types` catalog: name, description, ArchiMate mapping — valid values for `find_paths.edge_types` |
+| `list_edge_types` | — | `edge_types` catalog: name, description, ArchiMate mapping — valid values for `find_paths`/`common_links`/`graph_stats` `edge_types` filters |
 | `list_entity_types` | — | `entity_types` catalog: name, description, id prefix — interprets node `labels` |
 | `list_synthesis_templates` | `role` optional | Synthesis template catalog — the shapes `list_context_artifacts kind=synthesis` can return (role, ext_id pattern, AQL source query, max_tokens, refresh mode) |
-| `list_context_artifacts` | `entities[]`, `kinds[]` optional | Stored context artifacts (synthesis / query_result / view / curated_page) linked to graph entities; rows carry ids to read with `get_context_artifact` and a `description` where one is set. `kind=view` rows also carry `group_id`/`group` (the view's view group) |
+| `list_context_artifacts` | `entities[]`, `kinds[]`, `models[]` optional | Stored context artifacts (synthesis / query_result / view / curated_page) linked to graph entities; rows carry ids to read with `get_context_artifact` and a `description` where one is set. `kind=view` rows also carry `group_id`/`group` (the view's view group). `models[]` (ext_ids from `search_content`) merges bank-side mental models as `content_location="hindsight"` synthesis rows — local graph-linked rows win on id collision |
+| `search_content` | `query` | Hybrid keyword+vector search (BM25+vector, RRF-fused) over the bank's mental models, no LLM; returns ranked `{id, name, source_query, snippet, score, updated_at}` + `total`. Keywords/topic terms only, not NL questions. Optional `limit` (10, max 50), `tags`, `tags_match`, `tag_groups`. Feed selected ids into `list_context_artifacts models=[...]`. Requires Hindsight 1.3.2+ |
+| `ask_initial` | `question` | Ladder-1 raw-memory probe: the NL question → top raw stored memories as a trimmed table + aligned `memories[{id, when}]` (pinned low budget, ~top-3 rows, observations only). Seconds, parallel-safe with A1a/A1b. Discovery only — read rows in full with `get_memory`; final answers come from the artifact ladder or one Phase-B `ask` |
 
 ### Workspaces / sessions and curated pages (local writes, sub-100ms)
 
@@ -69,9 +79,12 @@ Rules: never call `ask` before Phase A; never call it twice without user approva
 | Tool | Required args | Returns |
 |---|---|---|
 | `search_entities` | `query` | Matching graph nodes by id / display name / alias fragment |
+| `list_entities` | optional `entity_type`, `query`, `limit`, `offset` | Enumerate graph nodes (paged, with `total`); `entity_type` filters by label, `query` substring-matches id/name/aliases |
 | `search_edges` | `query` | Matching graph edges by id / type / label / endpoint fragment; optional `edge_types` whitelist, `detail=full` adds evidence + synthesis pointers |
 | `get_entity_graph` | `entity` | Neighborhood around an entity; `depth` 1–2. `detail=summary` (default) = nodes only; `detail=skeleton` = nodes + weighted Hindsight co-occurrence edges only, sorted by weight desc with optional `min_weight` (~13KB vs ~142KB full — relevance-ranked, the recommended shape); `detail=with_graph` = all typed edges (largest payload) |
-| `find_paths` | `from`, `to` | Shortest paths between two entities (BFS, `max_depth` 1–4, `max_paths` 1–10), optional `edge_types` whitelist; each hop carries edge type, label, and evidence ids |
+| `find_paths` | `from`, `to` | Connection paths between two entities, for impact/connection questions ("how are X and Y connected", "what sits between A and B", "what breaks if X changes"). `mode="shortest"` (default, BFS) = cheapest paths; `mode="longest"` = longest simple paths up to `max_depth`, sorted longest-first — blast-radius / widest dependency chain. `direction="directed"` (default, follows edge arrows) or `"any"` (traverses edges both ways — use when the connection may run against the arrow). `max_depth` 1–4, `max_paths` 1–10, optional `edge_types` whitelist; each hop carries its canonical `edge_id` (usable as `ref_id` in `save_view`), edge type, label, evidence ids, and synthesis patch pointers |
+| `common_links` | `from`, `to` | Entities shared by two entities' neighborhoods — "what do X and Y both connect to" — as an adjacency set intersection (no neighborhood dumps). Returns `{total_shared, shared:[{id,name}]}` plus the edges touching both sides. `direction` `"any"` (default, edge touches both endpoints) / `"directed"` (outgoing from each entity only); `edge_types` whitelist; `limit` caps shared neighbors (default 50) |
+| `graph_stats` | optional `entity` | Degree triage for larger graphs without dumping `get_entity_graph detail=with_graph`: per-entity in/out/total degree + edge counts by type. With `entity` (id or name fragment) returns that one node's breakdown; without it returns `top_by_degree` ranked across the scope plus overall counts. `direction="any"` folds in/out together; `edge_types` whitelist; `limit` caps the ranked list (default 20, max 100) |
 
 ### Ask and synthesis (the LLM-costly tool)
 
@@ -102,6 +115,8 @@ Rules: never call `ask` before Phase A; never call it twice without user approva
 | `architxt://workflow` | The required answer workflow: Phase A local gathering → Decision 1 → one targeted `ask` → Decision 2 → ask before deeper analysis |
 | `aql://grammar` | Compact reference for the Architxt Query Language used by `ask` |
 | `architxt://envelope` | UnifiedEnvelope schema — output shape of `ask` and mental models, and how evidence ids trace to source memories |
+| `architxt://mermaid` | Index of all per-diagram-type syntax resources |
+| `architxt://mermaid/<type>` | Full Mermaid syntax rules for one diagram type (e.g. `architxt://mermaid/sequence`, `architxt://mermaid/flowchart`) — the same fragment text the LLM is prompted with for `#diagram-type <type>` |
 
 ## Enums vs catalogs
 

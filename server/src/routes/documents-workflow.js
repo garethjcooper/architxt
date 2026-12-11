@@ -17,33 +17,12 @@ import {
   listDocuments,
   updateDocument,
   getNextReadyToExtractDocument,
-  getNextStalledReleaseDocument,
   claimDocument,
   markDocumentReadyToExtract
 } from '../db/crud/documents.js';
 
 const logger = createLogger('documents-workflow-route');
 const router = Router();
-
-// DB → API name transform (content omitted for list — use GET /documents/:id for content)
-const toApiDocument = (dbRow) => ({
-  id: dbRow.doc_id,
-  ext_id: dbRow.doc_ext_id,
-  content: dbRow.doc_content,
-  content_hash: dbRow.doc_content_hash,
-  filename: dbRow.doc_filename,
-  source_path: dbRow.doc_source_path,
-  status: dbRow.doc_status,
-  generated_by: dbRow.doc_generated_by,
-  context_id: dbRow.ctxt_id,
-  context: dbRow.doc_context || null,
-  processing_history: dbRow.doc_processing_history,
-  processing_progress: dbRow.doc_processing_progress,
-  tags: dbRow.doc_tags || [],
-  metadata: dbRow.doc_metadata || [],
-  created_at: dbRow.doc_created_at,
-  updated_at: dbRow.doc_updated_at
-});
 
 /**
  * @openapi

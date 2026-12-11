@@ -4,7 +4,7 @@ sidebar_position: 4
 
 # Mental Models
 
-The **Mental Models** tab is the place to view and manage the **contextual mental models** attached to a bank's graph. These are not the general mental models you edit on the main **Mental Models** page — they are the role-based models derived from the contextual graph: summaries, capabilities, edge context, and discovery/seed models. Any custom role types you create on the **Template Roles** page also appear here, so this tab is the complete inventory of role-based models for the current bank.
+The **Mental Models** tab is the place to view and manage the **contextual mental models** attached to a bank's graph. These are not the general mental models you edit on the main **Mental Models** page — they are the patches derived from the contextual graph templates: summaries, capabilities, edge context, and any custom templates. Any custom templates you create also appear here, so this tab is the complete inventory of template-derived models for the current bank.
 
 :::tip[Let the sync pipeline do the work]
 The expectation is that the contextual sync job creates, updates, refreshes, and cleans up these models automatically. You do not need to manage them by hand. This tab is for visibility and occasional manual intervention, not day-to-day operation.
@@ -25,7 +25,7 @@ The left panel lists every contextual mental-model ref for the current graph. Ab
 
 | Control | Purpose |
 |---|---|
-| **Search** | Freetext filter across role, scope, target, and external ID. Multi-word input performs an AND search. |
+| **Search** | Freetext filter across model, scope, target, and external ID. Multi-word input performs an AND search. |
 | **All / Empty / Failed** | Scope filter. **All** shows every model. **Empty** shows models whose last refresh produced an empty envelope. **Failed** shows models whose last refresh errored or produced an empty-envelope failure state. |
 | **Counter** | Shows total models in scope and how many match the current filter. |
 
@@ -33,9 +33,9 @@ The table columns are:
 
 | Column | What it shows |
 |---|---|
-| **Template Role** | The display name of the model's role, such as `Entity Summary`, `Edge Context`, or `Discovery Context`. |
-| **Scope** | Whether the model is scoped to a **Node**, **Edge**, or **Seed**. |
-| **Target** | The concrete node, edge pair, or seed the model is bound to. |
+| **Model** | The display name of the template the model was derived from, such as `Entity Summary`, `Edge Context`, or a custom template. |
+| **Scope** | Whether the model is scoped to a **Node** or an **Edge**. |
+| **Target** | The concrete node or edge pair the model is bound to. |
 | **External ID** | The stable Hindsight `ext_id` of the model. |
 | **Fetched** | How long ago the content was last fetched from Hindsight. |
 | **Refresh state** | Whether the last refresh is still running, completed successfully, was skipped, errored, or produced an empty envelope. |
@@ -51,7 +51,7 @@ Click any row to load and display its content on the right.
 | **Select rows** | Use the checkboxes to pick one or more models for batch action. | Before refreshing or deleting multiple models. |
 | **Refresh selected** | Queues a content refresh for the selected models in Hindsight. | When a model's content looks stale and you do not want to wait for the next sync job. |
 | **Delete selected** | Permanently removes the selected models from Hindsight. | When a model was created in error or is no longer wanted. The next sync job may recreate it if the graph still qualifies for it. |
-| **Preview composed query** | Shows the final composed AQL query for a system-template role. | When you want to understand exactly what query the model sends to Hindsight. |
+| **Preview composed query** | Shows the final composed AQL query for a system template. | When you want to understand exactly what query the model sends to Hindsight. |
 
 :::caution[Refresh can be expensive]
 Refreshing many models at once can put significant load on the Hindsight server. Use batch refresh sparingly.
@@ -70,17 +70,16 @@ If the model has no content yet, the panel prompts you to select a model. If fet
 
 ## How models get here
 
-Contextual models are derived automatically from the graph by the sync pipeline:
+Contextual models are derived automatically from the graph by the sync pipeline, from the templates enabled on the [Patches](./patches) tab:
 
-| Role | Scope | Created for |
+| Template | Scope | Created for |
 |---|---|---|
 | `sys_entity_summary` | Node | Summarizing a grounded entity. |
 | `sys_entity_capabilities` | Node | Listing capabilities for a grounded entity. |
 | `sys_edge_context` | Edge | Explaining the relationship between two entities. |
-| `sys_discovery_context` | Seed | Discovering candidates around a seed node. |
-| Custom template roles | Node / Edge / Seed | Whatever behavior you configured on the **Template Roles** page. |
+| Custom templates | Node / Edge | Whatever behavior you configured for the template's derivation scope. |
 
-The deploy stage of a sync job creates specs for each qualifying node, edge, and seed, pushes them to Hindsight, and stores the resulting `ext_id` back on the graph item. The Mental Models tab simply collects all of those model refs and lets you browse them.
+The deploy stage of a sync job creates specs for each qualifying node and edge, pushes them to Hindsight, and stores the resulting `ext_id` back on the graph item. The Mental Models tab simply collects all of those model refs and lets you browse them.
 
 ### `sys_edge_context` output shape
 
@@ -111,7 +110,7 @@ These properties appear in the Graph tab details panel and are included in JSON 
 ## Relationship to other tabs
 
 - **Graph** — the nodes and edges these models are attached to.
-- **Candidates** — discovered nodes produced by seed-scoped `sys_discovery_context` models.
+- **Patches** — the template list that controls which of these models get deployed.
 - **Sync Jobs** — the background jobs that create, refresh, and clean up the models listed here.
 
 ## Summary

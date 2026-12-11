@@ -987,7 +987,7 @@ URL: https://architxtlabs.com/getting-started/servers
 
 The **Servers** page is where you register and manage the Hindsight servers that architxt connects to. Before you can sync documents, build contextual graphs, or run Reflect queries, you need at least one healthy Hindsight server configured in architxt.
 
-This page describes how to add a server, check its health, and open the bank-level contextual-graph settings.
+This page describes how to add a server, check its health, and where bank-level contextual-graph settings live.
 
 ## Searching servers
 
@@ -1002,7 +1002,6 @@ The page lists every Hindsight server you have registered. Each row shows:
 | **Server ID** | The internal architxt id for this server record. |
 | **Name** | A friendly label you assign when registering the server. |
 | **Base URL** | The Hindsight API endpoint, e.g. `http://localhost:8888`. |
-| **Graph Banks** | Which banks on this server are enabled for contextual-graph management, and whether each is in **Manual** (`M`) or **Auto** (`A`) mode. |
 | **Health** | The result of the last health check, either **OK** or **Error**. |
 
 ## Registering a server
@@ -1020,12 +1019,7 @@ Click **Health** on a single row to check just that server, or select several se
 
 ## Configuring graph banks
 
-Each server row has a **Banks** button. Clicking it opens the **Graph Banks** dialog, where you decide:
-
-- Which banks on this server are managed by architxt.
-- Whether each bank syncs manually or on a schedule.
-- Import and deploy limits that cap how much graph data and how many mental models are created.
-- Destructive clean/clear actions for resetting a bank's graph, views, or mental models.
+Bank-level contextual-graph settings (enable/disable, sync mode, import/deploy limits, clean/clear actions) are managed per bank from the **Context Graph** page — select the server and bank, then use the pencil/trash icons on the bank selector row.
 
 See [Bank graph settings](../context-patches/bank-graph-settings) for the full reference.
 
@@ -1036,7 +1030,7 @@ Select one or more servers and click the **Delete** toolbar button. Deleting a s
 ## Where servers fit into architxt
 
 ```text
-   Servers  ──►  Graph Banks dialog  ──►  Context Graph / Workspace
+   Servers  ──►  Hindsight Sync / Context Graph / Workspace
       │                                          │
       └──────────►  Hindsight Sync  ─────────────┘
 ```
@@ -1045,7 +1039,7 @@ Servers are the top-level data source. Everything that touches a Hindsight bank 
 
 ## Summary
 
-Register Hindsight servers on the **Servers** page, check their health, and use the **Banks** button to configure which banks architxt should manage as contextual graphs. With a healthy server and at least one enabled bank, you can move on to Hindsight Sync, Context Graph, or the Workspace.
+Register Hindsight servers on the **Servers** page and check their health. Bank-level contextual-graph settings are configured from the Context Graph page, not from this page. With a healthy server and at least one enabled bank, you can move on to Hindsight Sync, Context Graph, or the Workspace.
 ---
 
 # Quick Start
@@ -1068,7 +1062,7 @@ Make sure you have completed [Prerequisites](./prerequisites) and [Installation]
 - A Hindsight server running.
 
 :::info Navigation layout
-The left nav groups related pages: **Documents** rolls up Entities, Tags, Contexts, Metadata and Trace Profiles; **Mental Models** rolls up Template Roles; **Hindsight Sync** rolls up Bank Settings and Servers. Click a group header to open its page, or the chevron to collapse/expand its children. When the sidebar is collapsed, children appear as icon-only shortcuts. The nav scrolls independently when it grows taller than the window.
+The left nav groups related pages: **Documents** rolls up Entities, Tags, Contexts, Metadata and Trace Profiles; **Mental Models** is the main model page; **Hindsight Sync** rolls up Bank Settings and Servers; **Monitoring** rolls up MCP Call Trace and Settings. Click a group header to open its page, or the chevron to collapse/expand its children. When the sidebar is collapsed, children appear as icon-only shortcuts. The nav scrolls independently when it grows taller than the window.
 :::
 
 ## 1. Prepare the knowledge base
@@ -1094,7 +1088,7 @@ Contexts do not have a separate name field; the description is the only label. T
 ### Create entity types
 
 1. Open **Entities** from the left nav.
-2. In the **Template Roles** section, click **Add** to create the entity types used by the import file (for example `Component`, `Capability`, `External`, `Actor`).
+2. Click **Add** to create the entity types used by the import file (for example `Component`, `Capability`, `External`, `Actor`).
 3. Match the labels to the `entity_type` column in the CSV below.
 
 :::tip
@@ -1208,10 +1202,10 @@ Click the **daemon status monitor** in the header bar to open the operations pol
 
 ## 5. Enable automatic graph sync
 
-1. Return to **Servers** and click **Banks** on the Hindsight server row.
-2. Select the checkbox for the bank you are using.
-3. Set the mode to **Auto**. This lets the sync daemon reach full sync without manual runs.
-4. Uncheck **Discovery**. Discovery is experimental and its output is not directly consumable yet.
+1. Open **Context Graph** from the left nav and select your Hindsight server and bank.
+2. Click the **pencil** icon on the bank selector row to open the bank's graph settings.
+3. Enable the bank and set the mode to **Auto**. This lets the sync daemon reach full sync without manual runs.
+4. In the **Patches** tab, choose which mental-model templates are allowed to deploy (leave **Discovery** unchecked — discovery output is experimental and not directly consumable yet).
 5. Click **Save**.
 
 ## 6. Run the contextual-graph sync job
@@ -1642,6 +1636,34 @@ After the extraction pipeline runs, architxt stores:
 
 You view this on the **Document Content** tab inside **Document Details**, where you can also switch between highlighted entity tags and plain text.
 
+### Entity Detection dialog
+
+The **View Document** dialog has an **Entity Detection** action that opens a three-pane review modal:
+
+- **Match Review** (left) — the existing **Existing** / **Found** tabs. **Scan** proposes entity tags found in the document; **Insert Tags** applies the selected matches; **Remove Tags** strips all entity markup; **Repair** fixes malformed tags.
+- **Document content** (middle) — the document with highlighted entity tags, or plain text via the **Show Plain** toggle. Clicking a match in either sidebar scrolls the document to it.
+- **Helper** (right) — a reference list of all entities, each row showing the entity name, its `TYPE:ENTITY_ID`, and an alias count. Rows expand to show the alias sub-list. A search box filters by entity name, entity id, type name, or alias.
+
+The three columns are resizable with the drag handles between them (double-click a handle to reset). The helper pane also shows the text currently selected in the document. With the **Search** switch on (right of the selection), the selection mirrors into the helper search box, filtering the list live; switching it off clears the search. When the selection is cleared, a mirrored search is cleared too.
+
+While text is selected in the document, the helper pane enables two creation shortcuts:
+
+- The **+** button on an entity row asks for confirmation, then adds the selected text as an alias of that entity. Alias uniqueness is enforced: an alias that already exists on another entity — or on that entity itself — is rejected.
+- The **Add Entity** button at the bottom of the pane opens the **Create Entity** dialog with the selected text prefilled as the entity name; the standard type, id, and name validation applies.
+
+After either action succeeds, the entity list reloads so the pane shows the up-to-date aliases.
+
+### Entity Histogram dialog
+
+With one or more documents selected in the documents table, the toolbar's **Entity Histogram** button opens a two-pane modal that shows which repeating values appear across the selected documents' content, and which of those already exist as entities:
+
+- **Histogram** (left) — a table of repeating values (one row per non-empty line across all selected documents), with columns **Value**, **Count**, **Docs** (how many selected documents contain the value; hover for names), **Context** (the first matching line, with the value shown in bold), and **Matched** (the entity name and whether it matched by `name` or `alias`, or `—` if the value isn't a known entity). Clicking a row selects that value in the helper pane.
+- **Helper** (right) — the same entity/alias reference pane as the Entity Detection dialog, including the **Selected** row (the clicked histogram value, with the **Search** switch to mirror it into the search box live), the per-row **+** alias shortcut, and the **Add Entity** footer button.
+
+Above the table sits a **Search values…** box that filters the Value column live. Below it, a knob bar lets you tune the histogram and **Re-generate** it with the current settings: `minSupport`, `minSupportPct`, `constantRatio`, `maxEntries`, `contextChars`, and `minTokenLength` (same defaults as the trace-profile discovery histogram). The **No tags** switch re-builds the histogram with every entity-tag span masked out first, so values that only ever appear inside a tag — for example the `(a-com:COM-273)` part of `[[Granite (a-com:COM-270)]]` — are not reported as candidates.
+
+The two columns are resizable with the drag handle between them (double-click to reset). Changing entities or aliases afterwards only recomputes the **Matched** flags in place; the histogram itself is not rebuilt unless you press **Re-generate** or toggle **No tags**.
+
 ## How documents fit into architxt
 
 ```text
@@ -1932,7 +1954,7 @@ The following fields are shown when you create or edit a mental model in the arc
 | **External ID** | `ext_id` | Stable identifier. Must be unique and is used when syncing to Hindsight. |
 | **Name** | `name` | Display name. |
 | **Source Query** | `source_query` | The actual request text sent to the model. |
-| **Template Role** | `template_role` | Optional role for contextual-graph templates. |
+| **Derivation Scope** | `derivation_scope` | For templates: whether the model derives to a **Node** or an **Edge**. `none` for plain models. |
 | **Refresh Mode** | `refresh_mode` | `Full` rebuild or `Delta` incremental update. | [Refresh mode](https://hindsight.vectorize.io/developer/api/mental-models#refresh-mode) |
 | **Tags Match** | `tags_match_mode` | How document tags must match the model's tags. | [Tags and visibility](https://hindsight.vectorize.io/developer/api/mental-models#tags-and-visibility) |
 | **Refresh after consolidation** | `refresh_after_consolidation` | Run a refresh once memory consolidation completes. | [Automatic refresh](https://hindsight.vectorize.io/developer/api/mental-models#automatic-refresh) |
@@ -1992,7 +2014,18 @@ Entities come from architxt's contextual graph, not from a separate entity store
 
 ### Contextual mental models
 
-You **cannot** assign entities to a contextual mental model. A contextual model is already bound to a specific node, edge, or seed in the contextual graph through its **Template Role** and its concrete **Node ID**, **Edge ID**, or **Seed ID**. The **Entities** button is disabled in the UI when a contextual-graph template role is selected, and the API rejects attempts to attach entities to a role-based model.
+You **cannot** assign entities to a contextual mental model. A contextual model is already bound to a specific node or edge in the contextual graph through the template's **Derivation Scope** and its concrete **Node ID** or **Edge ID**. The **Entities** button is disabled in the UI for graph-scoped templates, and the API rejects attempts to attach entities to them.
+
+The exception is **restriction by attachment**, described below: node-scope and edge-scope templates can use attachment rows to *limit which graph items they expand to*. Attachments never change a contextual model's settings — they only narrow coverage — and contextual instances are not individually editable.
+
+### Attaching entities and edge pairs to scoped templates
+
+Scoped templates accept attachments that filter expansion:
+
+- **Node-scope templates** accept entity attachments via the **Entities** button (same as standard templates). During graph expansion, the template only derives models for nodes matching the attached entities.
+- **Edge-scope templates** accept **edge-entity pairs** — exact `(from, to)` entity pairs managed through the endpoints `GET/POST /mentalmodels/:id/edge-entities`, `/edge-entities/add`, and `/edge-entities/remove` (the **Entities** button on the **Mental Models** page opens the pair manager). During expansion the template only derives models for those exact pairs. The entities column of the models table renders pairs as `type:id → type:id` pills.
+
+With no attachment rows, a scoped template expands to **all** qualifying nodes/edges (existing behavior). Attachments only narrow the set; they do not make the template's instances editable per item.
 
 ### Derived templates
 
@@ -2035,50 +2068,44 @@ Not every model can become a template. Validation in `validateEntityTemplateElig
 
 - **Entity Template** is enabled.
 - A **Source Query** is present.
-- Either **External ID** or **Name** contains a supported entity placeholder (system templates and the built-in `User entity derived` role are exempt).
+- Either **External ID** or **Name** contains a supported entity placeholder (system templates and the built-in entity-derived template are exempt).
 
 ## Contextual mental models
 
-Contextual mental models are templates tied to the **contextual graph**. They are identified by a **Template Role** and have a **Scope** of **Node**, **Edge**, or **Seed**.
+Contextual mental models are templates tied to the **contextual graph**. They are identified by their template **External ID** and have a **Derivation Scope** of **Node** or **Edge**.
 
-You can see contextual mental models in the **Contextual Graph → Mental Models** tab. Each row shows the role's display name, its scope, and the concrete node, edge, or seed it is bound to.
+You can see contextual mental models in the **Context Graph → Mental Models** tab. Each row shows the template's display name, its scope, and the concrete node or edge it is bound to.
 
-### Template roles
+### Derivation scope
 
-A **Template Role** is the reusable shape that a contextual mental model takes. It defines:
+The **Derivation Scope** is the reusable shape that a contextual mental model takes. It defines:
 
-- **Role ID** — the stable machine name, e.g. `sys_entity_summary` or `custom_component_summary`.
+- **Scope** — whether the template applies to a single node or an edge between two nodes. Set on the mental model create/edit form; `none` means the model is not graph-scoped.
 - **Display Name** — the human-readable label shown in the UI.
-- **Scope** — whether the role applies to a single node, an edge between two nodes, or a seed node used for discovery.
-- **Sort order** — controls ordering in lists.
 
-You create and manage roles on the **Template Roles** page (linked from the main sidebar). Built-in roles start with `sys_` and cannot be edited except for their display name and sort order. Custom roles cannot use the `sys_` prefix or the reserved ID `user_entity_derived`.
+The scope is **fixed at creation** and cannot be changed afterwards: updating a model with a different `derivation_scope` returns `409 SCOPE_IMMUTABLE`. Switching scope post-create would orphan attachment rows (node entities and edge pairs live in different tables) and flip a model between contextual-sync and standard handling. In the UI the scope selector in the details dialog is disabled and the save path never sends the field.
 
-When you edit a mental model, the **Template Role** field only shows roles that match the model's purpose. In create mode, system roles are hidden because they are seeded automatically and should not be created twice.
+When you edit a mental model, the **Derivation Scope** field only shows scopes that match the model's purpose. In create mode, system templates are managed automatically and should not be created by hand.
 
-### Built-in system roles
+### Built-in system templates
 
-| Role | Scope | Purpose |
+| Template | Scope | Purpose |
 |---|---|---|
 | `sys_entity_summary` | Node | Summarize a single graph node. |
 | `sys_entity_capabilities` | Node | List capabilities for a single graph node. |
 | `sys_edge_context` | Edge | Explain the relationship between two connected nodes. |
-| `sys_discovery_context` | Seed | Discover context around a seed node plus its neighbors. |
-| `user_entity_derived` | Node | Built-in role for entity-derived mental models in the main mental-model list. |
+| `user_entity_derived` | Node | Built-in template for entity-derived mental models in the main mental-model list. |
 
 These templates are seeded automatically by `server/src/db/ensure-schema.js` and are immutable through the API. The actual derivation is handled by `server/src/services/contextual-graph/template-models.js`.
 
-### Role format rules
+### Scope format rules
 
-Role-based templates must follow strict naming patterns so the contextual graph service can substitute the right placeholders.
+Scope-based templates must follow strict naming patterns so the contextual graph service can substitute the right placeholders.
 
 | Scope | External ID must end with | Name must end with | Required query placeholders |
 |---|---|---|---|
 | **Node** | `-` | ` ` | ``, `` |
 | **Edge** | `-\|` | `  <-> ` | ``, ``, ``, `` |
-| **Seed** | `-` | ` ` | ``, `` |
-
-Custom template roles can be created through the **Template Roles** admin page, but their role ID cannot start with `sys_` and cannot be `user_entity_derived`.
 
 ## Placeholders
 
@@ -2098,7 +2125,7 @@ Used by derived mental models and contextual-graph node templates.
 
 ### Contextual-graph placeholders
 
-Contextual-graph placeholders are only meaningful inside a **Template Role**. Each placeholder is valid for a specific **Scope** and the contextual graph service fills it in when it builds the concrete model for a node, edge, or seed.
+Contextual-graph placeholders are only meaningful inside a graph-scoped template (one with a **Derivation Scope** of Node or Edge). Each placeholder is valid for a specific **Scope** and the contextual graph service fills it in when it builds the concrete model for a node or edge.
 
 | Placeholder | Substituted with | Use case | Scope |
 |---|---|---|---|
@@ -2108,11 +2135,9 @@ Contextual-graph placeholders are only meaningful inside a **Template Role**. Ea
 | `` | Source node display name. | Edge-context templates. | **Edge** |
 | `` | Target node ID in an edge scope. | Edge-context templates. | **Edge** |
 | `` | Target node display name. | Edge-context templates. | **Edge** |
-| `` | Seed node ID for discovery. | Discovery templates. | **Seed** |
-| `` | Seed node display name. | Discovery templates. | **Seed** |
 | `` | Reserved for batch identifiers. | Future batch operations. | any |
 
-Because the scope is fixed by the **Template Role**, you do not mix node and edge placeholders in the same role. The UI enforces the correct placeholder tails automatically when you create or edit a role-based template.
+Because the scope is fixed by the template's **Derivation Scope**, you do not mix node and edge placeholders in the same template. The UI enforces the correct placeholder tails automatically when you create or edit a scoped template.
 
 ### Runtime placeholders
 
@@ -2127,7 +2152,7 @@ Because the scope is fixed by the **Template Role**, you do not mix node and edg
 
 The `substitutePlaceholders` helper in `server/src/db/crud/mental-models.js` performs a straightforward `.replaceAll()` for each token. It does not throw if a token is missing; it simply leaves the placeholder in place unless the caller supplies a value. The contextual graph service (`template-models.js`) is stricter: it throws if a required placeholder has no value.
 
-When you edit a role-based template in the UI, you only type the prefix; the required placeholder tail is read-only. For example, a **Node** scope template with prefix `component-summary` automatically becomes:
+When you edit a scoped template in the UI, you only type the prefix; the required placeholder tail is read-only. For example, a **Node** scope template with prefix `component-summary` automatically becomes:
 
 - **External ID**: `component-summary-`
 - **Name**: `component-summary `
@@ -2192,14 +2217,14 @@ This comparison powers the Hindsight diff view so you can see what would change 
 
 | Aspect | System templates | User templates |
 |---|---|---|
-| Role prefix | `sys_*` | Custom or `user_entity_derived` |
-| Mutability | Immutable name, role, and External ID | Fully editable |
+| External ID prefix | `sys_*` | Custom or `user_entity_derived` |
+| Mutability | Immutable name, scope, and External ID | Fully editable |
 | Seeding | Created by `ensure-schema.js` | Created via API/UI |
 | Purpose | Drive contextual graph features | Drive derived mental models and custom queries |
 
 ## Summary
 
-Mental models are query recipes. **Entity Template** mode turns one recipe into many by substituting placeholders. **Contextual** templates connect those recipes to nodes, edges, and seeds in the graph. Composition turns the raw **Source Query** into the final prompt, and divergence detection keeps architxt and Hindsight in sync.
+Mental models are query recipes. **Entity Template** mode turns one recipe into many by substituting placeholders. **Contextual** templates connect those recipes to nodes and edges in the graph. Composition turns the raw **Source Query** into the final prompt, and divergence detection keeps architxt and Hindsight in sync.
 ---
 
 # Contexts
@@ -2297,7 +2322,6 @@ architxt seeds a set of read-only metadata keys automatically. These keys are po
 
 | System key | Populated from | Example value |
 |---|---|---|
-| `architxt-tags` | The document's assigned tags. | `Billing, Project-Alpha` |
 | `architxt-entities` | Entities recognized in the document. | `Payment Gateway, Customer Registry` |
 | `architxt-entity-match-pattern` | The detection pattern used for entity matching. | `APP-` |
 | `architxt-document-size` | The document's size in bytes. | `1048576` |
@@ -2305,6 +2329,10 @@ architxt seeds a set of read-only metadata keys automatically. These keys are po
 | `architxt-file-name` | The original uploaded file name. | `invoice.pdf` |
 | `architxt-document-date` | The user-defined document date. | `2024-01-15` |
 | `architxt-author` | Authors parsed from the document. | `Jane Doe` |
+
+:::note
+`architxt-tags` is **no longer** a metadata preset. The tag list is fully derived from the document's assigned tags, and carrying it as metadata made a pure tag change look like a metadata divergence during Hindsight sync — forcing a full re-retain instead of a lightweight tags-only update. The key stays reserved so it cannot be re-created, and existing databases are migrated automatically (the preset row and all document links are removed on startup). Tags sync via their own field, not via metadata.
+:::
 
 System metadata rows are highlighted in the table and labeled **System Preset — Read Only**. You cannot edit or delete them, but you can see them when assigning metadata to documents.
 
@@ -2458,6 +2486,7 @@ Extraction settings control how Hindsight breaks up and processes source materia
 | **Retain Extraction Mode** | Chooses the extraction strategy: `concise`, `verbose`, `custom`, `verbatim`, or `chunks`. | [`retain_extraction_mode`](https://hindsight.vectorize.io/developer/api/memory-banks#retain_extraction_mode) |
 | **Retain Chunk Size** | Maximum chunk size, in tokens, used when splitting documents for retention. | [`retain_chunk_size`](https://hindsight.vectorize.io/developer/api/memory-banks#retain_chunk_size) |
 | **Entities Allow Free Form** | When enabled, the model can create free-form entity labels instead of only using pre-defined architxt entities. | Part of the retain configuration sent to Hindsight |
+| **Default Observation Scopes** | How observations are scoped during consolidation: `per_tag` (one pass per tag), `combined` (single pass with all tags), `all_combinations`, or `shared` (one global untagged scope). Defaults to `per_tag`. | [`default_observation_scopes`](https://hindsight.vectorize.io/developer/api/memory-banks) |
 
 ### Disposition
 
@@ -2478,7 +2507,7 @@ Bank Settings are not tied to a single bank until you sync them. From the **Hind
 3. Run **Diff** to compare architxt's master settings with the bank's current settings.
 4. Click **Push** to overwrite the bank with the architxt master, or **Pull** to bring the bank's settings back into architxt.
 
-The diff view shows per-field divergence badges for retain mission, observations mission, reflect mission, extraction mode, chunk size, free-form entities, and disposition.
+The diff view shows per-field divergence badges for retain mission, observations mission, reflect mission, extraction mode, chunk size, free-form entities, default observation scopes, and disposition.
 
 ## Where bank settings are used
 
@@ -2499,7 +2528,7 @@ Bank Settings sit above individual documents and mental models. They define the 
 
 ## Summary
 
-Bank Settings are architxt's master Hindsight configuration. Edit missions, extraction mode, chunk size, and disposition locally, then push that configuration to any connected Hindsight memory bank to keep retention and reflection behavior consistent.
+Bank Settings are architxt's master Hindsight configuration. Edit missions, extraction mode, chunk size, observation scopes, and disposition locally, then push that configuration to any connected Hindsight memory bank to keep retention and reflection behavior consistent.
 ---
 
 # Directives
@@ -3078,8 +3107,12 @@ The **Detail** panel is the right column of the Views page. It loads the mental-
 
 | Selection | Content |
 |---|---|
-| **One or more nodes** | Attached plain, derived, node, and seed mental models for those entities. |
+| **One or more nodes** | Attached plain, derived, and node mental models for those entities. |
 | **One or more edges** | Edge-context mental models that explain the relationship. |
+
+## Tabs
+
+The panel opens one tab per selected item — a tab for each selected entity, and when edges are part of the selection one tab per visible edge in the current merge mode. Each envelope section inside a tab gets its own sub-tab (narrative, table, diagram, graph). Clicking a different node or edge replaces only the unpinned tabs of the **same kind** — pinned tabs stay open — so you can compare several items side by side. Use the pin icon on a tab to keep it, and close tabs individually from the tab bar.
 
 ## Envelope rendering
 
@@ -3196,7 +3229,7 @@ The **Contextual data** panel in the Workspace brings every mental model related
 The panel lists entities that have at least one attached mental model. Each row is an entity; expanding the row reveals the models attached to it. The same entity can appear because it has:
 
 - A **plain** mental model stored directly on the entity in architxt.
-- A **derived** mental model produced by a template role applied to the entity's catalog record.
+- A **derived** mental model produced by a template applied to the entity's catalog record.
 - A **contextual** mental model generated from the contextual graph node.
 - An **edge-context** model that explains relationships between this entity and others.
 
@@ -3212,9 +3245,8 @@ Each attached model shows a scope badge that tells you how it is attached:
 | **DERIVED** | A template-derived mental model from the entity's catalog record. |
 | **NODE** | A contextual mental model generated for this graph node. |
 | **EDGE** | An edge-context model describing a relationship to another entity. |
-| **SEED** | A discovery/seed contextual model around this entity. |
 
-The badge tells you how the model was produced; the role label next to it tells you what kind of model it is — for example, summary, capabilities, edge context, or a custom template role.
+The badge tells you how the model was produced; the template label next to it tells you what kind of model it is — for example, summary, capabilities, edge context, or a custom template.
 
 ## Filtering and search
 
@@ -3222,8 +3254,8 @@ The panel header contains controls that help you find the right model quickly wh
 
 | Control | Purpose |
 |---|---|
-| **ALL / NODES / EDGES** | Scope filter. **ALL** shows every attached model. **NODES** limits the list to entity-level models (plain, derived, and node/seed scopes). **EDGES** shows only edge-context models that describe a relationship. |
-| **Search box** | Freetext filter across entity names, entity IDs, scope badges, role labels, and model titles. Typing multiple words performs an AND search, so `acme products` only keeps rows that contain both words somewhere in their visible fields. |
+| **ALL / NODES / EDGES** | Scope filter. **ALL** shows every attached model. **NODES** limits the list to entity-level models (plain, derived, and node scopes). **EDGES** shows only edge-context models that describe a relationship. |
+| **Search box** | Freetext filter across entity names, entity IDs, scope badges, template labels, and model titles. Typing multiple words performs an AND search, so `acme products` only keeps rows that contain both words somewhere in their visible fields. |
 | **Counter** | Shows the total number of items in scope and how many match the current filter, for example `12 (4)`. |
 
 The search applies to every item in the panel, including models inside collapsed entities. If an entity has no matching models under the current filter, it is hidden entirely.
@@ -3260,18 +3292,18 @@ The Contextual data panel is the only place where all of these are brought toget
 
 Consider an entity labeled **Acme Corp**.
 
-| Model | Scope | Role | How you see it |
+| Model | Scope | Template | How you see it |
 |---|---|---|---|
 | `Acme Corp summary` | DERIVED | `sys_entity_summary` | From the catalog-derived models. |
 | `Acme Corp capabilities` | NODE | `sys_entity_capabilities` | From the contextual graph node. |
 | `Acme Corp → Products division` | EDGE | `sys_edge_context` | From a graph relationship. |
-| `Acme Corp strategy` | PLAIN | Custom template role | Created directly in architxt. |
+| `Acme Corp strategy` | PLAIN | Custom template | Created directly in architxt. |
 
 All four rows appear when you expand **Acme Corp** in the Contextual data panel, even though they came from different sources.
 
 ## Relationship to other surfaces
 
-- **Context Graph → Mental Models tab** shows every contextual/role-based model for the bank at once. The Contextual data panel filters that same information to a single entity and mixes in plain and derived models. That tab now also supports scope filters (**All / Empty / Failed**) and search, which mirrors the filtering behavior in the Contextual data panel.
+- **Context Graph → Mental Models tab** shows every contextual/template-derived model for the bank at once. The Contextual data panel filters that same information to a single entity and mixes in plain and derived models. That tab now also supports scope filters (**All / Empty / Failed**) and search, which mirrors the filtering behavior in the Contextual data panel.
 - **Mental Models (main page)** is where you create and edit plain and derived models; their content flows here.
 - **Workspace → Preview / View tabs** is where you land when you click or open a model from this panel.
 - **Curated pages** let you copy content from previewed models into a composed page.
@@ -4045,24 +4077,23 @@ Evidence is the set of source memory references behind every focus result. It ap
 URL: https://architxtlabs.com/context-patches/overview
 # Overview
 
-**Context Graph** is the part of architxt that builds and maintains a **contextual graph** on top of a Hindsight memory bank. It imports the bank's skeleton, discovers candidate nodes and edges, deploys contextual mental models, and keeps everything in sync through background jobs.
+**Context Graph** is the part of architxt that builds and maintains a **contextual graph** on top of a Hindsight memory bank. It imports the bank's skeleton, deploys contextual mental models as graph patches, and keeps everything in sync through background jobs.
 
-Think of it as the ongoing bridge between Hindsight's raw memory data and architxt's structured graph view. While Hindsight Sync moves documents, entities, mental models, directives, and settings between architxt and a bank, Context Graph keeps the graph itself alive: importing what Hindsight knows, proposing new candidates, deploying role-based models, and rerunning patches when config changes.
+Think of it as the ongoing bridge between Hindsight's raw memory data and architxt's structured graph view. While Hindsight Sync moves documents, entities, mental models, directives, and settings between architxt and a bank, Context Graph keeps the graph itself alive: importing what Hindsight knows, deploying the enabled template models, and rerunning patches when config changes.
 
 ## What Context Graph does
 
 When you open the **Context Graph** page and choose a server and bank, you can:
-
 - Inspect the grounded **Graph** of entities and relationships already imported from Hindsight.
-- Review **Candidates** — nodes and edges the system discovered but has not yet promoted into the graph.
-- Manage **Mental Models** that are attached to graph nodes, edges, or seeds.
+- Choose which template **Patches** are enabled for the bank.
+- Manage **Mental Models** that are attached to graph nodes or edges.
 - Monitor and trigger **Sync Jobs** that run the import, deploy, and refresh pipeline.
 
 ## Page components
 
 ### Server and bank selectors
 
-At the top of the page you choose the Hindsight **server** and **bank** you want to work with. Everything on the page — the graph, candidates, models, and jobs — is scoped to that server and bank.
+At the top of the page you choose the Hindsight **server** and **bank** you want to work with. Everything on the page — the graph, patches, models, and jobs — is scoped to that server and bank. The bank selector row also has edit (pencil) and destructive-action (trash) icons that open the bank's graph settings for that single bank — see [Bank graph settings](./bank-graph-settings).
 
 ### Config badges
 
@@ -4075,7 +4106,8 @@ Once a bank is selected, a row of badges describes how the bank is configured fo
 | **Unmanaged** | The bank has no contextual-graph configuration yet. |
 | **Import top N nodes** | Only the top N nodes from Hindsight are imported into the graph. |
 | **Deploy max N** | Each sync run deploys at most N contextual mental models. |
-| **Model type** / **All types** | Which template-role types are allowed for deployment. |
+
+The allowed-models list is no longer a header badge — it lives on the [Patches](./patches) tab.
 
 These values come from the server's `contextual_graph_banks` configuration and determine what the sync job is allowed to do.
 
@@ -4086,9 +4118,9 @@ When the bank is in **Manual refresh** mode, a **Run sync job** button appears. 
 A sync job runs these stages in order:
 
 1. **Import Hindsight skeleton** — pull entities and relationships from Hindsight into the contextual graph.
-2. **Remove disallowed models** — delete contextual mental models whose template role is no longer allowed.
+2. **Remove disallowed models** — delete contextual mental models whose template is no longer in the bank's allowed-models list.
 3. **Remove orphaned models** — delete models that are no longer attached to existing graph nodes or edges.
-4. **Deploy contextual models** — create or update role-based mental models for nodes, edges, and seeds.
+4. **Deploy contextual models** — create or update patches from the enabled templates for nodes and edges.
 5. **Sync mental-model config** — align per-entity overrides and refresh settings between architxt and Hindsight.
 6. **Refresh patches** — rerun mental models whose config changed so their content stays current.
 
@@ -4099,7 +4131,7 @@ The **Sync Jobs** tab shows the status of each stage, any issues, and the full l
 The page is organized into four tabs:
 
 - [Graph](./graph) — grounded entities and relationships imported from Hindsight.
-- [Candidates](./candidates) — discovered nodes and edges waiting to be promoted.
+- [Patches](./patches) — which mental-model templates are enabled for this bank.
 - [Mental Models](./mental-models) — contextual mental models attached to the graph and their content.
 - [Sync Jobs](./sync-jobs) — history, status, and manual triggers for contextual sync jobs.
 
@@ -4119,11 +4151,11 @@ The page is organized into four tabs:
    Sync Jobs  ◄──────────  Retain / Observe / Reflect
 ```
 
-Context Graph takes the bank's skeleton, builds the graph, proposes candidates, and deploys the contextual models that feed back into Hindsight's retention, observation, and reflection pipeline.
+Context Graph takes the bank's skeleton, builds the graph, deploys the enabled template patches, and feeds the resulting contextual models back into Hindsight's retention, observation, and reflection pipeline.
 
 ## Summary
 
-Context Graph is where you manage the living graph on top of a Hindsight bank. Choose a server and bank, read the config badges, run or monitor sync jobs, and inspect the graph, candidates, mental models, and job history across the four tabs.
+Context Graph is where you manage the living graph on top of a Hindsight bank. Choose a server and bank, read the config badges, run or monitor sync jobs, and inspect the graph, patches, mental models, and job history across the four tabs.
 ---
 
 # Graph
@@ -4186,9 +4218,9 @@ Lists any contextual mental models attached to this entity or edge. For each mod
 
 | Field | Meaning |
 |---|---|
-| **Scope badge** | Whether the model is attached to a node, edge, seed, or other scope. |
+| **Scope badge** | Whether the model is attached to a node, edge, or other scope. |
 | **External ID** | The stable Hindsight `ext_id` of the model. |
-| **Template role** | The template role the model was derived from. |
+| **Template** | The template the model was derived from. |
 | **Attached / fetched** | When the model was attached to the graph and when its content was last fetched from Hindsight. |
 | **Content hash** | A hash used to detect content changes. |
 | **Refresh status** | Whether the last refresh succeeded, was skipped, or errored — and the error if one occurred. |
@@ -4310,113 +4342,55 @@ When any node selector is used (`labels`, `id_prefix`, or `ids`), the export tri
 
 ## How the Graph tab relates to the others
 
-The Graph tab contains the **grounded** items: things already imported and promoted from Hindsight. Candidate nodes and edges that have not been promoted live in the **Candidates** tab, and the contextual mental models attached to graph items are managed in the **Mental Models** tab. The background work that imports and refreshes these items is shown in **Sync Jobs**.
+The Graph tab contains the **grounded** items: things already imported from Hindsight. The [Patches](./patches) tab decides which template models get attached to graph items, the contextual mental models attached to those items are managed in the **Mental Models** tab, and the background work that imports and refreshes these items is shown in **Sync Jobs**.
 ---
 
-# Candidates
-URL: https://architxtlabs.com/context-patches/candidates
-# Candidates
+# Patches
+URL: https://architxtlabs.com/context-patches/patches
+# Patches
 
-:::caution[Experimental]
-Candidate discovery is **experimental**. The rows you see here are suggestions produced by a discovery mental model, not guaranteed facts. Treat them as leads to review rather than confirmed entities or relationships.
-:::
+The **Patches** tab controls which mental-model templates are enabled for the current bank's contextual graph. It is the single source of truth for the bank's **deploy scope**: the sync job only builds graph patches (mental models) from the templates you check here.
 
-The **Candidates** tab lists nodes and edges the system has discovered but has **not yet promoted** into the grounded graph. They come from a **Discovery / Seed** contextual mental model: a model attached to a seed entity that looks at the surrounding memory bank and proposes new entities and relationships worth adding.
+## What a patch is
 
-## Where candidates come from
+A **patch** is a contextual mental model derived from a **template** by the sync pipeline. Each template has a **derivation scope** — **Node** or **Edge** — which decides what it is attached to:
 
-Candidates are produced by the **`sys_discovery_context`** template role. When a contextual sync job runs, architxt deploys discovery models for configured seed nodes. Each model reads the memory bank around its seed and returns a JSON object like:
+| Scope | Attached to | Typical use |
+|---|---|---|
+| **Node** | A single graph node | Entity summaries, capability lists. |
+| **Edge** | A pair of connected nodes | Explaining the relationship between two entities. |
 
-```json
+## The Patches list
 
-      ]
-    }
-  ]
-}
-```
+The tab shows one collapsible list with two top-level groups — **Nodes** and **Edges** — containing every template whose derivation scope matches the group. Both the seeded system templates and your own templates appear as sub-items.
 
-The sync job ingests those candidates into the graph with the `candidate` label, creates undirected `co-occurs` edges (or the hypothesized relationship type) to existing target nodes, and parks them here for review. No entity-summary, capabilities, or edge-context models are derived until a candidate is promoted.
+Each row shows the template's **name**, an optional **description** line, and its external ID, plus a checkbox. The checked set is stored on the bank as `restriction.deploy.allowed_models` — a list of template external IDs (`ext_id`) — and defines exactly which templates the sync job is allowed to deploy:
 
-## Candidate list
+- **Checked** — the sync job creates/updates patches from this template for every qualifying node or edge.
+- **Unchecked** — the template is skipped, and the **Remove disallowed models** stage of the next sync job deletes any existing patches that were created from it.
 
-The Candidates tab uses the same layout as the Graph tab's left panels: discovered nodes on top and discovered edges on the bottom. You can filter by:
+Changing a checkbox does not take effect until you click **Save**. The header shows how many templates are enabled and the save button stays disabled until something changed.
 
-- **All** — show both nodes and edges.
-- **Nodes** — show only discovered candidate nodes.
-- **Edges** — show only discovered candidate edges.
+## How allowed models drive graph inclusion
 
-Each row shows the same information as in the Graph tab:
+`allowed_models` is the new replacement for the old role-based allow-list. Because it stores template `ext_id`s directly, it works for both system templates (`sys_entity_summary`, `sys_entity_capabilities`, `sys_edge_context`, …) and custom templates without a separate role registry. Legacy entries that stored role slugs are translated to the matching system template ext_ids automatically, so existing bank configs keep working.
 
-| Field | Meaning |
-|---|---|
-| **Label / summary** | The display name of the discovered node, or `source → target` for an edge. |
-| **Type and ID** | The candidate's type and stable ID. |
-| **Description / type** | For edges, the hypothesized relationship type or evidence. |
-| **Model-ref badges** | Any mental-model references already attached to the candidate. |
-| **Relative timestamp** | When the candidate was last seen or refreshed. |
+## Relationship to other tabs
 
-Click any candidate to inspect it in the details panel, just like a grounded entity or edge.
-
-## What "candidate" means
-
-A candidate is a graph item that:
-
-- Has the `candidate` label.
-- Was produced by a discovery model (`provenance.source: 'discover'`).
-- Has a `seed_id` in its provenance pointing back to the seed entity that produced it.
-- Is **not** marked as `canonical` or `grounded`.
-
-Candidate nodes are typically prefixed with transient discovery markers such as `found:` or `candidate:` internally, but the UI strips those and shows the cleaned display name.
-
-## How candidates relate to mental models
-
-Candidate discovery is directly tied to the **Discovery / Seed** template role. In the Mental Models tab, a discovery model has:
-
-- **Scope:** `seed:` — it is attached to a seed node, not a grounded node or edge.
-- **Role:** `sys_discovery_context` (or another seed-scoped role configured for the bank).
-- **External ID:** derived from the template, usually containing the seed ID.
-
-The discovery model is the only source that creates candidates. If no seed-scoped model is deployed, or if the deployed model returns no content, the Candidates tab will be empty.
-
-## Lifecycle of a candidate
-
-```text
-Seed entity  ──►  Discovery mental model runs
-                            │
-                            ▼
-                Candidates appear in Candidates tab
-                            │
-              ┌─────────────┴─────────────┐
-              │                             │
-              ▼                             ▼
-        Promoted / approved           Ignored / deleted
-              │                             │
-              ▼                             ▼
-        Becomes canonical             Removed by cleanup
-```
-
-Promotion currently happens outside the Candidates tab. Once a candidate is approved and promoted, it loses the `candidate` label, gains `canonical`/`grounded`, and moves into the **Graph** tab. At that point the normal contextual-model pipeline can derive entity-summary, capabilities, or edge-context models for it.
-
-## What you can do now
-
-Today the Candidates tab is primarily a **review surface**:
-
-- Browse discovered nodes and edges.
-- Filter by type.
-- Search by label, ID, source, or target.
-- Inspect details to see provenance, attached models, and timestamps.
-- Use the information to decide which candidates should be promoted through whatever approval flow your team uses.
+- **Graph** — shows the nodes and edges that enabled node/edge templates are attached to.
+- **Mental Models** — lists the concrete patches created from the enabled templates.
+- **Sync Jobs** — the **Deploy contextual models** stage uses this list; the **Remove disallowed models** stage enforces it.
 
 ## Summary
 
-The Candidates tab is the experimental review queue for entities and relationships discovered by seed-scoped discovery mental models. Candidates are not yet part of the grounded graph; they are proposed additions that need validation before promotion.
+Use the Patches tab to decide which templates may generate patches for this bank. Save the checked set as the bank's deploy scope; the sync job deploys only those templates and cleans up anything that fell out of scope.
 ---
 
 # Mental Models
 URL: https://architxtlabs.com/context-patches/mental-models
 # Mental Models
 
-The **Mental Models** tab is the place to view and manage the **contextual mental models** attached to a bank's graph. These are not the general mental models you edit on the main **Mental Models** page — they are the role-based models derived from the contextual graph: summaries, capabilities, edge context, and discovery/seed models. Any custom role types you create on the **Template Roles** page also appear here, so this tab is the complete inventory of role-based models for the current bank.
+The **Mental Models** tab is the place to view and manage the **contextual mental models** attached to a bank's graph. These are not the general mental models you edit on the main **Mental Models** page — they are the patches derived from the contextual graph templates: summaries, capabilities, edge context, and any custom templates. Any custom templates you create also appear here, so this tab is the complete inventory of template-derived models for the current bank.
 
 :::tip[Let the sync pipeline do the work]
 The expectation is that the contextual sync job creates, updates, refreshes, and cleans up these models automatically. You do not need to manage them by hand. This tab is for visibility and occasional manual intervention, not day-to-day operation.
@@ -4437,7 +4411,7 @@ The left panel lists every contextual mental-model ref for the current graph. Ab
 
 | Control | Purpose |
 |---|---|
-| **Search** | Freetext filter across role, scope, target, and external ID. Multi-word input performs an AND search. |
+| **Search** | Freetext filter across model, scope, target, and external ID. Multi-word input performs an AND search. |
 | **All / Empty / Failed** | Scope filter. **All** shows every model. **Empty** shows models whose last refresh produced an empty envelope. **Failed** shows models whose last refresh errored or produced an empty-envelope failure state. |
 | **Counter** | Shows total models in scope and how many match the current filter. |
 
@@ -4445,9 +4419,9 @@ The table columns are:
 
 | Column | What it shows |
 |---|---|
-| **Template Role** | The display name of the model's role, such as `Entity Summary`, `Edge Context`, or `Discovery Context`. |
-| **Scope** | Whether the model is scoped to a **Node**, **Edge**, or **Seed**. |
-| **Target** | The concrete node, edge pair, or seed the model is bound to. |
+| **Model** | The display name of the template the model was derived from, such as `Entity Summary`, `Edge Context`, or a custom template. |
+| **Scope** | Whether the model is scoped to a **Node** or an **Edge**. |
+| **Target** | The concrete node or edge pair the model is bound to. |
 | **External ID** | The stable Hindsight `ext_id` of the model. |
 | **Fetched** | How long ago the content was last fetched from Hindsight. |
 | **Refresh state** | Whether the last refresh is still running, completed successfully, was skipped, errored, or produced an empty envelope. |
@@ -4463,7 +4437,7 @@ Click any row to load and display its content on the right.
 | **Select rows** | Use the checkboxes to pick one or more models for batch action. | Before refreshing or deleting multiple models. |
 | **Refresh selected** | Queues a content refresh for the selected models in Hindsight. | When a model's content looks stale and you do not want to wait for the next sync job. |
 | **Delete selected** | Permanently removes the selected models from Hindsight. | When a model was created in error or is no longer wanted. The next sync job may recreate it if the graph still qualifies for it. |
-| **Preview composed query** | Shows the final composed AQL query for a system-template role. | When you want to understand exactly what query the model sends to Hindsight. |
+| **Preview composed query** | Shows the final composed AQL query for a system template. | When you want to understand exactly what query the model sends to Hindsight. |
 
 :::caution[Refresh can be expensive]
 Refreshing many models at once can put significant load on the Hindsight server. Use batch refresh sparingly.
@@ -4482,17 +4456,16 @@ If the model has no content yet, the panel prompts you to select a model. If fet
 
 ## How models get here
 
-Contextual models are derived automatically from the graph by the sync pipeline:
+Contextual models are derived automatically from the graph by the sync pipeline, from the templates enabled on the [Patches](./patches) tab:
 
-| Role | Scope | Created for |
+| Template | Scope | Created for |
 |---|---|---|
 | `sys_entity_summary` | Node | Summarizing a grounded entity. |
 | `sys_entity_capabilities` | Node | Listing capabilities for a grounded entity. |
 | `sys_edge_context` | Edge | Explaining the relationship between two entities. |
-| `sys_discovery_context` | Seed | Discovering candidates around a seed node. |
-| Custom template roles | Node / Edge / Seed | Whatever behavior you configured on the **Template Roles** page. |
+| Custom templates | Node / Edge | Whatever behavior you configured for the template's derivation scope. |
 
-The deploy stage of a sync job creates specs for each qualifying node, edge, and seed, pushes them to Hindsight, and stores the resulting `ext_id` back on the graph item. The Mental Models tab simply collects all of those model refs and lets you browse them.
+The deploy stage of a sync job creates specs for each qualifying node and edge, pushes them to Hindsight, and stores the resulting `ext_id` back on the graph item. The Mental Models tab simply collects all of those model refs and lets you browse them.
 
 ### `sys_edge_context` output shape
 
@@ -4523,7 +4496,7 @@ These properties appear in the Graph tab details panel and are included in JSON 
 ## Relationship to other tabs
 
 - **Graph** — the nodes and edges these models are attached to.
-- **Candidates** — discovered nodes produced by seed-scoped `sys_discovery_context` models.
+- **Patches** — the template list that controls which of these models get deployed.
 - **Sync Jobs** — the background jobs that create, refresh, and clean up the models listed here.
 
 ## Summary
@@ -4568,9 +4541,9 @@ Every contextual sync job runs seven stages in order:
 | Stage | What it does |
 |---|---|
 | **Import Hindsight skeleton** | Pulls entities and relationships from Hindsight into the contextual graph. |
-| **Remove disallowed models** | Deletes contextual mental models whose template role is no longer allowed by the bank config. |
+| **Remove disallowed models** | Deletes contextual mental models whose template is no longer in the bank's allowed-models list. |
 | **Remove orphaned models** | Deletes models attached to nodes or edges that no longer exist. |
-| **Deploy contextual models** | Creates or updates role-based mental models for qualifying nodes, edges, and seeds. |
+| **Deploy contextual models** | Creates or updates patches from the enabled templates for qualifying nodes and edges. |
 | **Sync mental-model config** | Aligns per-entity overrides and refresh settings between architxt and Hindsight. |
 | **Refresh patches** | Re-runs mental models whose config changed so their content is current. |
 | **Update views from contextual graph** | Derives the current graph for each saved view, computes a diff, snapshots the new state, and appends a timeline slice when there are changes. This only updates existing views; it does not create default views. |
@@ -4613,14 +4586,14 @@ Logs are useful for tracing the exact path a job took and for sharing with suppo
 | Situation | What to check |
 |---|---|
 | A model is missing from the Mental Models tab | Look at the **Deploy contextual models** stage for errors or skipped items. |
-| Candidates never appear | Check the **Refresh patches** and deploy stages for discovery-model issues. |
+| A model you disabled still appears | Check the **Remove disallowed models** stage of the latest job. |
 | The graph looks stale | Confirm the latest job completed and check whether it is set to auto or manual refresh. |
 | Something failed | Read the top-level error, stage issues, and logs in order. |
 
 ## Relationship to the other tabs
 
 - **Graph** — shows the entities and edges produced by the **Import Hindsight skeleton** stage.
-- **Candidates** — shows nodes discovered by seed-scoped models deployed in the **Deploy contextual models** and **Refresh patches** stages.
+- **Patches** — the enabled template list used by the **Deploy contextual models** and enforced by **Remove disallowed models**.
 - **Mental Models** — shows the models created, updated, and cleaned up across all model-related stages.
 - **Views** — shows saved views that are kept in sync by the **Update views from contextual graph** stage.
 
@@ -4633,21 +4606,17 @@ The Sync Jobs tab is where you verify that the contextual graph is being kept up
 URL: https://architxtlabs.com/context-patches/bank-graph-settings
 # Bank graph settings
 
-Bank graph settings control which Hindsight banks architxt manages as contextual graphs, how often they sync, and what limits apply when importing and deploying models. You open them from the **Servers** page by clicking the **Banks** button on a server row.
+Bank graph settings control whether a Hindsight bank is managed as a contextual graph, how often it syncs, and what limits apply when importing and deploying mental models. You open them from the **Context Graph** page: select a server and bank, then click the **pencil** icon on the bank selector row. Destructive clean/clear actions live behind the **trash** icon on the same row.
 
-This page explains each setting and destructive action in the **Graph Banks** dialog so you can configure a bank safely and recover from a stale or over-generated graph.
+This page explains each setting and action so you can configure a bank safely and recover from a stale or over-generated graph.
 
-## Opening the Graph Banks dialog
+## Opening the bank settings
 
-1. Go to **Servers**.
-2. Find the Hindsight server that owns the bank.
-3. Click **Banks** in the rightmost column.
+1. Go to **Context Graph**.
+2. Choose the Hindsight **server** and **bank** you want to configure.
+3. Click the **pencil** icon on the bank selector row to open the settings dialog for that bank. The **trash** icon opens the destructive actions dialog.
 
-The dialog lists every bank on that server. Each bank can be enabled or disabled for contextual-graph management. Only enabled banks appear in the **Context Graph** page selectors.
-
-## Enabling a bank
-
-Use the checkbox on each bank row to include it in contextual-graph management. Disabling a bank removes it from the Context Graph selectors but does **not** delete any data.
+Each bank can be enabled or disabled for contextual-graph management. Only enabled banks run the sync pipeline and appear fully managed in the Context Graph page.
 
 ## Mode
 
@@ -4655,7 +4624,7 @@ Each enabled bank runs in one of two modes.
 
 | Mode | What it does |
 |---|---|
-| **Manual** | The bank appears in Context Graph, but nothing happens automatically. You run sync jobs by clicking **Run sync job** in the Context Manager. |
+| **Manual** | The bank appears in Context Graph, but nothing happens automatically. You run sync jobs by clicking **Run sync job** in the Context Graph page. |
 | **Auto** | A background sync job runs repeatedly on the configured refresh interval. Requires the sync daemon to be running. |
 
 Switching to **Auto** also reveals the **Interval** field.
@@ -4691,16 +4660,19 @@ Deploy limits cap what the sync job creates **on top of the local graph**.
 | Setting | What it controls |
 |---|---|
 | **Max models per run** | The maximum number of contextual mental models the sync job can deploy in one pass. This protects the bank from being flooded with generated models. |
-| **Model types** | Which contextual template roles the sync job is allowed to deploy. Checked roles run; unchecked roles are skipped. |
+| **Allowed models** | Which mental-model templates the sync job is allowed to deploy. Stored as a list of template `ext_id`s. |
 
-The available roles correspond to the seeded and custom contextual template roles. The four system roles are:
+### Allowed models and graph inclusion
+
+**Allowed models** is the bank's deploy scope, and it is also where graph patches are toggled: the same checkbox list is shown on the **Patches** tab of the Context Graph page (grouped into **Nodes** and **Edges** by derivation scope). Checked templates run; unchecked templates are skipped, and the **Remove disallowed models** stage of the next sync job deletes any patches created from a template that is no longer allowed.
+
+The list stores template **external IDs** (`ext_id`), not role names, so it works uniformly for the seeded system templates and for custom templates:
 
 - **Entity summary** (`sys_entity_summary`)
 - **Entity capabilities** (`sys_entity_capabilities`)
 - **Edge context** (`sys_edge_context`)
-- **Discovery / Seed** (`sys_discovery_context`)
 
-Custom roles you create on **Template Roles** also appear here.
+plus any custom templates you have created. Legacy bank configs that stored role slugs in the old `allowed_model_types` field are translated to the matching system template ext_ids automatically, so existing configurations keep working after an upgrade.
 
 :::warning Auto with no restrictions
 If you enable **Auto** mode but leave both import and deploy limits empty, the dialog shows a caution warning. Auto-sync with no limits can create a large number of mental models quickly. Set at least **Top K nodes** and **Max models per run** before saving.
@@ -4708,7 +4680,7 @@ If you enable **Auto** mode but leave both import and deploy limits empty, the d
 
 ## Clean and clear actions
 
-The expanded bank row exposes several destructive operations. All of them ask for confirmation and show a toast with the result count. They do **not** affect source documents, entity types, or Hindsight bank settings unless explicitly stated.
+The destructive-actions dialog (trash icon on the bank selector row) exposes several operations. All of them ask for confirmation and show a toast with the result count. They do **not** affect source documents, entity types, or Hindsight bank settings unless explicitly stated.
 
 | Action | What it does |
 |---|---|
@@ -4735,18 +4707,18 @@ Click **Save Changes** to write the configuration back to the server record. The
 ## How bank graph settings fit into architxt
 
 ```text
-   Servers  ──►  Graph Banks dialog
-                    │
-                    ├── enable / disable banks
-                    ├── manual or auto sync mode
-                    ├── import and deploy limits
-                    └── clean / clear actions
-                          │
-                          ▼
-                   Context Graph  ◄──►  Hindsight bank
+   Context Graph page  ──►  bank selector row (pencil / trash)
+                              │
+                              ├── enable / disable the bank
+                              ├── manual or auto sync mode
+                              ├── import and deploy limits (allowed models)
+                              └── clean / clear actions
+                                    │
+                                    ▼
+                         Context Graph  ◄──►  Hindsight bank
 ```
 
-Bank graph settings are the control plane for contextual graphs. They decide which banks are managed, how aggressively they sync, and give you the tools to reset a bank's graph, views, or mental models when needed.
+Bank graph settings are the control plane for contextual graphs. They decide whether a bank is managed, how aggressively it syncs, which templates may generate patches, and give you the tools to reset a bank's graph, views, or mental models when needed.
 ---
 
 # Overview
@@ -4839,7 +4811,7 @@ When you run **Diff** with the **Documents** object type, architxt checks every 
 |---|---|
 | **Content** | The `content_hash` in Hindsight does not match architxt's content hash. This catches edits to the document body, including Smart Edit changes. |
 | **Tags** | The set of tags applied to the document differs between architxt and Hindsight. Order does not matter; only the set of tag names matters. |
-| **Metadata** | Expanded metadata values on the architxt side do not match `document_metadata` stored in Hindsight. This includes user-defined metadata and computed system metadata. |
+| **Metadata** | Expanded metadata values on the architxt side do not match `document_metadata` stored in Hindsight. Comparison is strict on the key set (a key present on only one side is a divergence) but tolerant of value formatting: list values (e.g. `architxt-entities`, `architxt-author`) compare order-insensitively, and ISO-8601 dates compare by instant, so `2025-05-03T12:00:00+00:00` and `2025-05-03T12:00:00.000Z` are equal. This includes user-defined metadata and computed system metadata. |
 | **Context** | The document's assigned context in architxt differs from the `context` value in the Hindsight retain params. |
 | **Event date** | The `doc_timestamp` value in architxt differs from the `event_date` value stored in Hindsight. |
 
@@ -4852,17 +4824,23 @@ The diff result groups rows into four columns:
 
 ## Push a document
 
-Pushing sends an architxt document to Hindsight so it can be retained and queried.
+Pushing sends an architxt document to Hindsight so it can be retained and queried. The push is **two-tier**, based on what diverged:
+
+- **Tags-only change** — if the document already exists on the bank and *only* its tags differ, architxt issues a single modify-only `PATCH /documents/` with the full tag list (the PATCH replaces the whole tag set; sending `[]` clears it). No retain is started and the document content is **not** re-extracted.
+- **Anything else** — if content, metadata, context, or event date differ (or the document is new to the bank), architxt calls Hindsight's `retainMemories` endpoint with `update_mode: replace` and includes the document content, external id, context, timestamp, metadata, and tags.
 
 In the UI:
 
 1. Select one or more rows from **Only in architxt** or **Different**.
 2. Click **Push**.
-3. architxt calls Hindsight's `retainMemories` endpoint with `update_mode: replace` and includes the document content, external id, context, timestamp, metadata, and tags.
-4. Hindsight starts a background retain operation. The Hindsight page tracks the operation and refreshes the diff when it completes.
+3. For a full retain, Hindsight starts a background retain operation. The Hindsight page tracks the operation and refreshes the diff when it completes. A tags-only push completes immediately with no operation to track.
 
 :::tip[What replace means]
 `update_mode: replace` tells Hindsight to overwrite any existing document with the same `document_id`. This is why pushing a document that already exists on Hindsight moves it from **Different** to **Same** once the operation finishes.
+:::
+
+:::tip[Tags never ride in the retain payload for existing documents]
+For documents that already exist on the bank, tags are applied via the PATCH endpoint only. Sending tags inside a retain would force Hindsight to re-process the content; the PATCH updates the tag set without re-extraction. New documents keep their tags in the retain payload, because the PATCH endpoint requires the document to exist first.
 :::
 
 Pushing requires that the document's content can be read. If architxt stores only a source path, the push reads the file from disk before sending it.
@@ -4880,7 +4858,7 @@ In the UI:
 5. If it does not exist, a new document is created with `doc_generated_by: import`, the source file is written to storage, and tags/metadata are attached.
 
 :::tip[Tags and metadata on pull]
-Pulled tags and metadata are created with `import` provenance so they can be identified as coming from a Hindsight sync rather than user input.
+Pulled tags and metadata are created with `import` provenance so they can be identified as coming from a Hindsight sync rather than user input. Reserved system keys (`architxt-*`) are **not** re-created as import rows — the document is linked to the existing system preset row, whose value is computed live from the document's own fields. If the pulled context begins with a system document-type preamble (e.g. `system-trace`), the preamble is stripped before storing the user context, since it is re-derived automatically on the next push.
 :::
 
 ## Field mapping
@@ -4903,12 +4881,12 @@ The values compared and transferred map to Hindsight retain parameters as follow
 | You uploaded a document in architxt and want it in Hindsight. | Push from **Only in architxt**. |
 | You edited a document in architxt with Smart Edit. | Push from **Different** to overwrite Hindsight's copy. |
 | A document was added directly to Hindsight. | Pull from **Only in Hindsight** to import it into architxt. |
-| Tags or metadata were changed in architxt but content is the same. | Push from **Different**; only the tags/metadata diverged, but the push sends the full document state. |
+| Tags or metadata were changed in architxt but content is the same. | Push from **Different**. A tags-only change is applied with a single tags PATCH (no re-extraction); any metadata change requires a full retain. |
 | A document was updated in Hindsight. | Pull from **Different** to update the architxt copy. |
 
 ## Summary
 
-Document sync is the simplest object type: one row per document, matched by external id, with divergence checked on content, tags, metadata, context, and event date. Push sends architxt's version to Hindsight via `retainMemories(update_mode: replace)`. Pull fetches Hindsight's version and creates or updates the corresponding architxt document.
+Document sync matches one row per document by external id, with divergence checked on content, tags, metadata, context, and event date. Push is two-tier: tags-only divergence produces a lightweight PATCH, while any other divergence sends architxt's version via `retainMemories(update_mode: replace)`. Pull fetches Hindsight's version and creates or updates the corresponding architxt document, linking system metadata presets rather than duplicating them.
 ---
 
 # Entities
@@ -5035,7 +5013,11 @@ The diff result groups rows into four columns:
 - **Only in Hindsight** — the model exists in the Hindsight bank but not in architxt.
 
 :::tip[Contextual models never appear in "Only in architxt"]
-Contextual mental models are auto-generated by the contextual graph from template roles. If a contextual model exists in architxt but not on Hindsight, it is hidden from the sync UI because it is managed by the graph, not by manual push/pull.
+Contextual mental models are auto-generated by the contextual graph from graph-scoped templates. If a contextual model exists in architxt but not on Hindsight, it is hidden from the sync UI because it is managed by the graph, not by manual push/pull.
+:::
+
+:::tip[How contextual rows are built for the diff]
+For every contextual model the graph has provisioned (recorded as a `model_ref` on a node/edge), the diff rebuilds the architxt-side candidate from the ref's **template row** — the mental model whose `ext_id` is the ref's `model_ext_id` — with placeholders substituted from the ref's scope. Attachment rows (`mental_model_entities` / `mental_model_edge_entities`) only narrow which graph items a template expands to; they are never used as the settings source, because contextual instances are graph-owned and not individually editable. A bank-side model whose template has no local row (for example an `allowed_models` entry that was never created as a template) has no architxt candidate to compare against and shows up in **Only in Hindsight** — that is the signal to delete it from the bank or create the missing template.
 :::
 
 ## Model kinds and what you can do with them
@@ -5053,11 +5035,11 @@ Derived mental models are generated on demand from an architxt template plus att
 
 ### Contextual mental models
 
-Contextual mental models are role-based templates bound to specific nodes, edges, or seeds in the contextual graph. They are fully auto-managed by the contextual graph service.
+Contextual mental models are templates bound to specific nodes or edges in the contextual graph via their derivation scope. They are fully auto-managed by the contextual graph service.
 
 - **No push** — the sync UI does not let you select contextual models for push. They are pushed automatically by the contextual graph when the graph is deployed or updated.
-- **No pull** — the sync UI does not let you select contextual models for pull. Their content is derived from the graph state and template roles, so pulling bank state over them is not allowed.
-- **Still compared** — contextual models still appear in the diff so you can see whether the bank is in sync with the graph. Any divergence is normally resolved by redeploying or refreshing the contextual graph, not through the Hindsight Sync page.
+- **No pull** — the sync UI does not let you select contextual models for pull. Their content is derived from the graph state and template scope, so pulling bank state over them is not allowed.
+- **Still compared** — contextual models still appear in the diff so you can see whether the bank is in sync with the graph. The architxt side of the comparison is rebuilt from the template row (via the graph ref's `model_ext_id` + scope), not from attachment rows, because contextual instances are not individually editable. Any divergence is normally resolved by redeploying or refreshing the contextual graph, not through the Hindsight Sync page. Node/edge-scoped templates are always classed as contextual in the diff, regardless of whether they have attachment rows.
 
 ## Push a mental model
 
@@ -5106,6 +5088,21 @@ The values compared and transferred map to Hindsight mental-model fields as foll
 | `mm_tags_match_mode` | `trigger.tags_match` | Tag matching rule. |
 | tags | `tags` | Array of tag names. |
 | `response_schema` | `trigger.response_schema` | Unified JSON schema used by architxt. |
+
+## Search mental models
+
+architxt proxies Hindsight's hybrid mental-model search (BM25 + vector, RRF-fused; requires **Hindsight 1.3.2+**) as a REST route, so agents and scripts can find the right model by keyword or meaning without reading every model's full content:
+
+```
+GET /api/v1/hindsight/mental-models/search?server_id=<id>&bank_id=<bank>&q=<query>&limit=<1-50>&tags=<t>&tags_match=<any|all|any_strict|all_strict|exact>&tag_groups=<json>
+```
+
+- `q` (required) — search query. `limit` defaults to 10 and is clamped to 50 max.
+- `tags` is repeatable; `tags_match` defaults to `any` (`any`/`all` also return untagged models; the `_strict` modes and `exact` do not). `tag_groups` takes the same JSON-encoded compound shape as recall's `tag_groups`.
+- Response: `], "total" }`. `score` is a rank-fusion score in 0..1, comparable only within one result set.
+- Missing `server_id`/`bank_id`/`q` or malformed tag options return `400 VALIDATION_ERROR`; upstream failures return `502 REMOTE_ERROR`.
+
+On the MCP query surface the same search is the `search_content` tool (ladder 1, keyword/topic-terms input); its hits converge into `list_context_artifacts models=[<id>, ...]` and are read with `get_context_artifact`.
 
 ## Typical workflows
 
@@ -5226,6 +5223,7 @@ When you run **Diff** with the **Bank Settings** object type, architxt reads the
 | **Retain Extraction Mode** | The extraction mode strings differ. Allowed values are `concise`, `verbose`, `custom`, `verbatim`, and `chunks`. |
 | **Retain Chunk Size** | The chunk sizes, in tokens, are not equal. |
 | **Entities Allow Free Form** | One side allows free-form entity labels and the other does not. |
+| **Default Observation Scopes** | The scope strings differ. Allowed values are `per_tag`, `combined`, `all_combinations`, and `shared`; Hindsight treats an unset value as `combined`. |
 | **Disposition** | Any of the three disposition traits (empathy, literalism, skepticism) differ. |
 
 The diff result contains a single row with `ext_id: 'bank-settings'`:
@@ -5241,7 +5239,7 @@ In the UI:
 
 1. Select the **Bank Settings** row.
 2. Click **Push**.
-3. architxt sends the master settings to Hindsight as a bank-config update, including retain mission, observations mission, reflect mission, extraction mode, chunk size, free-form entities flag, and the three disposition values.
+3. architxt sends the master settings to Hindsight as a bank-config update, including retain mission, observations mission, reflect mission, extraction mode, chunk size, free-form entities flag, default observation scopes, and the three disposition values.
 
 :::tip[Push affects the whole bank]
 Bank settings are global. Pushing them changes how the bank retains, observes, and reflects for every subsequent operation.
@@ -5274,6 +5272,7 @@ Bank settings map to the Hindsight bank config fields described in the [memory b
 | Retain Extraction Mode | `retain_extraction_mode` | One of `concise`, `verbose`, `custom`, `verbatim`, `chunks`. |
 | Retain Chunk Size | `retain_chunk_size` | Integer token budget. |
 | Entities Allow Free Form | `entities_allow_free_form` | Boolean. |
+| Default Observation Scopes | `default_observation_scopes` | One of `per_tag`, `combined`, `all_combinations`, `shared`; architxt defaults to `per_tag`. |
 | Disposition | `disposition_empathy`, `disposition_literalism`, `disposition_skepticism` | Three integer traits, typically 1–5. |
 
 ## Typical workflows
@@ -5287,7 +5286,7 @@ Bank settings map to the Hindsight bank config fields described in the [memory b
 
 ## Summary
 
-Bank Settings sync is a single-object comparison between architxt's master configuration and a Hindsight bank's config. It checks missions, extraction mode, chunk size, free-form entities, and disposition. Push sends the master settings to the bank; pull copies the bank's settings back into the architxt master.
+Bank Settings sync is a single-object comparison between architxt's master configuration and a Hindsight bank's config. It checks missions, extraction mode, chunk size, free-form entities, observation scopes, and disposition. Push sends the master settings to the bank; pull copies the bank's settings back into the architxt master.
 ---
 
 # Trace profiles
@@ -5780,22 +5779,30 @@ Each architxt server row can declare an **MCP default server and bank** (managed
 URL: https://architxtlabs.com/mcp-server/mcp-server-tools
 # Tools and the Exploration Ladder
 
-The MCP server exposes **21 query tools** on `POST /mcp` plus two manage tools on `POST /mcp/manage`, and three resources on the query endpoint. Tool descriptions are the primary guidance surface: each one names when to use it, its place in the workflow, and its tuning knobs. The server `instructions` and the `architxt://workflow` resource define the required answer sequence (below).
+The MCP server exposes **37 query tools** on `POST /mcp` plus two manage tools on `POST /mcp/manage`, and three resources on the query endpoint. Tool descriptions are the primary guidance surface: each one names when to use it, its place in the workflow, and its tuning knobs. The server `instructions` and the `architxt://workflow` resource define the required answer sequence (below).
 
 ## The answer workflow (required sequence)
 
 ```
-PHASE A — gather what is already known (all local, sub-100ms):
-  A1. search_entities            — resolve entities in the question to node ids
-  A2. get_entity_graph / find_paths (+ list_synthesis_templates to learn what the graph holds)
-  A3. list_context_artifacts entities=[ids from A1] → get_context_artifact format=content — stored artifacts for related entities. ALWAYS pass entities: omit = unscoped dump of the whole bank (resolved_entities=null flags a dropped scope)
+PHASE A — gather what is already known (ladder 1 is PARALLEL-SAFE: fire A1a/A1b/A1c in ONE block,
+          wall clock = slowest of the three ≈ seconds):
+  A1a. search_entities            — resolve entities in the question to node ids
+  A1b. search_content             — KEYWORD/TOPIC terms → ranked mental-model ids from the bank
+                                   (keyword search, not a question)
+  A1c. ask_initial                — the question itself → top raw memories probe (no LLM, seconds)
+  A2. get_entity_graph / find_paths / common_links / graph_stats (+ list_synthesis_templates to learn what the graph holds)
+  A3. list_context_artifacts entities=[ids from A1a] models=[ids from A1b] → get_context_artifact — stored artifacts:
+      graph-linked artifacts via entities=, bank-side mental models via models= (they merge as
+      content_location="hindsight" synthesis rows). ALWAYS pass entities: omit = unscoped dump
+      of the whole bank (resolved_entities=null flags a dropped scope)
   A4. get_memory / resolve_memory_evidence / get_chunk — ground specific claims via evidence ids
 DECISION 1: enough to answer? YES → answer now (cite mental-model ext_ids / memory ids). NO → Phase B.
-PHASE B — ask ONCE with a narrow question (optionally AQL-structured) targeting the named gaps (async handle → get_operation).
+PHASE B — ask ONCE with a narrow question (optionally AQL-structured) targeting the named gaps
+          (async handle → get_operation; default is synchronous).
 DECISION 2: enough now? YES → answer. NO → formulate the deeper question but ASK THE USER first.
 ```
 
-Rules: never call `ask` before Phase A; never call it twice without user approval; graph node selection happens in `search_entities`/`get_entity_graph`, not inside `query` text.
+Rules: never call `ask` before Phase A; never call it twice without user approval; graph node selection happens in `search_entities`/`get_entity_graph`, not inside `query` text; `search_content` takes keywords (not NL questions — that is `ask_initial`'s job), and `ask_initial` output is a discovery probe, not a final answer.
 
 ## Tool reference
 
@@ -5805,10 +5812,12 @@ Rules: never call `ask` before Phase A; never call it twice without user approva
 |---|---|---|
 | `list_servers` | — | Configured Hindsight servers incl. MCP defaults |
 | `list_banks` | `server_id` | Banks on a server |
-| `list_edge_types` | — | `edge_types` catalog: name, description, ArchiMate mapping — valid values for `find_paths.edge_types` |
+| `list_edge_types` | — | `edge_types` catalog: name, description, ArchiMate mapping — valid values for `find_paths`/`common_links`/`graph_stats` `edge_types` filters |
 | `list_entity_types` | — | `entity_types` catalog: name, description, id prefix — interprets node `labels` |
 | `list_synthesis_templates` | `role` optional | Synthesis template catalog — the shapes `list_context_artifacts kind=synthesis` can return (role, ext_id pattern, AQL source query, max_tokens, refresh mode) |
-| `list_context_artifacts` | `entities[]`, `kinds[]` optional | Stored context artifacts (synthesis / query_result / view / curated_page) linked to graph entities; rows carry ids to read with `get_context_artifact` and a `description` where one is set. `kind=view` rows also carry `group_id`/`group` (the view's view group) |
+| `list_context_artifacts` | `entities[]`, `kinds[]`, `models[]` optional | Stored context artifacts (synthesis / query_result / view / curated_page) linked to graph entities; rows carry ids to read with `get_context_artifact` and a `description` where one is set. `kind=view` rows also carry `group_id`/`group` (the view's view group). `models[]` (ext_ids from `search_content`) merges bank-side mental models as `content_location="hindsight"` synthesis rows — local graph-linked rows win on id collision |
+| `search_content` | `query` | Hybrid keyword+vector search (BM25+vector, RRF-fused) over the bank's mental models, no LLM; returns ranked `` + `total`. Keywords/topic terms only, not NL questions. Optional `limit` (10, max 50), `tags`, `tags_match`, `tag_groups`. Feed selected ids into `list_context_artifacts models=[...]`. Requires Hindsight 1.3.2+ |
+| `ask_initial` | `question` | Ladder-1 raw-memory probe: the NL question → top raw stored memories as a trimmed table + aligned `memories[]` (pinned low budget, ~top-3 rows, observations only). Seconds, parallel-safe with A1a/A1b. Discovery only — read rows in full with `get_memory`; final answers come from the artifact ladder or one Phase-B `ask` |
 
 ### Workspaces / sessions and curated pages (local writes, sub-100ms)
 
@@ -5845,9 +5854,12 @@ Rules: never call `ask` before Phase A; never call it twice without user approva
 | Tool | Required args | Returns |
 |---|---|---|
 | `search_entities` | `query` | Matching graph nodes by id / display name / alias fragment |
+| `list_entities` | optional `entity_type`, `query`, `limit`, `offset` | Enumerate graph nodes (paged, with `total`); `entity_type` filters by label, `query` substring-matches id/name/aliases |
 | `search_edges` | `query` | Matching graph edges by id / type / label / endpoint fragment; optional `edge_types` whitelist, `detail=full` adds evidence + synthesis pointers |
 | `get_entity_graph` | `entity` | Neighborhood around an entity; `depth` 1–2. `detail=summary` (default) = nodes only; `detail=skeleton` = nodes + weighted Hindsight co-occurrence edges only, sorted by weight desc with optional `min_weight` (~13KB vs ~142KB full — relevance-ranked, the recommended shape); `detail=with_graph` = all typed edges (largest payload) |
-| `find_paths` | `from`, `to` | Shortest paths between two entities (BFS, `max_depth` 1–4, `max_paths` 1–10), optional `edge_types` whitelist; each hop carries edge type, label, and evidence ids |
+| `find_paths` | `from`, `to` | Connection paths between two entities, for impact/connection questions ("how are X and Y connected", "what sits between A and B", "what breaks if X changes"). `mode="shortest"` (default, BFS) = cheapest paths; `mode="longest"` = longest simple paths up to `max_depth`, sorted longest-first — blast-radius / widest dependency chain. `direction="directed"` (default, follows edge arrows) or `"any"` (traverses edges both ways — use when the connection may run against the arrow). `max_depth` 1–4, `max_paths` 1–10, optional `edge_types` whitelist; each hop carries its canonical `edge_id` (usable as `ref_id` in `save_view`), edge type, label, evidence ids, and synthesis patch pointers |
+| `common_links` | `from`, `to` | Entities shared by two entities' neighborhoods — "what do X and Y both connect to" — as an adjacency set intersection (no neighborhood dumps). Returns `]}` plus the edges touching both sides. `direction` `"any"` (default, edge touches both endpoints) / `"directed"` (outgoing from each entity only); `edge_types` whitelist; `limit` caps shared neighbors (default 50) |
+| `graph_stats` | optional `entity` | Degree triage for larger graphs without dumping `get_entity_graph detail=with_graph`: per-entity in/out/total degree + edge counts by type. With `entity` (id or name fragment) returns that one node's breakdown; without it returns `top_by_degree` ranked across the scope plus overall counts. `direction="any"` folds in/out together; `edge_types` whitelist; `limit` caps the ranked list (default 20, max 100) |
 
 ### Ask and synthesis (the LLM-costly tool)
 
@@ -5878,6 +5890,8 @@ Rules: never call `ask` before Phase A; never call it twice without user approva
 | `architxt://workflow` | The required answer workflow: Phase A local gathering → Decision 1 → one targeted `ask` → Decision 2 → ask before deeper analysis |
 | `aql://grammar` | Compact reference for the Architxt Query Language used by `ask` |
 | `architxt://envelope` | UnifiedEnvelope schema — output shape of `ask` and mental models, and how evidence ids trace to source memories |
+| `architxt://mermaid` | Index of all per-diagram-type syntax resources |
+| `architxt://mermaid/<type>` | Full Mermaid syntax rules for one diagram type (e.g. `architxt://mermaid/sequence`, `architxt://mermaid/flowchart`) — the same fragment text the LLM is prompted with for `#diagram-type <type>` |
 
 ## Enums vs catalogs
 
@@ -5987,7 +6001,7 @@ Long payloads are trimmed by default to keep caller context small:
 
 ## Provenance and grounding
 
-Claims are traceable end-to-end: graph edges and ask envelopes carry evidence **memory ids** → `get_memory` / `resolve_memory_evidence` resolve them to documents and chunks → `get_chunk` returns the raw ingested text. The `ask` tool description instructs callers to cite provenance per claim (mental-model ext_id / evidence memory ids) and to fold model content forward into follow-up answers. The `architxt://envelope` resource documents the UnifiedEnvelope output shape.
+Claims are traceable end-to-end: graph edges and ask envelopes carry evidence **memory ids** → `get_memory` / `resolve_memory_evidence` resolve them to documents and chunks → `get_chunk` returns the raw ingested text. The `ask` tool description instructs callers to cite provenance per claim (mental-model ext_id / evidence memory ids) and to fold model content forward into follow-up answers. The `architxt://envelope` resource documents the UnifiedEnvelope output shape (including the full authoring rules for tables and diagrams). Diagram syntax rules are served per type via `architxt://mermaid` and `architxt://mermaid/<type>`.
 ---
 
 # Query your architecture, don’t hunt for it.
@@ -6291,13 +6305,17 @@ architxt lowers this barrier by shipping a domain-aware architecture pipeline ra
 URL: https://architxtlabs.com/monitoring
 # Monitoring
 
-The **Monitoring** page is the live operations view of your architxt instance. It shows whether the architxt server itself and every external service it depends on are healthy, which background daemons are running, how much work is queued, and a live trace of MCP tool calls made by connected agents.
+The **Monitoring** page is the live operations view of your architxt instance. It shows whether the architxt server itself and every external service it depends on are healthy, which background daemons are running, how much work is queued, and whether any Hindsight banks are consolidating.
 
 Open it from the sidebar (**Monitoring**). The page auto-refreshes every 10 seconds; click **Refresh** to update immediately. The header line shows how many services are healthy, when the page last refreshed, and the auto-refresh interval.
 
+:::info
+The **MCP Call Trace** page — the live record of tool calls made against architxt's MCP endpoint — and the **Settings** page are children of **Monitoring** in the sidebar.
+:::
+
 ## Status strip
 
-Four cards across the top summarize the server at a glance:
+Five cards across the top summarize the server at a glance:
 
 | Card | What it means |
 |---|---|
@@ -6305,6 +6323,9 @@ Four cards across the top summarize the server at a glance:
 | **Uptime** | How long the architxt server process has been running. |
 | **Documents processing** | Number of documents currently in extraction. |
 | **Pending operations** | Number of pending async MCP operations, with the MCP error count over the trace window as a sub-line. |
+| **Consolidating** | Number of Hindsight **consolidation jobs** currently pending or processing across all registered Hindsight servers, with a sub-line naming the affected banks as `server/bank` (up to three, then `…`). Shows `idle` when nothing is running. |
+
+The **Consolidating** card is probed live: architxt asks each registered Hindsight server for `type=consolidation` operations in `pending`/`processing` status on every bank (results are cached server-side for ~10 seconds so the 10-second page refresh doesn't flood the servers). It answers "is a bank busy consolidating?" at a glance — expand the sidebar's **Monitoring → MCP Call Trace** page for per-call detail, and the top-bar Hindsight indicator shows the same consolidation rows inline.
 
 ## Services
 
@@ -6333,7 +6354,7 @@ A daemon showing **disabled** simply means it is not running in this deployment 
 
 ## MCP call trace
 
-The **MCP call trace** table records tool calls made against architxt's MCP endpoint, newest first. It is the fastest way to see what connected agents are actually doing — and to debug a call that returned an error.
+The live **MCP call trace** has its own page now — open **Monitoring → MCP Call Trace** in the sidebar. That page records tool calls made against architxt's MCP endpoint, newest first. It is the fastest way to see what connected agents are actually doing — and to debug a call that returned an error.
 
 | Column | What it means |
 |---|---|
@@ -6365,8 +6386,8 @@ Click **Clear trace** (disabled when the trace is empty) to delete all recorded 
    Monitoring  ──►  services (Hindsight, docling-serve, Gotenberg, gitdiagram-serve)
       │
       ├──►  daemons (extract / Hindsight poll / graph sync)
-      ├──►  queues (documents processing, pending MCP operations)
-      └──►  MCP call trace  ◄──  agents calling the /mcp endpoint
+      ├──►  queues (documents processing, pending MCP operations, Hindsight consolidation)
+      └──►  MCP Call Trace  ◄──  agents calling the /mcp endpoint (child page)
 ```
 
 Server health is also checked per registered server on the [Servers](./getting-started/servers) page; the Monitoring page aggregates those checks together with everything else in one place.

@@ -12,6 +12,7 @@ const logger = createLogger('bank-settings-route');
 const router = Router();
 
 const EXTRACTION_MODES = ['concise', 'verbose', 'custom', 'verbatim', 'chunks'];
+const OBSERVATION_SCOPES = ['per_tag', 'combined', 'all_combinations', 'shared'];
 
 function validateSettingsBody(req, res, start) {
   const body = req.body;
@@ -28,6 +29,9 @@ function validateSettingsBody(req, res, start) {
   }
   if (typeof body.entities_allow_free_form !== 'boolean') {
     errors.push('entities_allow_free_form must be a boolean');
+  }
+  if (!OBSERVATION_SCOPES.includes(body.default_observation_scopes)) {
+    errors.push(`default_observation_scopes must be one of ${OBSERVATION_SCOPES.join(', ')}`);
   }
   if (!body.disposition || typeof body.disposition !== 'object') {
     errors.push('disposition must be an object');
@@ -58,6 +62,7 @@ function validateSettingsBody(req, res, start) {
     retain_extraction_mode: body.retain_extraction_mode,
     retain_chunk_size: body.retain_chunk_size,
     entities_allow_free_form: body.entities_allow_free_form,
+    default_observation_scopes: body.default_observation_scopes,
     disposition: {
       empathy: body.disposition.empathy,
       literalism: body.disposition.literalism,

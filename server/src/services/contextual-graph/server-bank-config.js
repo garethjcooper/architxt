@@ -1,5 +1,3 @@
-import { ROLE_TO_MODEL_TYPE, getRoleScopeMap } from '../../db/crud/template-roles.js';
-
 const VALID_UNITS = new Set(['m', 'h', 'd', 'w']);
 const UNIT_MINUTES = {
   m: 1,
@@ -10,37 +8,6 @@ const UNIT_MINUTES = {
 
 const MIN_INTERVAL_MINUTES = 1;
 const MAX_INTERVAL_MINUTES = UNIT_MINUTES.w * 52; // ~ 1 year
-
-/**
- * Cache of valid allowed_model_type values. Populated lazily from the
- * template_roles table. Keys are role IDs (e.g. sys_entity_summary); legacy
- * model-type slugs (entity-summary) are accepted by mapping through the
- * ROLE_TO_MODEL_TYPE table.
- */
-let cachedValidModelTypes = null;
-let cachedModelTypeToRole = null;
-
-function ensureModelTypeCache(db) {
-  if (cachedValidModelTypes) return { validTypes: cachedValidModelTypes, modelTypeToRole: cachedModelTypeToRole };
-  const scopeMap = getRoleScopeMap(db);
-  const modelTypeToRole = new Map();
-  for (const [role, modelType] of Object.entries(ROLE_TO_MODEL_TYPE)) {
-    modelTypeToRole.set(modelType, role);
-    modelTypeToRole.set(role, role);
-  }
-  for (const role of scopeMap.keys()) {
-    modelTypeToRole.set(role, role);
-  }
-  cachedValidModelTypes = new Set(modelTypeToRole.keys());
-  cachedModelTypeToRole = modelTypeToRole;
-  return { validTypes: cachedValidModelTypes, modelTypeToRole: cachedModelTypeToRole };
-}
-
-/** Clear the model-type cache, mainly useful for tests. */
-export function resetModelTypeCache() {
-  cachedValidModelTypes = null;
-  cachedModelTypeToRole = null;
-}
 
 /**
  * Default safe restrictions applied to any bank with mode === 'auto' that does
@@ -55,7 +22,7 @@ export const DEFAULT_AUTO_RESTRICTIONS = Object.freeze({
   }),
   deploy: Object.freeze({
     max_models_per_run: 50,
-    allowed_model_types: Object.freeze([]),
+    allowed_models: Object.freeze([]),
     include_node_ids: [],
     exclude_node_ids: [],
   }),
@@ -204,15 +171,15 @@ function validateRestriction(restriction, db) {
     if (n === null) return { valid: false, error: 'deploy.max_models_per_run must be a positive integer' };
     normalised.deploy.max_models_per_run = n;
   }
-  if (dep.allowed_model_types !== undefined) {
-    const types = parseStringArray(dep.allowed_model_types);
-    const { validTypes, modelTypeToRole } = ensureModelTypeCache(db);
-    for (const t of types) {
-      if (!validTypes.has(t)) {
-        return { valid: false, error: `deploy.allowed_model_types contains invalid type "${t}"` };
-      }
-    }
-    normalised.deploy.allowed_model_types = types.map((t) => modelTypeToRole.get(t) || t);
+  // allowed_models is a free-form list of mental-model ext_ids; entries are
+  // validated against existing models at deploy time, not at save time, so
+  // users can reference models they plan to create.
+  if (dep.allowed_models !== undefined) {
+    normalised.deploy.allowed_models = parseStringArray(dep.allowed_models);
+  }
+  // Legacy field name (role IDs / slugs) accepted for reads of old configs.
+  if (dep.allowed_model_types !== undefined && dep.allowed_models === undefined) {
+    normalised.deploy.allowed_models = parseStringArray(dep.allowed_model_types);
   }
   normalised.deploy.include_node_ids = parseStringArray(dep.include_node_ids);
   normalised.deploy.exclude_node_ids = parseStringArray(dep.exclude_node_ids);
@@ -259,6 +226,13 @@ export function resolveRestrictions(bank) {
   const user = bank?.restriction || {};
   const defaults = bank?.mode === 'auto' ? DEFAULT_AUTO_RESTRICTIONS : { import: {}, deploy: {} };
 
+  // Legacy field name (role IDs / slugs) accepted for reads of old configs.
+  const userDeploy = { ...user.deploy };
+  if (userDeploy.allowed_model_types !== undefined && userDeploy.allowed_models === undefined) {
+    userDeploy.allowed_models = userDeploy.allowed_model_types;
+    delete userDeploy.allowed_model_types;
+  }
+
   return {
     import: {
       ...defaults.import,
@@ -266,7 +240,7 @@ export function resolveRestrictions(bank) {
     },
     deploy: {
       ...defaults.deploy,
-      ...user.deploy,
+      ...userDeploy,
     },
   };
 }

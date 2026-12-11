@@ -285,7 +285,7 @@ export const config = {
     max_consecutive_newlines: getInt('ARCHITXT_DENOISE_MAX_NEWLINES', 3)
   },
   // Contextual graph feature flags (legacy; retained for API compatibility but no longer used).
-  // patchRoles: removed; use allowed_model_types on the Hindsight bank instead.
+  // patchRoles: removed; use allowed_models (mental-model ext_ids) on the bank restriction instead.
   contextualGraph: {
     // Sync daemon auto-starts contextual-graph sync jobs for managed banks.
     // Background refresh poll removed: the sync daemon is now the only scheduled contextual-graph refresh path.

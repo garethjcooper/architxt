@@ -6,7 +6,7 @@ sidebar_position: 3
 
 The **Servers** page is where you register and manage the Hindsight servers that architxt connects to. Before you can sync documents, build contextual graphs, or run Reflect queries, you need at least one healthy Hindsight server configured in architxt.
 
-This page describes how to add a server, check its health, and open the bank-level contextual-graph settings.
+This page describes how to add a server, check its health, and where bank-level contextual-graph settings live.
 
 ## Searching servers
 
@@ -21,7 +21,6 @@ The page lists every Hindsight server you have registered. Each row shows:
 | **Server ID** | The internal architxt id for this server record. |
 | **Name** | A friendly label you assign when registering the server. |
 | **Base URL** | The Hindsight API endpoint, e.g. `http://localhost:8888`. |
-| **Graph Banks** | Which banks on this server are enabled for contextual-graph management, and whether each is in **Manual** (`M`) or **Auto** (`A`) mode. |
 | **Health** | The result of the last health check, either **OK** or **Error**. |
 
 ## Registering a server
@@ -39,12 +38,7 @@ Click **Health** on a single row to check just that server, or select several se
 
 ## Configuring graph banks
 
-Each server row has a **Banks** button. Clicking it opens the **Graph Banks** dialog, where you decide:
-
-- Which banks on this server are managed by architxt.
-- Whether each bank syncs manually or on a schedule.
-- Import and deploy limits that cap how much graph data and how many mental models are created.
-- Destructive clean/clear actions for resetting a bank's graph, views, or mental models.
+Bank-level contextual-graph settings (enable/disable, sync mode, import/deploy limits, clean/clear actions) are managed per bank from the **Context Graph** page — select the server and bank, then use the pencil/trash icons on the bank selector row.
 
 See [Bank graph settings](../context-patches/bank-graph-settings) for the full reference.
 
@@ -55,7 +49,7 @@ Select one or more servers and click the **Delete** toolbar button. Deleting a s
 ## Where servers fit into architxt
 
 ```text
-   Servers  ──►  Graph Banks dialog  ──►  Context Graph / Workspace
+   Servers  ──►  Hindsight Sync / Context Graph / Workspace
       │                                          │
       └──────────►  Hindsight Sync  ─────────────┘
 ```
@@ -64,4 +58,4 @@ Servers are the top-level data source. Everything that touches a Hindsight bank 
 
 ## Summary
 
-Register Hindsight servers on the **Servers** page, check their health, and use the **Banks** button to configure which banks architxt should manage as contextual graphs. With a healthy server and at least one enabled bank, you can move on to Hindsight Sync, Context Graph, or the Workspace.
+Register Hindsight servers on the **Servers** page and check their health. Bank-level contextual-graph settings are configured from the Context Graph page, not from this page. With a healthy server and at least one enabled bank, you can move on to Hindsight Sync, Context Graph, or the Workspace.

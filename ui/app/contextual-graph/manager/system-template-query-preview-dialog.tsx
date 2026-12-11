@@ -23,7 +23,7 @@ export function SystemTemplateQueryPreviewDialog({
   loading,
 }: SystemTemplateQueryPreviewDialogProps) {
   const extId = refItem?.ext_id || '-';
-  const role = refItem?.role || '-';
+  const modelExtId = refItem?.model_ext_id || extId;
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
@@ -37,8 +37,8 @@ export function SystemTemplateQueryPreviewDialog({
 
         <div className="px-6 py-2 text-xs text-foreground-subtle space-y-1">
           <div>
-            <span className="text-foreground-subtle">Role:</span>{' '}
-            <span className="font-mono text-foreground-faint">{role}</span>
+            <span className="text-foreground-subtle">Model:</span>{' '}
+            <span className="font-mono text-foreground-faint">{modelExtId}</span>
           </div>
           <div>
             <span className="text-foreground-subtle">External ID:</span>{' '}
