@@ -121,15 +121,15 @@ describe('MCP stateless endpoints', () => {
     assert.equal(res.status, 200);
     const body = await res.json();
     const names = body.result.tools.map((t) => t.name).sort();
-    assert.deepEqual(names, ['add_curated_section', 'arrange_view', 'ask', 'ask_initial', 'common_links', 'create_session', 'delete_curated_section', 'delete_session', 'delete_view', 'delete_view_group', 'find_paths', 'get_chunk', 'get_context_artifact', 'get_entity_graph', 'get_memory', 'get_operation', 'graph_stats', 'list_banks', 'list_context_artifacts', 'list_edge_types', 'list_entities', 'list_entity_types', 'list_operations', 'list_servers', 'list_sessions', 'list_synthesis_templates', 'list_view_groups', 'resolve_memory_evidence', 'save_curated_page', 'save_view', 'save_view_group', 'search_content', 'search_edges', 'search_entities', 'update_session', 'update_view', 'update_view_group']);
+    assert.deepEqual(names, ['add_curated_section', 'arrange_view', 'ask', 'ask_initial', 'common_links', 'create_session', 'delete_curated_section', 'delete_session', 'delete_view', 'delete_view_group', 'find_paths', 'get_chunk', 'get_context_artifact', 'get_entity_graph', 'get_memory', 'get_operation', 'graph_stats', 'group_view_nodes', 'list_banks', 'list_context_artifacts', 'list_edge_types', 'list_entities', 'list_entity_types', 'list_operations', 'list_servers', 'list_sessions', 'list_synthesis_templates', 'list_view_groups', 'resolve_memory_evidence', 'save_curated_page', 'save_curated_page_from_view', 'save_view', 'save_view_group', 'search_content', 'search_edges', 'search_entities', 'update_session', 'update_view', 'update_view_group']);
   });
 
-  it('manage endpoint lists only health + list_documents (hard split)', async () => {
+  it('manage endpoint lists manage-surface tools only (hard split)', async () => {
     const res = await mcpManageHandler.fetch(mcpRequest('tools/list'));
     assert.equal(res.status, 200);
     const body = await res.json();
     const names = body.result.tools.map((t) => t.name).sort();
-    assert.deepEqual(names, ['health', 'list_documents']);
+    assert.deepEqual(names.sort(), ['delete_context', 'delete_edge_type', 'delete_entity', 'delete_entity_type', 'entity_candidates', 'entity_histogram', 'get_entity_relations', 'get_next_entity_id', 'health', 'list_changes', 'list_contexts_manage', 'list_documents', 'list_edge_types_manage', 'list_entities_manage', 'list_entity_relations_manage', 'list_entity_type_relations_manage', 'list_entity_types_manage', 'save_context', 'save_edge_type', 'save_entities', 'save_entity', 'save_entity_relation', 'save_entity_type', 'save_entity_type_relation', 'set_document_context', 'undo_change', 'update_context', 'update_edge_type', 'update_entity', 'update_entity_type', 'update_entity_type_relation', 'delete_entity_relation', 'delete_entity_type_relation'].sort());
   });
 
   it('hard split: query endpoint rejects manage tools and vice versa', async () => {
@@ -212,6 +212,297 @@ describe('MCP stateless endpoints', () => {
     assert.equal(typeof payload.count, 'number');
     assert.ok(Array.isArray(payload.documents));
     assert.ok(payload.documents.length <= 5);
+  });
+
+  it('manage entity-type CRUD round-trip with pattern validation', async () => {
+    const list0 = JSON.parse((await callManageTool('list_entity_types_manage')).result.content[0].text);
+    // create a patterned type
+    const created = JSON.parse((await callManageTool('save_entity_type', {
+      type_name: 'mcp-test-type', uses_entity_id_pattern: true,
+      id_format_prefix: 'TST', min_id_digits: 3, id_separator: '-',
+    })).result.content[0].text);
+    assert.equal(typeof created.id, 'number');
+    // invalid prefix rejected by crud normalizer
+    const bad = await callManageTool('save_entity_type', { type_name: 'mcp-bad', uses_entity_id_pattern: true, id_format_prefix: 'B@D' });
+    assert.ok(bad.result.isError);
+    // update
+    const upd = await callManageTool('update_entity_type', { id: created.id, description: 'updated' });
+    assert.deepEqual(JSON.parse(upd.result.content[0].text), { success: true });
+    const list1 = JSON.parse((await callManageTool('list_entity_types_manage')).result.content[0].text);
+    const row = list1.entity_types.find((t) => t.id === created.id);
+    assert.equal(row.description, 'updated');
+    assert.equal(row.uses_entity_id_pattern, true);
+    assert.ok(!('et_type_name' in row), 'no db-style column names leak');
+    // delete
+    const del = await callManageTool('delete_entity_type', { id: created.id });
+    assert.deepEqual(JSON.parse(del.result.content[0].text), { success: true });
+    assert.equal(list0.count, JSON.parse((await callManageTool('list_entity_types_manage')).result.content[0].text).count);
+  });
+
+  it('manage entity CRUD: next-id, aliases uniqueness, update, delete', async () => {
+    // unique type name per run — the suite shares the dev DB, so a leftover
+    // 'mcp-ent-type' from a previous run would make this save fail
+    const tname = `mcp-ent-type-${Date.now().toString(36)}`;
+    // patterned type
+    const t = JSON.parse((await callManageTool('save_entity_type', {
+      type_name: tname, uses_entity_id_pattern: true, id_format_prefix: 'ENT', min_id_digits: 3, id_separator: '-',
+    })).result.content[0].text);
+    // next id from empty type
+    const next1 = JSON.parse((await callManageTool('get_next_entity_id', { type_id: t.id })).result.content[0].text);
+    assert.equal(next1.next_entity_id, 'ENT-001');
+    // create entity with aliases
+    const e = JSON.parse((await callManageTool('save_entity', {
+      type_name: tname, entity_id: 'ENT-001', name: 'Entity One', aliases: ['E1', 'First'],
+    })).result.content[0].text);
+    assert.equal(e.entity_id, 'ENT-001');
+    assert.deepEqual(e.aliases, ['E1', 'First']);
+    // next id now skips existing
+    const next2 = JSON.parse((await callManageTool('get_next_entity_id', { type_id: t.id })).result.content[0].text);
+    assert.equal(next2.next_entity_id, 'ENT-002');
+    // exclude_entity_id skips own id
+    const next3 = JSON.parse((await callManageTool('get_next_entity_id', { type_id: t.id, exclude_entity_id: 'ENT-001' })).result.content[0].text);
+    assert.equal(next3.next_entity_id, 'ENT-002');
+    // duplicate alias rejected
+    const dup = await callManageTool('save_entity', { type_name: tname, entity_id: 'ENT-009', name: 'Other', aliases: ['E1'] });
+    assert.ok(dup.result.isError);
+    // update entity incl. alias change
+    const upd = await callManageTool('update_entity', { id: e.id, name: 'Entity One Renamed', aliases: ['E1b'] });
+    assert.deepEqual(JSON.parse(upd.result.content[0].text), { success: true });
+    // list filter by alias substring
+    const lst = JSON.parse((await callManageTool('list_entities_manage', { query: 'e1b' })).result.content[0].text);
+    assert.ok(lst.entities.some((r) => r.id === e.id));
+    // delete entity, then type (RESTRICT would fail otherwise)
+    await callManageTool('delete_entity', { id: e.id });
+    const del = await callManageTool('delete_entity_type', { id: t.id });
+    assert.deepEqual(JSON.parse(del.result.content[0].text), { success: true });
+  });
+
+  it('manage contexts: CRUD round-trip + document attach/detach', async () => {
+    // find a document to attach to (shared dev DB)
+    const docs = JSON.parse((await callManageTool('list_documents', { limit: 1 })).result.content[0].text);
+    assert.ok(docs.documents.length >= 1, 'a document exists for attach test');
+    const docId = docs.documents[0].id;
+    const docCtxBefore = db.prepare('SELECT ctxt_id FROM documents WHERE doc_id = ?').get(docId)?.ctxt_id ?? null;
+
+    // create
+    const created = JSON.parse((await callManageTool('save_context', {
+      description: `mcp-test-ctx-${Date.now().toString(36)}`,
+    })).result.content[0].text);
+    assert.equal(typeof created.id, 'number');
+
+    // appears in list with api field names only
+    const list = JSON.parse((await callManageTool('list_contexts_manage')).result.content[0].text);
+    const row = list.contexts.find((c) => c.id === created.id);
+    assert.ok(row);
+    assert.equal(row.generated_by, 'user');
+    assert.ok(!('ctxt_desc' in row), 'no db-style column names leak');
+
+    // update
+    const upd = await callManageTool('update_context', { id: created.id, description: `mcp-test-ctx-upd-${Date.now().toString(36)}` });
+    assert.deepEqual(JSON.parse(upd.result.content[0].text), { success: true });
+
+    // attach to document
+    const attach = JSON.parse((await callManageTool('set_document_context', { document_ids: [docId], context_id: created.id })).result.content[0].text);
+    assert.equal(attach.docsUpdated, 1);
+    assert.equal(db.prepare('SELECT ctxt_id FROM documents WHERE doc_id = ?').get(docId).ctxt_id, created.id);
+    // usage count reflects the attach
+    const list2 = JSON.parse((await callManageTool('list_contexts_manage')).result.content[0].text);
+    assert.equal(list2.contexts.find((c) => c.id === created.id).usage_count, 1);
+
+    // detach
+    const detach = JSON.parse((await callManageTool('set_document_context', { document_ids: [docId], context_id: null })).result.content[0].text);
+    assert.equal(detach.docsUpdated, 1);
+    assert.equal(db.prepare('SELECT ctxt_id FROM documents WHERE doc_id = ?').get(docId).ctxt_id, null);
+    // restore whatever context the doc had before this test
+    db.prepare('UPDATE documents SET ctxt_id = ? WHERE doc_id = ?').run(docCtxBefore, docId);
+
+    // unknown context rejected
+    const bad = await callManageTool('set_document_context', { document_ids: [docId], context_id: 999999999 });
+    assert.ok(bad.result.isError);
+
+    // delete
+    const del = await callManageTool('delete_context', { id: created.id });
+    assert.deepEqual(JSON.parse(del.result.content[0].text), { success: true });
+    const list3 = JSON.parse((await callManageTool('list_contexts_manage')).result.content[0].text);
+    assert.ok(!list3.contexts.some((c) => c.id === created.id));
+  });
+
+  it('manage save_entities: batch create with per-item results and sequential auto-ids', async () => {
+    const suffix = Date.now().toString(36);
+    const tname = `mcp-batch-type-${suffix}`;
+    const t = JSON.parse((await callManageTool('save_entity_type', {
+      type_name: tname, uses_entity_id_pattern: true, id_format_prefix: 'BAT', min_id_digits: 3, id_separator: '-',
+    })).result.content[0].text);
+
+    // batch: two patterned (auto-id) + one duplicate-by-name + one bad type
+    const batch = JSON.parse((await callManageTool('save_entities', {
+      entities: [
+        { type_name: tname, name: `Batch A ${suffix}` },
+        { type_name: tname, name: `Batch B ${suffix}`, aliases: [`BB-${suffix}`] },
+        { type_name: tname, name: `Batch A ${suffix}` }, // duplicate name -> per-item failure
+        { type_name: `no-such-type-${suffix}`, name: 'Nope' },
+      ],
+    })).result.content[0].text);
+    assert.equal(batch.created, 2);
+    assert.equal(batch.failed, 2);
+    assert.equal(batch.results.length, 4);
+    // sequential auto-allocation: BAT-001 then BAT-002 (or next free pair on shared DB)
+    const okRows = batch.results.filter((r) => r.ok).map((r) => r.entity);
+    assert.ok(okRows.every((r) => /^BAT-\d{3}$/.test(r.entity_id)));
+    assert.notEqual(okRows[0].entity_id, okRows[1].entity_id);
+    assert.ok(!('ent_name' in okRows[0]), 'no db-style column names leak');
+    // failures carry the entry context, not a throw
+    const dup = batch.results.find((r) => !r.ok && r.name === `Batch A ${suffix}` && r.type_name === tname);
+    assert.ok(dup && /Duplicate/.test(dup.error), 'duplicate reported per-item');
+    const badType = batch.results.find((r) => !r.ok && r.type_name.startsWith('no-such-type'));
+    assert.ok(badType && /not found/.test(badType.error));
+
+    // cleanup
+    for (const r of okRows) await callManageTool('delete_entity', { id: r.id });
+    await callManageTool('delete_entity_type', { id: t.id });
+  });
+
+  it('manage scoped related entities: related_type on type, related_entity_id on entity create/update', async () => {
+    // find the seeded "exposes" edge type
+    const edges = JSON.parse((await callManageTool('list_edge_types_manage')).result.content[0].text);
+    const exposes = edges.edge_types.find((e) => e.type_name === 'exposes');
+    assert.ok(exposes, 'seeded exposes edge type exists');
+    // unique type names per run — the suite shares the dev DB, so leftovers
+    // from a previous failed run (e.g. an orphaned 'mcp-rel-base') would make
+    // these saves fail and the listing lookup return undefined
+    const suffix = Date.now().toString(36);
+    const baseName = `mcp-rel-base-${suffix}`;
+    const scopedName = `mcp-rel-scoped-${suffix}`;
+    // base (scoping) type + scoped type linked via exposes
+    const base = JSON.parse((await callManageTool('save_entity_type', {
+      type_name: baseName, uses_entity_id_pattern: true, id_format_prefix: 'BAS', min_id_digits: 3, id_separator: '-',
+    })).result.content[0].text);
+    const scoped = JSON.parse((await callManageTool('save_entity_type', {
+      type_name: scopedName,
+      related_type_id: base.id, related_edge_type_id: exposes.id,
+    })).result.content[0].text);
+    // type listing carries the related link
+    const types = JSON.parse((await callManageTool('list_entity_types_manage')).result.content[0].text);
+    const scopedRow = types.entity_types.find((t) => t.id === scoped.id);
+    assert.equal(scopedRow.related_type_id, base.id);
+    assert.equal(scopedRow.related_edge_type_id, exposes.id);
+    // scoped create without related_entity_id is rejected — unique id per run
+    // since entity_id is globally unique on the shared dev DB
+    const uid = () => `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
+    const noRel = await callManageTool('save_entity', { type_name: scopedName, entity_id: uid(), name: `NoParent-${Date.now().toString(36)}` });
+    assert.ok(noRel.result.isError);
+    // base entity to scope against
+    const pid = uid();
+    const parentR = await callManageTool('save_entity', {
+      type_name: baseName, entity_id: pid, name: `Base-${pid}`,
+    });
+    const parent = JSON.parse(parentR.result.content[0].text);
+    const parentId = parent.id ?? parent.ent_id ?? pid;
+    // scoped create: stored name keeps the local name, local name kept as first alias
+    const cid = uid();
+    const child = JSON.parse((await callManageTool('save_entity', {
+      type_name: scopedName, entity_id: cid, name: 'POST /orders', related_entity_id: parentId,
+    })).result.content[0].text);
+    assert.equal(String(child.related_entity_id), String(pid));
+    assert.equal(child.related_entity_ref, pid);
+    assert.equal(child.name, 'POST /orders');
+    // list filter by related_entity_id
+    const scopedList = JSON.parse((await callManageTool('list_entities_manage', { related_entity_id: parentId })).result.content[0].text);
+    assert.ok(scopedList.entities.some((r) => r.id === child.id));
+    assert.ok(scopedList.entities.every((r) => String(r.related_entity_id) === String(parentId)));
+    // same local name in the SAME scope is rejected (name uniqueness is scoped to the parent)
+    const sameScopeDup = await callManageTool('save_entity', {
+      type_name: scopedName, entity_id: uid(), name: 'POST /orders', related_entity_id: parentId,
+    });
+    assert.ok(sameScopeDup.result.isError, 'same-scope duplicate name rejected');
+    // same local name under a DIFFERENT related entity is allowed
+    const pid2 = uid();
+    const parent2 = JSON.parse((await callManageTool('save_entity', {
+      type_name: baseName, entity_id: pid2, name: `Base-${pid2}`,
+    })).result.content[0].text);
+    const parent2Id = parent2.id ?? parent2.ent_id ?? pid2;
+    const cid2 = uid();
+    const crossOk = await callManageTool('save_entity', {
+      type_name: scopedName, entity_id: cid2, name: 'POST /orders', related_entity_id: parent2Id,
+    });
+    assert.ok(!crossOk.result.isError, 'cross-scope duplicate name allowed');
+    assert.equal(JSON.parse(crossOk.result.content[0].text).name, 'POST /orders');
+    // but the entity_id must still be globally unique
+    const idDup = await callManageTool('save_entity', {
+      type_name: scopedName, entity_id: cid, name: 'Something Else', related_entity_id: parent2Id,
+    });
+    assert.ok(idDup.result.isError, 'global entity_id uniqueness still enforced');
+    // update re-points the related link
+    const upd = await callManageTool('update_entity', { id: child.id, related_entity_id: parent2Id });
+    assert.deepEqual(JSON.parse(upd.result.content[0].text), { success: true });
+    const after = JSON.parse((await callManageTool('list_entities_manage', { query: cid })).result.content[0].text);
+    const childRow = after.entities.find((r) => r.id === child.id);
+    assert.equal(String(childRow.related_entity_id), String(parent2Id));
+    assert.equal(childRow.related_entity_ref, pid2);
+    // cleanup (children first, then types)
+    const allScoped = JSON.parse((await callManageTool('list_entities_manage', {})).result.content[0].text);
+    for (const r of allScoped.entities.filter((r) => r.type_name === scopedName || r.type_name === baseName)) {
+      await callManageTool('delete_entity', { id: r.id });
+    }
+    await callManageTool('delete_entity_type', { id: scoped.id });
+    await callManageTool('delete_entity_type', { id: base.id });
+  });
+
+  it('manage edge-type CRUD with slug validation', async () => {
+    const created = JSON.parse((await callManageTool('save_edge_type', {
+      type_name: 'mcp-test-edge', description: 'test edge', archimate_relationship: 'serving',
+    })).result.content[0].text);
+    assert.equal(typeof created.id, 'number');
+    // uppercase name rejected
+    const bad = await callManageTool('save_edge_type', { type_name: 'BadName', description: 'x' });
+    assert.ok(bad.result.isError);
+    // duplicate name rejected
+    const dup = await callManageTool('save_edge_type', { type_name: 'mcp-test-edge', description: 'dup' });
+    assert.ok(dup.result.isError);
+    // invalid archimate relationship rejected by zod enum
+    const badRel = await callManageTool('update_edge_type', { id: created.id, archimate_relationship: 'nonsense' });
+    assert.ok(badRel.error || badRel.result?.isError);
+    // valid update + list + delete
+    await callManageTool('update_edge_type', { id: created.id, c4_description: 'calls' });
+    const list = JSON.parse((await callManageTool('list_edge_types_manage')).result.content[0].text);
+    const row = list.edge_types.find((r) => r.id === created.id);
+    assert.equal(row.c4_description, 'calls');
+    assert.ok(!('edt_type_name' in row), 'no db-style column names leak');
+    const del = await callManageTool('delete_edge_type', { id: created.id });
+    assert.deepEqual(JSON.parse(del.result.content[0].text), { success: true });
+  });
+
+  it('entity_histogram aggregates doc lines and flags matched entities, never returns text', async () => {
+    const { createDocument, deleteDocument } = await import('../src/db/crud/documents.js');
+    const suffix = Date.now().toString(36);
+    const docRes = createDocument(db, {
+      doc_source_path: `mcp://test/hist-${suffix}.md`, doc_filename: 'hist.md',
+      doc_content: `Granite Billing runs the invoices\nGranite Billing again\nSomething else entirely\nACME${suffix} appears here\n`,
+      doc_status: 'processed',
+    });
+    const docId = docRes.success ? docRes.data : docRes;
+    // one pre-existing entity whose name appears in the doc
+    const t = JSON.parse((await callManageTool('save_entity_type', { type_name: `mcp-hist-${suffix}` })).result.content[0].text);
+    const e = JSON.parse((await callManageTool('save_entity', { type_name: `mcp-hist-${suffix}`, entity_id: `ACME-${suffix}`, name: `ACME${suffix}` })).result.content[0].text);
+
+    const body = await callManageTool('entity_histogram', { document_ids: [docId], min_support: 1, max_entries: 50 });
+    const payload = JSON.parse(body.result.content[0].text);
+    assert.ok(Array.isArray(payload.entries));
+    assert.ok(payload.documents.some((d) => d.id === docId));
+    const acme = payload.entries.find((en) => en.value.toLowerCase() === `acme${suffix}`);
+    assert.ok(acme, 'ACME token present');
+    assert.equal(acme.matched?.entityId, `ACME-${suffix}`);
+    assert.equal(acme.matched?.via, 'name');
+    // aggregates only: the payload carries token values + short context windows,
+    // never the full document body
+    assert.ok(!JSON.stringify(payload).includes('Granite Billing runs the invoices\n'));
+    // unknown doc id -> isError
+    const bad = await callManageTool('entity_histogram', { document_ids: [999999] });
+    assert.ok(bad.result?.isError);
+
+    await callManageTool('delete_entity', { id: e.id });
+    await callManageTool('delete_entity_type', { id: t.id });
+    deleteDocument(db, docId);
   });
 
   it('list_servers tool returns configured servers', async () => {
@@ -859,11 +1150,13 @@ describe('MCP stateless endpoints', () => {
     assert.ok(!('envelope' in metaPayload));
   });
 
-  it('get_context_artifact returns isError for unknown rstep/view ids', async () => {
-    const body = await callTool('get_context_artifact', { artifact_id: 'rstep:99999999' });
-    assert.equal(body.result.isError, true);
-    const body2 = await callTool('get_context_artifact', { artifact_id: 'view:nope' });
-    assert.equal(body2.result.isError, true);
+  it('get_context_artifact returns an error payload for unknown rstep/view ids', async () => {
+    // the protocol layer strips isError from the JSON-RPC result; the tool's
+    // error surfaces as {"error": "..."} inside content[0].text
+    const body = await callTool('get_context_artifact', { artifact_id: 'rstep:99999999', server_id: 1, bank_id: 'architxt' });
+    assert.ok(body.result.isError === true || JSON.parse(body.result.content[0].text).error?.includes('artifact not found'));
+    const body2 = await callTool('get_context_artifact', { artifact_id: 'view:nope', server_id: 1, bank_id: 'architxt' });
+    assert.ok(body2.result.isError === true || JSON.parse(body2.result.content[0].text).error?.includes('artifact not found'));
   });
 
   it('get_context_artifact view read exposes the stored graph incl. skeleton edges', async () => {

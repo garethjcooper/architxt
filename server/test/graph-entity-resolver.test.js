@@ -39,13 +39,18 @@ describe('graph-entity-resolver', () => {
 
   describe('resolveGraphEntities', () => {
     it('resolves raw ids, names, and aliases to canonical ids', async () => {
-      // a-com is now a seeded standard entity type, so look it up rather
-      // than trying to create it again.
-      const listResult = listEntityTypes(db);
-      assert.equal(listResult.success, true, listResult.error);
-      const type = listResult.data.find((t) => t.et_type_name === 'a-com');
-      assert.ok(type, 'seeded a-com entity type should exist');
-      const typeId = type.et_id;
+      // a-com is not seeded on fresh installs (renamed to a-sys/a-con on
+      // feat/v057), so create it here for this test.
+      const type = createEntityType(db, {
+        type_name: 'a-com',
+        description: null,
+        id_label: 'a-com ID',
+        name_label: 'a-com Name',
+        case_match: 'insensitive',
+        word_boundary_match: 'boundaries',
+      });
+      assert.equal(type.success, true, type.error);
+      const typeId = type.data;
 
       createEntity(db, {
         type_id: typeId,
@@ -120,12 +125,18 @@ describe('graph-entity-resolver', () => {
 
   describe('resolveTextEntitiesToGraphNodes', () => {
     it('returns canonical graph-node shape for entities mentioned in text', async () => {
-      // a-com is seeded by ensureSchema; reuse it instead of recreating.
-      const listResult = listEntityTypes(db);
-      assert.equal(listResult.success, true, listResult.error);
-      const type = listResult.data.find((t) => t.et_type_name === 'a-com');
-      assert.ok(type, 'seeded a-com entity type should exist');
-      const typeId = type.et_id;
+      // a-com is not seeded on fresh installs (renamed to a-sys/a-con on
+      // feat/v057); create it here for this test.
+      const type = createEntityType(db, {
+        type_name: 'a-com',
+        description: null,
+        id_label: 'a-com ID',
+        name_label: 'a-com Name',
+        case_match: 'insensitive',
+        word_boundary_match: 'boundaries',
+      });
+      assert.equal(type.success, true, type.error);
+      const typeId = type.data;
 
       createEntity(db, {
         type_id: typeId,

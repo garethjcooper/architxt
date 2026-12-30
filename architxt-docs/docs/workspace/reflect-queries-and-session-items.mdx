@@ -31,9 +31,14 @@ Click the **Options** switch to show the Reflect-specific options. The defaults 
 |---|---|---|
 | **Fact types** | `world`, `observation` | Restricts the kinds of facts Reflect can draw on. |
 | **Budget** | `high` | How much retrieval and generation effort to spend. Options are `low`, `mid`, `high`. |
+| **Tags match** | `any` | How the tag filter (below) is matched: **Any** / **All** (a fact with any/all of the tags), the strict variants, or **Exact** (the exact tag set). Shown under Budget in the options. |
 | **Max tokens** | `4096` | Maximum length of the generated response. |
 | **Include source facts** | Off | When on, the response includes the source facts used to generate it. |
 | **Exclude mental models** | Off | When on, Reflect ignores plain and derived mental models attached to entities. |
+
+### Tag filter
+
+Next to the query bar, the **Tags** button opens a picker that filters Reflect results to facts carrying the selected tags. It offers **plain tags alongside taxonomy children and scopes** (all shown as colour-coded pills). The chosen tags and match mode apply to the query; the selection is session-scoped — navigating away clears it.
 
 ### Submitting and status
 

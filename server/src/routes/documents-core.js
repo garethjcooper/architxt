@@ -8,12 +8,12 @@ import { config } from '../config.js';
 import { db } from '../db/connection.js';
 import { createLogger } from '../utils/logger.js';
 import { isNullish } from '../utils/db-helpers.js';
+import { systemContextForSourceType } from '../services/trace/system-context.js';
 import {
   writeToStorage,
   removeStorageById
 } from '../utils/file-helpers.js';
 import {
-  handleGetById,
   handleCrudResult,
   validateId,
   sendResponse,
@@ -28,13 +28,16 @@ import {
   updateDocument,
   batchUpdateDocumentContext,
   batchUpdateDocumentConfig,
-  getDocumentProcessing
+  getDocumentProcessing,
+  effectiveDocSourceType
 } from '../db/crud/documents.js';
 import {
   batchUpdateDocumentTags
 } from '../db/crud/document-tags.js';
 import { batchUpdateDocumentMetadata } from '../db/crud/document-metadata.js';
 import { applySystemSourceTag } from '../utils/system-tags.js';
+import { stmt } from '../cache.js';
+import { validateTagChangeForDocument } from '../utils/taxonomy-guard.js';
 
 // Note: batchUpdateDocumentMetadata is in document-metadata.js
 
@@ -59,7 +62,7 @@ function parseProcessingOptions(raw) {
 
 /**
  * Permissive repo reference check — accepts any URI (scheme://…) or a bare
- * local path. gitdiagram-serve is the authority on whether it resolves.
+ * local path. architxt-repo is the authority on whether it resolves.
  */
 function isRepoRef(value) {
   const v = String(value || '').trim();
@@ -71,7 +74,7 @@ function isRepoRef(value) {
 }
 
 // DB → API name transform (content omitted for list — use GET /documents/:id for content)
-const toApiDocument = (dbRow) => ({
+const toApiDocument = (dbRow, req) => ({
   id: dbRow.doc_id,
   ext_id: dbRow.doc_ext_id,
   content: dbRow.doc_content,
@@ -93,6 +96,10 @@ const toApiDocument = (dbRow) => ({
   generated_by: dbRow.doc_generated_by,
   context_id: dbRow.ctxt_id,
   context: dbRow.doc_context || null,
+  // The immutable system context row (trace/repository docs) — separate from
+  // the compiled `context` above, which already has the system text prepended.
+  system_context_id: dbRow.doc_system_ctxt_id ?? null,
+  system_context: dbRow.doc_system_context || null,
   processing_history: dbRow.doc_processing_history,
   processing_progress: dbRow.doc_processing_progress,
   processing_options: dbRow.doc_processing_options || {},
@@ -101,7 +108,9 @@ const toApiDocument = (dbRow) => ({
   content_length_k: dbRow.doc_content_length_k || null,
   has_entities: dbRow.doc_has_entities === 1,
   timestamp: dbRow.doc_timestamp || null,
-  source_type: dbRow.doc_source_type || 'document',
+  source_type: req
+    ? effectiveDocSourceType(getDb(req), dbRow.doc_id, dbRow.doc_source_type)
+    : (dbRow.doc_source_type || 'document'),
   created_at: dbRow.doc_created_at,
   updated_at: dbRow.doc_updated_at
 });
@@ -158,7 +167,7 @@ router.get('/', async (req, res) => {
     result,
     notFoundError: null,
     successStatus: 200,
-    successData: result.success ? result.data.map(toApiDocument) : null,
+    successData: result.success ? result.data.map((d) => toApiDocument(d, req)) : null,
     logger,
     method: 'GET',
     path: '/documents',
@@ -465,14 +474,24 @@ router.get('/:id/images/:imageId', async (req, res) => {
   sendResponse({ res, status: 404, error: 'Image not found', code: 'IMAGE_NOT_FOUND', logger, method: 'GET', path: routePath, duration: Date.now() - start });
 });
 
-router.get('/:id', handleGetById({
-  db,
-  crudFn: getDocument,
-  resourceName: 'document',
-  logger,
-  basePath: '/documents',
-  transform: toApiDocument
-}));
+router.get('/:id', async (req, res) => {
+  const start = Date.now();
+  const path = `/documents/${req.params.id}`;
+  const idCheck = validateId({ req, res, paramName: 'id', logger, path: '/documents', start });
+  if (!idCheck.valid) return;
+  const result = await getDocument(getDb(req), idCheck.id);
+  handleCrudResult({
+    res,
+    result,
+    notFoundError: 'Document not found',
+    successStatus: 200,
+    successData: result.success && result.data ? toApiDocument(result.data, req) : result.data,
+    logger,
+    method: 'GET',
+    path,
+    start
+  });
+});
 
 /**
  * @openapi
@@ -569,10 +588,54 @@ router.post('/', uploadMiddleware, async (req, res) => {
       ? { ...parsedOptions, repo_uri: repo_uri.trim() }
       : parsedOptions;
 
+  // ── Resolve tags_to_add once — used for source-type derivation, the
+  // system-tag guard, and the actual tag application below ──────────────
+  // Accepts a JSON array ("[1,2]") or comma-separated ids ("1,2").
+  const parseTagIds = (raw) => {
+    if (typeof raw !== 'string' || raw.trim() === '') return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.map((n) => parseInt(n, 10)).filter((n) => !Number.isNaN(n)) : [];
+    } catch {
+      return raw.split(',').map((s) => parseInt(s.trim(), 10)).filter((n) => !Number.isNaN(n));
+    }
+  };
+  const tagIdsForCreate = parseTagIds(req.body.tags_to_add);
+  // The UI always sends an explicit (possibly empty) JSON array; raw field
+  // presence is the "client manages tags" signal for the system-tag guard.
+  const clientManagesTags = typeof req.body.tags_to_add === 'string' && req.body.tags_to_add.trim() !== '';
+
+  // ── Resolve effective source type from taxonomy tags (tags_to_add) ───
+  // The taxonomy child's tag_source_type is the data master; the legacy
+  // source_type body field is still accepted for API/MCP back-compat and
+  // only wins when no taxonomy tag carries a source type.
+  let tagDerivedSourceType = null;
+  if (tagIdsForCreate.length > 0) {
+    const tagRows = getDb(req).prepare(
+      `SELECT tag_source_type FROM tags WHERE tag_id IN (${tagIdsForCreate.map(() => '?').join(',')})
+       AND tag_kind = 'taxonomy' AND tag_parent_id IS NOT NULL
+       AND tag_source_type IN ('document', 'trace', 'repository')`
+    ).all(...tagIdsForCreate);
+    const precedence = { trace: 3, repository: 2, document: 1 };
+    tagRows.sort((a, b) => (precedence[b.tag_source_type] || 0) - (precedence[a.tag_source_type] || 0));
+    tagDerivedSourceType = tagRows[0]?.tag_source_type || null;
+  }
+  const effectiveSourceType = tagDerivedSourceType || normalizedSourceType;
+
+  // Immutable system context row for this document's source type (trace /
+  // repository only) — resolved from the seeded system context, never user-set.
+  const systemCtx = systemContextForSourceType(effectiveSourceType);
+  let docSystemCtxtId = null;
+  if (systemCtx) {
+    const row = getDb(req).prepare(`SELECT ctxt_id FROM contexts WHERE ctxt_desc = ? AND ctxt_generated_by = 'system'`).get(systemCtx.text);
+    docSystemCtxtId = row ? row.ctxt_id : null;
+  }
+
   const createResult = await createDocument(getDb(req), {
     doc_ext_id: ext_id.trim(),
     doc_status: 'uploaded',
-    doc_source_type: normalizedSourceType,
+    doc_source_type: effectiveSourceType,
+    doc_system_ctxt_id: docSystemCtxtId,
     doc_source_path: isRepository ? repo_uri.trim() : 'UPLOADING',
     doc_full_path: isRepository ? repo_uri.trim() : null,
     // Repository docs have no uploaded file — derive a display filename from the URI
@@ -626,8 +689,12 @@ router.post('/', uploadMiddleware, async (req, res) => {
   }
 
   // ── Apply optional context & tags on upload ─────────────────────────
-  // System source-type tag is stamped automatically (forward-only).
-  await applySystemSourceTag(getDb(req), docId, normalizedSourceType);
+  // System source-type tag is stamped automatically (forward-only) ONLY when
+  // the client did not send tags_to_add at all — otherwise it would add e.g.
+  // ARCHITXT-COMPONENT-DESIGN on top of a user-picked CHANGE/HLD type.
+  if (!clientManagesTags) {
+    await applySystemSourceTag(getDb(req), docId, effectiveSourceType);
+  }
   let contextApplied = false;
   let tagsApplied = false;
 
@@ -642,21 +709,23 @@ router.post('/', uploadMiddleware, async (req, res) => {
     }
   }
 
-  if (req.body.tags_to_add) {
-    let tagIds = [];
-    try {
-      tagIds = JSON.parse(req.body.tags_to_add);
-    } catch {
-      // If not JSON, try comma-separated
-      tagIds = req.body.tags_to_add
-        .split(',')
-        .map((s) => parseInt(s.trim(), 10))
-        .filter((n) => !Number.isNaN(n));
+  if (clientManagesTags && tagIdsForCreate.length > 0) {
+    // Same taxonomy guard as the batch route — an upload's tag set must be a
+    // single valid root + its children.
+    const getDocTagsNow = (docId) => stmt(getDb(req), 'SELECT t.* FROM tags t JOIN document_tags dt ON t.tag_id = dt.tag_id WHERE dt.doc_id = ?').all(docId);
+    const violation = validateTagChangeForDocument(getDb(req), (d, sql) => stmt(d, sql), getDocTagsNow, docId, tagIdsForCreate, []);
+    if (violation.error) {
+      const duration = Date.now() - start;
+      sendResponse({
+        res, status: 400,
+        error: `Document ${docId}: ${violation.error}`,
+        code: 'TAXONOMY_CONFLICT',
+        logger, method: 'POST', path: routePath, duration
+      });
+      return;
     }
-    if (tagIds.length > 0) {
-      await batchUpdateDocumentTags(getDb(req), [docId], tagIds, []);
-      tagsApplied = true;
-    }
+    await batchUpdateDocumentTags(getDb(req), [docId], tagIdsForCreate, []);
+    tagsApplied = true;
   }
 
   // ── Apply optional metadata on upload ────────────────────────────────
@@ -682,7 +751,7 @@ router.post('/', uploadMiddleware, async (req, res) => {
     data: {
       id: docId,
       status: 'uploaded',
-      source_type: normalizedSourceType,
+      source_type: effectiveSourceType,
       source_path: finalPath,
       processing_options: processingOptions,
       context_applied: contextApplied,
@@ -984,6 +1053,24 @@ router.post('/batch/updatetags', async (req, res) => {
       logger, method: 'POST', path, duration
     });
     return;
+  }
+
+  // Taxonomy guard: the resulting tag set of each document must keep a single
+  // taxonomy root (MODEL/REFERENCE/CHANGE) with children only from that root.
+  const database = getDb(req);
+  const getDocTagsStmt = (docId) => stmt(database, 'SELECT t.* FROM tags t JOIN document_tags dt ON t.tag_id = dt.tag_id WHERE dt.doc_id = ?').all(docId);
+  for (const docId of docIds) {
+    const violation = validateTagChangeForDocument(database, (d, sql) => stmt(d, sql), getDocTagsStmt, docId, tagsToAdd, tagsToRemove);
+    if (violation.error) {
+      const duration = Date.now() - start;
+      sendResponse({
+        res, status: 400,
+        error: `Document ${docId}: ${violation.error}`,
+        code: 'TAXONOMY_CONFLICT',
+        logger, method: 'POST', path, duration
+      });
+      return;
+    }
   }
 
   // Execute batch update

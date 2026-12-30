@@ -126,7 +126,7 @@ class StageRegistry {
         { name: 'document-images', type: 'array' }
       ],
       inputSchema: [],
-      configSchema: ['gitdiagram'],
+      configSchema: ['architxtRepo'],
       dataSchema: ['doc_id', 'source_path', 'doc_processing_options'],
       serviceSchema: []
     });

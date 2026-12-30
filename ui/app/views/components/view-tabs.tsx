@@ -1,6 +1,6 @@
 'use client';
 
-import { Plus, X, Trash2, Pencil, Clock, Undo2, Redo2, Search, LayoutTemplate, Save, Loader2 } from 'lucide-react';
+import { Plus, X, Trash2, Pencil, Save, Loader2, Clock, Undo2, Redo2, Search, LayoutTemplate, Boxes, Minus } from 'lucide-react';
 import { ViewExportMenu } from './view-export-menu';
 import type { Node, Edge } from '@xyflow/react';
 import { useCallback, useState } from 'react';
@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/dialog';
 import type { View } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { changeGlowClass } from '@/lib/use-change-glow';
 import { PanelHeader } from '@/app/workspace/_components/panel-layout';
 import type { LayoutOptions, RoutingTunables, NodeTunables, BackgroundVariantOption, EdgeMergeMode } from './view-editor-options';
 import { ViewControls } from './view-controls';
@@ -75,8 +76,18 @@ interface ViewTabsProps {
   onCreate: () => void;
   onRename: (tab: ViewTab, nextLabel: string, nextDescription?: string | null) => void;
   onDelete: (tab: ViewTab) => void;
+  onSave?: () => void;
+  saving?: boolean;
+  dirty?: boolean;
+  dirtyViewIds?: Set<string>;
   onToggleTimeline?: () => void;
   onFind: () => void;
+  onGroupSelection?: () => void;
+  canGroup?: boolean;
+  onAddToGroup?: () => void;
+  canAddToGroup?: boolean;
+  onRemoveFromGroup?: () => void;
+  canRemoveFromGroup?: boolean;
   onUndo?: () => void;
   onRedo?: () => void;
   canUndo?: boolean;
@@ -87,11 +98,10 @@ interface ViewTabsProps {
   exportContainer?: HTMLElement | null;
   onSendToWorkspace?: () => void;
   hasWorkspaceSession?: boolean;
-  mcpAssist?: boolean;
-  onMcpAssistChange?: (on: boolean) => void;
-  onManualSave?: () => void;
-  manualSaving?: boolean;
-  hasUnsavedChanges?: boolean;
+  changedViewIds?: ReadonlySet<string>;
+  removedViewIds?: ReadonlySet<string>;
+  viewsChanged?: boolean;
+  viewGlowKind?: (id: string) => 'added' | 'updated' | 'removed' | undefined;
 }
 
 export function ViewTabs({
@@ -128,8 +138,18 @@ export function ViewTabs({
   onCreate,
   onRename,
   onDelete,
+  onSave,
+  saving,
+  dirty,
+  dirtyViewIds,
   onToggleTimeline,
   onFind,
+  onGroupSelection,
+  canGroup,
+  onAddToGroup,
+  canAddToGroup,
+  onRemoveFromGroup,
+  canRemoveFromGroup,
   onUndo,
   onRedo,
   canUndo,
@@ -140,11 +160,10 @@ export function ViewTabs({
   exportContainer,
   onSendToWorkspace,
   hasWorkspaceSession,
-  mcpAssist,
-  onMcpAssistChange,
-  onManualSave,
-  manualSaving,
-  hasUnsavedChanges,
+  changedViewIds,
+  removedViewIds,
+  viewsChanged,
+  viewGlowKind,
 }: ViewTabsProps) {
   const [renaming, setRenaming] = useState<ViewTab | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -181,6 +200,10 @@ export function ViewTabs({
 
   const openViewIds = new Set(tabs.filter((t) => t.viewId).map((t) => t.viewId!));
   const availableViews = views.filter((v) => v.id && !openViewIds.has(v.id));
+  // Honour the active view group: only list views in the selected group.
+  const groupViews = activeGroupId
+    ? availableViews.filter((v) => v.group_id === activeGroupId)
+    : availableViews;
 
     const handleConfirmDelete = useCallback(() => {
     if (!confirmDelete) return;
@@ -195,16 +218,6 @@ export function ViewTabs({
         title="Views"
         actions={
           <div className="flex items-center gap-3">
-            {onMcpAssistChange && (
-              <label className="flex items-center gap-1.5 text-[10px] text-foreground-muted cursor-pointer select-none">
-                <Switch
-                  checked={Boolean(mcpAssist)}
-                  onCheckedChange={(checked) => onMcpAssistChange(Boolean(checked))}
-                  size="sm"
-                />
-                MCP assist
-              </label>
-            )}
             <label className="flex items-center gap-1.5 text-[10px] text-accent-primary-fg cursor-pointer select-none">
               <Switch
                 checked={controlsOpen}
@@ -246,6 +259,10 @@ export function ViewTabs({
         <div className="flex-1 min-w-0 flex items-start gap-1 overflow-x-auto custom-scrollbar pt-2 pb-2">
           {tabs.map((tab) => {
             const isActive = activeTabId === tab.id;
+            const glow = tab.viewId ? changedViewIds?.has(tab.viewId) : false;
+            const glowKind = tab.viewId && viewGlowKind ? viewGlowKind(tab.viewId) : undefined;
+            const glowClass = glow ? changeGlowClass(glowKind ?? 'updated') : '';
+            const tabDirty = tab.viewId ? dirtyViewIds?.has(tab.viewId) : false;
             return (
               <div
                 key={tab.id}
@@ -254,12 +271,19 @@ export function ViewTabs({
                   'group/tab relative flex items-center gap-1.5 pr-7 pl-2 py-1 rounded border text-[11px] cursor-pointer shrink-0 select-none transition-colors max-w-[18rem]',
                   isActive
                     ? 'bg-accent-primary-bg border-accent-primary-bd text-accent-primary-fg'
-                    : 'bg-surface-inset border-border-subtle text-foreground-faint hover:bg-surface-card hover:text-foreground-muted'
+                    : 'bg-surface-inset border-border-subtle text-foreground-faint hover:bg-surface-card hover:text-foreground-muted',
+                  glowClass
                 )}
               >
-                <span className="truncate min-w-0" title={tab.label}>
+                <span className="truncate min-w-0" title={tabDirty ? `${tab.label} (unsaved changes)` : tab.label}>
                   {tab.label}
                 </span>
+                {tabDirty && (
+                  <span
+                    className="shrink-0 inline-block h-1.5 w-1.5 rounded-full bg-accent-primary-solid"
+                    title="Unsaved changes — click Save to persist"
+                  />
+                )}
                 <button
                   type="button"
                   onClick={(e) => {
@@ -292,7 +316,14 @@ export function ViewTabs({
                 }
               }
             }}
-            className="h-6 rounded-md border border-border-default bg-surface-panel px-1.5 text-[11px] text-foreground-muted focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none min-w-[6rem] max-w-[10rem]"
+            className={cn(
+              'h-6 rounded-md border border-border-default bg-surface-panel px-1.5 text-[11px] text-foreground-muted focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none min-w-[6rem] max-w-[10rem]',
+              changedViewIds && (changedViewIds.size > 0 || viewsChanged) && changeGlowClass(
+                removedViewIds && removedViewIds.size > 0 ? 'removed'
+                  : viewGlowKind && changedViewIds.size > 0 ? viewGlowKind([...changedViewIds][0]) ?? 'updated'
+                    : 'updated'
+              )
+            )}
           >
             <option value="">Views...</option>
             {tabs.map((tab) => (
@@ -301,7 +332,7 @@ export function ViewTabs({
               </option>
             ))}
             {(activeGroupId
-              ? availableViews.filter((v) => v.group_id === activeGroupId)
+              ? groupViews
               : availableViews
             ).map((v) => (
               <option key={`view-${v.id}`} value={`view-${v.id}`}>
@@ -320,23 +351,6 @@ export function ViewTabs({
             <Pencil className="h-3.5 w-3.5" />
           </button>
 
-          {mcpAssist && onManualSave && (
-            <button
-              type="button"
-              onClick={onManualSave}
-              disabled={!activeTab || manualSaving}
-              className={cn(
-                'h-6 w-6 inline-flex items-center justify-center rounded border transition-colors disabled:opacity-30',
-                hasUnsavedChanges
-                  ? 'bg-accent-primary-bg/30 border-accent-primary-bd text-accent-primary-fg hover:bg-accent-primary-bg/50'
-                  : 'bg-surface-panel border-border-default text-foreground-faint hover:bg-surface-panel hover:text-foreground-default'
-              )}
-              title={hasUnsavedChanges ? 'Save view now (MCP assist: auto-save off)' : 'No unsaved changes'}
-            >
-              {manualSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-            </button>
-          )}
-
           <button
             type="button"
             onClick={handleStartDelete}
@@ -346,6 +360,24 @@ export function ViewTabs({
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
+
+          {onSave && (
+            <button
+              type="button"
+              onClick={onSave}
+              disabled={!activeTab || saving || !dirty}
+              className={cn(
+                'h-6 px-2 inline-flex items-center gap-1 rounded border text-[11px] transition-colors disabled:opacity-30 disabled:cursor-not-allowed',
+                dirty
+                  ? 'bg-accent-primary-bg/30 border-accent-primary-bd text-accent-primary-fg'
+                  : 'bg-surface-panel border-border-default text-foreground-faint'
+              )}
+              title={dirty ? 'Save view changes' : 'No unsaved changes'}
+            >
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+              Save{dirty ? ' •' : ''}
+            </button>
+          )}
 
           <button
             type="button"
@@ -378,6 +410,42 @@ export function ViewTabs({
           >
             <Search className="h-3.5 w-3.5" /> Find
           </button>
+
+          {onGroupSelection && (
+            <button
+              type="button"
+              onClick={onGroupSelection}
+              disabled={!canGroup}
+              className="h-6 px-2 inline-flex items-center justify-center gap-1 rounded bg-surface-panel border border-border-default text-foreground-faint hover:bg-surface-panel hover:text-foreground-default disabled:opacity-30 transition-colors text-[11px]"
+              title={canGroup ? 'Group selected nodes (2+ entities selected)' : 'Select 2+ entity nodes to group'}
+            >
+              <Boxes className="h-3.5 w-3.5" /> Group
+            </button>
+          )}
+
+          {onAddToGroup && (
+            <button
+              type="button"
+              onClick={onAddToGroup}
+              disabled={!canAddToGroup}
+              className="h-6 px-2 inline-flex items-center justify-center gap-1 rounded bg-surface-panel border border-border-default text-foreground-faint hover:bg-surface-panel hover:text-foreground-default disabled:opacity-30 transition-colors text-[11px]"
+              title={canAddToGroup ? 'Add selected nodes to the selected group' : 'Select exactly 1 group plus 1+ entity nodes to add'}
+            >
+              <Plus className="h-3.5 w-3.5" /> Add
+            </button>
+          )}
+
+          {onRemoveFromGroup && (
+            <button
+              type="button"
+              onClick={onRemoveFromGroup}
+              disabled={!canRemoveFromGroup}
+              className="h-6 px-2 inline-flex items-center justify-center gap-1 rounded bg-surface-panel border border-border-default text-foreground-faint hover:bg-surface-panel hover:text-foreground-default disabled:opacity-30 transition-colors text-[11px]"
+              title={canRemoveFromGroup ? 'Remove selected nodes from their group' : 'Select 1+ grouped nodes to remove from their group'}
+            >
+              <Minus className="h-3.5 w-3.5" /> Remove
+            </button>
+          )}
 
           <select
             value={layoutOptions.edgeMergeMode}

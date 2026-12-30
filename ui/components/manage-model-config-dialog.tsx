@@ -75,7 +75,7 @@ const FIELDS: ConfigFieldDef[] = [
       { value: 'any', label: 'Any' },
       { value: 'exact', label: 'Exact' },
     ],
-    defaultValue: 'all_strict',
+    defaultValue: 'any_strict',
   },
   {
     key: 'max_tokens',

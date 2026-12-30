@@ -199,13 +199,12 @@ export default function TraceProfilesPage() {
                 <th className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Engine</th>
                 <th className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Config Updated</th>
                 <th className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Description</th>
-                <th className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Updated</th>
               </tr>
             </thead>
             <tbody>
               {displayProfiles.length === 0 && !loading ? (
                 <tr>
-                  <td colSpan={9} className="text-center py-8 text-foreground-faint">
+                  <td colSpan={8} className="text-center py-8 text-foreground-faint">
                     <div className="flex flex-col items-center gap-2">
                       <Activity className="h-8 w-8 opacity-50" />
                       <p>No trace profiles found.</p>
@@ -245,9 +244,6 @@ export default function TraceProfilesPage() {
                       <span className="truncate block">
                         {profile.description || "—"}
                       </span>
-                    </td>
-                    <td className="py-1.5 px-4 text-xs text-foreground-subtle">
-                      {formatDistanceToNow(new Date(profile.updated_at), { addSuffix: true })}
                     </td>
                   </tr>
                 ))

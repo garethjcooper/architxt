@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useMemo, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { formatDistanceToNow } from 'date-fns';
 import { mentalModelsApi, entitiesApi, ApiError } from '@/lib/api/client';
 import { useMultiSelect } from '@/hooks/useMultiSelect';
 import type { MentalModel, MentalModelEdgeEntityPair } from '@/lib/types/index';
@@ -18,6 +17,7 @@ import {
   TableRow
 } from '@/components/ui/table';
 import { ManageModelTagsDialog } from '@/components/manage-model-tags-dialog';
+import { ScopeBuilderDialog } from '@/components/scope-builder-dialog';
 import { ManageModelEntitiesDialog } from '@/components/manage-model-entities-dialog';
 import { ManageModelConfigDialog } from '@/components/manage-model-config-dialog';
 import { ModelForm } from '@/components/model-form';
@@ -25,20 +25,21 @@ import { ModelDetailsDialog } from '@/components/model-details-dialog';
 import { DeleteMentalModelsFromBankDialog } from '@/components/delete-mental-models-from-bank-dialog';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
-import { AlertCircle, Plus, Trash2, RefreshCw, Tag, Search, X, TableIcon, Settings2, LayoutTemplate, MessageSquareText } from 'lucide-react';
+import { AlertCircle, Plus, Trash2, RefreshCw, Tag, Search, X, TableIcon, Settings2, LayoutTemplate, MessageSquareText, Globe } from 'lucide-react';
 import { EntityIcon } from '@/components/icons/entity-icon';
 import { HindsightIcon } from '@/components/icons/hindsight-icon';
+import { taxonomyRootPill, TAXONOMY_ROOTS } from '@/lib/taxonomy-rules';
+
+const ROOT_NAMES = new Set<string>(Object.values(TAXONOMY_ROOTS));
 import { toast } from 'sonner';
 import { PageShell } from '@/app/components/page-shell';
 import type { EntityLike as AqlEntityLike } from '@/components/aql-editor';
-import { BadgeExpandIcon } from '@/components/icons/badge-expand-icon';
-import { BadgeCompactIcon } from '@/components/icons/badge-compact-icon';
 import { formatEntityRef } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { createLogger } from '@/lib/logger';
 import { DerivedModelQueryPreviewDialog } from '@/components/derived-model-query-preview-dialog';
 import { SystemTemplateQueryPreviewDialog } from '@/app/contextual-graph/manager/system-template-query-preview-dialog';
-import { familyClass } from '@/lib/status-badge';
+import { MultiPillCell, useMultiPillMode } from '@/components/multi-pill-cell';
 
 const logger = createLogger('ModelsPage');
 
@@ -65,6 +66,7 @@ function ModelsPageContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ApiError | null>(null);
   const [manageTagsDialogOpen, setManageTagsDialogOpen] = useState(false);
+  const [scopeBuilderOpen, setScopeBuilderOpen] = useState(false);
   const [manageEntitiesDialogOpen, setManageEntitiesDialogOpen] = useState(false);
   const [manageConfigDialogOpen, setManageConfigDialogOpen] = useState(false);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
@@ -78,8 +80,9 @@ function ModelsPageContent() {
   const [composePreviewResult, setComposePreviewResult] = useState<string | null>(null);
   const [composePreviewError, setComposePreviewError] = useState<string | null>(null);
   const [freeze, setFreeze] = useState(false);
-  const [compactBadges, setCompactBadges] = useState(false);
-  const [showAllBadges, setShowAllBadges] = useState(false);
+  const tagPills = useMultiPillMode('count');
+  const scopePills = useMultiPillMode('count');
+  const entityPills = useMultiPillMode('count');
   const [search, setSearch] = useState('');
   const searchParams = useSearchParams();
 
@@ -252,7 +255,7 @@ function ModelsPageContent() {
   };
 
   const badgeText = (text: string) => {
-    if (compactBadges || text.length <= 30) return text;
+    if (text.length <= 30) return text;
     return text.slice(0, 30) + '...';
   };
 
@@ -289,6 +292,7 @@ function ModelsPageContent() {
               )}
             </div>
             <Button onClick={() => setManageTagsDialogOpen(true)} disabled={selected.size === 0} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-accent-primary-bd text-accent-primary-fg hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><Tag className="h-3.5 w-3.5" />Tags</Button>
+            <Button onClick={() => setScopeBuilderOpen(true)} disabled={selected.size === 0} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-accent-primary-bd text-accent-primary-fg hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed" title="Set taxonomy + scope tags"><Globe className="h-3.5 w-3.5" />Scope</Button>
             <Button onClick={() => setManageEntitiesDialogOpen(true)} disabled={selected.size === 0 || hasMixedScopeSelection} title={hasMixedScopeSelection ? 'Selection mixes edge-scope and other templates — select one kind at a time' : undefined} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-accent-primary-bd text-accent-primary-fg hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><EntityIcon className="h-3.5 w-3.5" />Entities</Button>
             <Button onClick={() => setManageConfigDialogOpen(true)} disabled={selected.size === 0} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-border-strong text-foreground-muted hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><Settings2 className="h-3.5 w-3.5" />Config</Button>
             <div className="flex-1" />
@@ -302,20 +306,6 @@ function ModelsPageContent() {
         <div className="rounded-md bg-surface-card border border-on-dark/[0.08] flex flex-col flex-1 min-h-0 overflow-hidden">
           <div className="flex items-center justify-end px-3 py-2 border-b border-border-default bg-accent-primary-bg text-accent-primary-fg">
             <div className="flex items-center gap-2">
-              <button
-                onClick={() => setShowAllBadges(!showAllBadges)}
-                title={showAllBadges ? 'Limit to 3 badges' : 'Show all badges'}
-                className={["inline-flex items-center justify-center h-6 rounded-md transition-colors px-1", showAllBadges ? "bg-accent-secondary-bg text-accent-secondary-fg border border-accent-secondary-bd" : "text-foreground-subtle hover:text-foreground-faint border border-transparent"].join(" ")}
-              >
-                <BadgeExpandIcon className="h-5 w-5" />
-              </button>
-              <button
-                onClick={() => setCompactBadges(!compactBadges)}
-                title={compactBadges ? 'Expand badges' : 'Compact badges'}
-                className={["inline-flex items-center justify-center h-6 rounded-md transition-colors px-1", compactBadges ? "bg-accent-secondary-bg text-accent-secondary-fg border border-accent-secondary-bd" : "text-foreground-subtle hover:text-foreground-faint border border-transparent"].join(" ")}
-              >
-                <BadgeCompactIcon className="h-5 w-5" />
-              </button>
               <button
                 onClick={() => setFreeze(!freeze)}
                 title={freeze ? 'Unfreeze panes' : 'Freeze panes'}
@@ -335,19 +325,16 @@ function ModelsPageContent() {
                     <Checkbox checked={isAllSelected} onCheckedChange={toggleAll} />
                   </TableHead>
                   <TableHead className={["w-12 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>ID</TableHead>
-                  <TableHead className={["w-20 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Template</TableHead>
-                  <TableHead className={["w-[16%] text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Model</TableHead>
-                  <TableHead className={["w-16 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Scope</TableHead>
-                  <TableHead className={["w-[16%] text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>External ID</TableHead>
-                  <TableHead className={["w-[16%] text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Name</TableHead>
-                  <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Entities</TableHead>
-                  <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Tags</TableHead>
+                  <TableHead className={["w-[25%] text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Name</TableHead>
+                  <TableHead className={["w-48 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Taxonomy</TableHead>
+                  <TableHead className={["w-20 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Scope</TableHead>
+                  <TableHead className={["w-24 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Type</TableHead>
+                  <TableHead className={["w-16 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Derivation</TableHead>
+                  <TableHead className={["w-20 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Tags</TableHead>
+                  <TableHead className={["w-20 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Entities</TableHead>
                   <TableHead className={["w-24 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Tags Match</TableHead>
                   <TableHead className={["w-28 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Refresh Type</TableHead>
-                  <TableHead className={["w-32 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Refresh After</TableHead>
                   <TableHead className={["w-24 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Exclude All</TableHead>
-                  <TableHead className={["w-24 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Max Tokens</TableHead>
-                  <TableHead className={["w-32 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Created</TableHead>
                   <TableHead className={["w-10 text-xs uppercase text-foreground-faint font-medium py-1.5 px-2", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}></TableHead>
                 </TableRow>
               </TableHeader>
@@ -368,14 +355,11 @@ function ModelsPageContent() {
                       <TableCell className="py-1.5 px-4"><Skeleton className="h-4 w-10" /></TableCell>
                       <TableCell className="py-1.5 px-4"><Skeleton className="h-4 w-10" /></TableCell>
                       <TableCell className="py-1.5 px-4"><Skeleton className="h-4 w-10" /></TableCell>
-                      <TableCell className="py-1.5 px-4"><Skeleton className="h-4 w-16" /></TableCell>
-                      <TableCell className="py-1.5 px-4"><Skeleton className="h-4 w-16" /></TableCell>
-                      <TableCell className="py-1.5 px-4"><Skeleton className="h-4 w-8" /></TableCell>
                     </TableRow>
                   ))
                 ) : displayModels.length === 0 ? (
                   <TableRow>
-                  <TableCell colSpan={17} className="text-center py-8 text-foreground-faint">
+                  <TableCell colSpan={13} className="text-center py-8 text-foreground-faint">
                       <div className="flex flex-col items-center gap-2">
                         <EntityIcon className="h-8 w-8 opacity-50" />
                         <p>No mental models found.</p>
@@ -397,176 +381,191 @@ function ModelsPageContent() {
                           onCheckedChange={() => toggleSelection(model.id)}
                         />
                       </TableCell>
-                      <TableCell className="py-1.5 px-4 font-mono text-xs">{model.id}</TableCell>
-                      <TableCell className="py-1.5 px-4 text-xs">
-                        {model.is_system_template ? (
-                          <Badge className="text-[10px] px-2.5 py-1 border inline-flex items-center gap-1 bg-badge-neutral-bg text-badge-neutral-fg border-badge-neutral-bd">
-                            System
-                          </Badge>
-                        ) : model.is_template ? (
-                          <Badge className="text-[10px] px-2.5 py-1 border inline-flex items-center gap-1 bg-badge-neutral-bg text-badge-neutral-fg border-badge-neutral-bd">
-                            Template
-                          </Badge>
-                        ) : (
-                          <span className="text-foreground-placeholder">-</span>
-                        )}
+                      <TableCell className="py-1.5 px-4 font-mono text-xs font-normal">{model.id}</TableCell>
+                      <TableCell className="py-1.5 px-4 text-xs text-foreground-default font-medium">
+                        <span className="truncate max-w-full inline-block" title={model.name || model.ext_id || ''}>{model.name || '-'}</span>
                       </TableCell>
-                      <TableCell className="py-1.5 px-4 font-mono text-xs text-foreground-default font-semibold">
-                        {model.ext_id ? (
-                          <span className="truncate max-w-full inline-block" title={model.ext_id}>
-                            {model.ext_id}
-                          </span>
-                        ) : (
-                          <span className="text-foreground-placeholder">-</span>
-                        )}
+                      <TableCell className="py-1.5 px-4 text-xs">
+                        <div className="flex flex-wrap gap-1">
+                          {(() => {
+                            const tax = (model.tags || []).filter((t) => t.kind === 'taxonomy');
+                            return tax.length === 0 ? (
+                              <span className="text-foreground-placeholder">-</span>
+                            ) : tax.map((t) => (
+                              <Badge
+                                key={t.id}
+                                className="text-[10px] px-2 py-0.5 border inline-flex items-center gap-1"
+                                style={taxonomyRootPill(t.parent_name ?? (ROOT_NAMES.has(t.name) ? t.name : null) ?? t.name)}
+                                title={t.name}
+                              >
+                                {t.display_name || t.name.replace(/^ARCHITXT-/, '')}
+                              </Badge>
+                            ));
+                          })()}
+                        </div>
+                      </TableCell>
+                      <TableCell className="py-1.5 px-4 text-xs">
+                        {(() => {
+                          const sc = (model.tags || []).filter((t) => t.kind === 'scope');
+                          return (
+                            <MultiPillCell
+                              mode={scopePills.mode}
+                              count={sc.length}
+                              label={sc.length === 1 ? 'scope' : 'scopes'}
+                              empty={<span className="text-foreground-placeholder">-</span>}
+                              title={sc.map((t) => t.name).join('\n')}
+                              countClassName="text-[10px] px-2 py-0.5 rounded-full inline-flex items-center gap-1 border"
+                              countStyle={taxonomyRootPill('ARCHITXT-SCOPE')}
+                              renderPill={() => (
+                                <>
+                                  {sc.map((t) => (
+                                    <Badge
+                                      key={t.id}
+                                      className="text-[10px] px-2 py-0.5 border inline-flex items-center gap-1 mr-1 mb-0.5"
+                                      style={taxonomyRootPill('ARCHITXT-SCOPE')}
+                                      title={t.name}
+                                    >
+                                      {t.display_name || t.name.replace(/^ARCHITXT-SCOPE-/, '')}
+                                    </Badge>
+                                  ))}
+                                </>
+                              )}
+                            />
+                          );
+                        })()}
                       </TableCell>
                       <TableCell className="py-1.5 px-4 text-xs">
                         {(() => {
                           const scope = model.derivation_scope || 'none';
-                          const scopeClass = 'bg-badge-neutral-bg text-badge-neutral-fg border-badge-neutral-bd';
+                          const isContextual = scope !== 'none';
+                          const label = isContextual ? 'CONTEXTUAL' : model.is_template ? 'DERIVED' : 'PLAIN';
                           return (
-                            <span className={`inline-flex items-center justify-center px-2 py-0.5 rounded-md text-[10px] font-semibold tracking-wide border ${scopeClass}`}>
+                            <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-semibold tracking-wide border bg-surface-card text-foreground-subtle border-border-default" title={isContextual ? `Template with ${scope} derivation scope` : model.is_template ? 'Template — derives per-entity instances' : 'Plain mental model'}>
+                              {label}
+                            </span>
+                          );
+                        })()}
+                      </TableCell>
+                      <TableCell className="py-1.5 px-4 text-xs">
+                        {(() => {
+                          const scope = model.derivation_scope || 'none';
+                          const scopeClass = 'bg-surface-card text-foreground-subtle border-border-default';
+                          return (
+                            <span className={`inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-semibold tracking-wide border ${scopeClass}`}>
                               {scope.toUpperCase()}
                             </span>
                           );
                         })()}
                       </TableCell>
-                      <TableCell className="py-1.5 px-4 font-mono text-xs text-foreground-default font-semibold">
-                        <span className="truncate max-w-full inline-block">{model.ext_id || '-'}</span>
-                      </TableCell>
-                      <TableCell className="py-1.5 px-4 text-xs text-foreground-faint">{model.name || '-'}</TableCell>
                       <TableCell className="py-1.5 px-4 text-xs whitespace-normal">
-                        <div className="flex flex-wrap gap-1">
-                          {model.derivation_scope === 'edge'
-                            ? (() => {
-                                const pairs = edgePairsByModel[model.id] || [];
-                                const shown = showAllBadges ? pairs : pairs.slice(0, 3);
-                                return (
+                        {(() => {
+                          // Taxonomy/scope tags are shown in their own columns — only plain tags here
+                          const plain = (model.tags || []).filter((t) => t.kind !== 'taxonomy' && t.kind !== 'scope');
+                          return (
+                            <MultiPillCell
+                              mode={tagPills.mode}
+                              count={plain.length}
+                              label={plain.length === 1 ? 'tag' : 'tags'}
+                              empty={<span className="text-foreground-placeholder text-xs">-</span>}
+                              title={plain.map((t) => t.name).join('\n')}
+                              countClassName="px-2 py-0.5 rounded-full text-[10px] border bg-badge-caution-bg text-badge-caution-fg border-badge-caution-bd"
+                              renderPill={() => (
+                                <>
+                                  {plain.map((t) => {
+                                    const isHit = search.trim() && t.name.toLowerCase().includes(search.toLowerCase());
+                                    return (
+                                      <span
+                                        key={t.id}
+                                        className={`inline-flex mr-1 mb-0.5 px-2 py-0.5 rounded-full text-[10px] border transition-colors ${
+                                          isHit
+                                            ? 'bg-badge-caution-bg/80 text-badge-caution-fg border-badge-caution-bd ring-1 ring-badge-caution-fg/50'
+                                            : 'bg-badge-caution-bg text-badge-caution-fg border-badge-caution-bd'
+                                        }`}
+                                        title={t.name}
+                                      >
+                                        {badgeText(t.name)}
+                                      </span>
+                                    );
+                                  })}
+                                </>
+                              )}
+                            />
+                          );
+                        })()}
+                      </TableCell>
+                      <TableCell className="py-1.5 px-4 text-xs whitespace-normal">
+                        {(() => {
+                          if (model.derivation_scope === 'edge') {
+                            const pairs = edgePairsByModel[model.id] || [];
+                            return (
+                              <MultiPillCell
+                                mode={entityPills.mode}
+                                count={pairs.length}
+                                label={pairs.length === 1 ? 'ent' : 'ents'}
+                                empty={<span className="text-foreground-placeholder text-xs">-</span>}
+                                title={pairs.map((p) => {
+                                  const fromRef = p.from_type_name && p.from_entity_id ? `${p.from_type_name}:${p.from_entity_id}` : `#${p.from_ent_id}`;
+                                  const toRef = p.to_type_name && p.to_entity_id ? `${p.to_type_name}:${p.to_entity_id}` : `#${p.to_ent_id}`;
+                                  return `${fromRef} → ${toRef}`;
+                                }).join('\n')}
+                                countClassName="px-2 py-0.5 rounded-full text-[10px] border bg-badge-entity-bg text-badge-entity-fg border-badge-entity-bd inline-flex items-center"
+                                renderPill={() => (
                                   <>
-                                    {shown.map((p) => {
+                                    {pairs.map((p) => {
                                       const fromRef = p.from_type_name && p.from_entity_id ? `${p.from_type_name}:${p.from_entity_id}` : `#${p.from_ent_id}`;
                                       const toRef = p.to_type_name && p.to_entity_id ? `${p.to_type_name}:${p.to_entity_id}` : `#${p.to_ent_id}`;
                                       const label = `${fromRef} → ${toRef}`;
                                       return (
-                                        <span
-                                          key={`${p.from_ent_id}|${p.to_ent_id}`}
-                                          className={`${!compactBadges ? 'inline-flex truncate max-w-[100px]' : 'inline-block whitespace-normal break-words max-w-[200px]'} px-2.5 py-1 rounded-full text-[10px] border ${familyClass.entity}`}
-                                          title={label}
-                                        >
+                                        <span key={`${p.from_ent_id}|${p.to_ent_id}`} className="inline-block mr-1 mb-0.5 px-2 py-0.5 rounded-full text-[10px] border bg-badge-entity-bg text-badge-entity-fg border-badge-entity-bd inline-flex items-center" title={label}>
                                           {badgeText(label)}
                                         </span>
                                       );
                                     })}
-                                    {!showAllBadges && pairs.length > 3 && (
-                                      <span className="text-[10px] px-1 text-foreground-placeholder">+{pairs.length - 3}</span>
-                                    )}
-                                    {pairs.length === 0 && (
-                                      <span className="text-foreground-placeholder text-xs">-</span>
-                                    )}
                                   </>
-                                );
-                              })()
-                            : (
-                              <>
-                          {(showAllBadges ? model.entities : model.entities?.slice(0, 3))?.map((e) => {
-                            const isHit = search.trim() && (e.name.toLowerCase().includes(search.toLowerCase()) || e.entity_id.toLowerCase().includes(search.toLowerCase()));
-                            return (
-                              <span
-                                key={e.id}
-                                className={`${!compactBadges ? 'inline-flex truncate max-w-[100px]' : 'inline-block whitespace-normal break-words max-w-[200px]'} px-2.5 py-1 rounded-full text-[10px] border transition-colors ${
-                                  isHit
-                                    ? `${familyClass.entity} ring-1 ring-badge-entity-fg/50`
-                                    : familyClass.entity
-                                }`}
-                                title={`${formatEntityRef(e)} — ${e.name}`}
-                              >
-                                {badgeText(`${formatEntityRef(e)} — ${e.name}`)}
-                              </span>
+                                )}
+                              />
                             );
-                          })}
-                          {!showAllBadges && (model.entities?.length || 0) > 3 && (
-                            <span
-                              className={`text-[10px] px-1 rounded ${
-                                search.trim() && model.entities!.slice(3).some((e) => e.name.toLowerCase().includes(search.toLowerCase()) || e.entity_id.toLowerCase().includes(search.toLowerCase()))
-                                  ? 'text-badge-entity-fg bg-badge-entity-bg'
-                                  : 'text-foreground-placeholder'
-                              }`}
-                            >
-                              +{model.entities!.length - 3}
-                            </span>
-                          )}
-                          {(!model.entities || model.entities.length === 0) && (
-                            <span className="text-foreground-placeholder text-xs">-</span>
-                          )}
-                              </>
-                            )}
-                        </div>
-                      </TableCell>
-                      <TableCell className="py-1.5 px-4 text-xs whitespace-normal">
-                        <div className="flex flex-wrap gap-1">
-                          {(showAllBadges ? model.tags : model.tags?.slice(0, 3))?.map((t) => {
-                            const isHit = search.trim() && t.name.toLowerCase().includes(search.toLowerCase());
-                            return (
-                              <span
-                                key={t.id}
-                                className={`${!compactBadges ? 'inline-flex truncate max-w-[100px]' : 'inline-block whitespace-normal break-words max-w-[200px]'} px-2.5 py-1 rounded-full text-[10px] border transition-colors ${
-                                  isHit
-                                    ? 'bg-accent-primary-bg/80 text-accent-primary-fg border-accent-primary-bd ring-1 ring-accent-primary-fg/50'
-                                    : 'bg-accent-primary-bg text-accent-primary-fg border-accent-primary-bd'
-                                }`}
-                                title={t.name}
-                              >
-                                {badgeText(t.name)}
-                              </span>
-                            );
-                          })}
-                          {!showAllBadges && (model.tags?.length || 0) > 3 && (
-                            <span
-                              className={`text-[10px] px-1 rounded ${
-                                search.trim() && model.tags!.slice(3).some((t) => t.name.toLowerCase().includes(search.toLowerCase()))
-                                  ? 'text-accent-primary-fg bg-accent-primary-bg/60'
-                                  : 'text-foreground-placeholder'
-                              }`}
-                            >
-                              +{model.tags!.length - 3}
-                            </span>
-                          )}
-                          {(!model.tags || model.tags.length === 0) && (
-                            <span className="text-foreground-placeholder text-xs">-</span>
-                          )}
-                        </div>
+                          }
+                          const ents = model.entities || [];
+                          return (
+                            <MultiPillCell
+                              mode={entityPills.mode}
+                              count={ents.length}
+                              label={ents.length === 1 ? 'ent' : 'ents'}
+                              empty={<span className="text-foreground-placeholder text-xs">-</span>}
+                              title={ents.map((e) => `${formatEntityRef(e)} — ${e.name}`).join('\n')}
+                              countClassName="px-2 py-0.5 rounded-full text-[10px] border bg-badge-entity-bg text-badge-entity-fg border-badge-entity-bd inline-flex items-center"
+                              renderPill={() => (
+                                <>
+                                  {ents.map((e) => (
+                                    <span key={e.id} className="inline-flex mr-1 mb-0.5 px-2 py-0.5 rounded-full text-[10px] border bg-badge-entity-bg text-badge-entity-fg border-badge-entity-bd" title={`${formatEntityRef(e)} — ${e.name}`}>
+                                      {badgeText(`${formatEntityRef(e)} — ${e.name}`)}
+                                    </span>
+                                  ))}
+                                </>
+                              )}
+                            />
+                          );
+                        })()}
                       </TableCell>
                       <TableCell className="py-1.5 px-4 text-xs text-foreground-faint">
-                        {model.tags_match_mode ?? 'all_strict'}
+                        <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-medium border bg-surface-card text-foreground-subtle border-border-default">
+                          {model.tags_match_mode ?? 'all_strict'}
+                        </span>
                       </TableCell>
                       <TableCell className="py-1.5 px-4 text-xs">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium border bg-badge-neutral-bg text-badge-neutral-fg border-badge-neutral-bd">
+                        <span className="inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-medium border bg-surface-card text-foreground-subtle border-border-default">
                           {model.refresh_mode === 'delta' ? 'Delta' : 'Full'}
                         </span>
                       </TableCell>
                       <TableCell className="py-1.5 px-4 text-xs">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium border ${
-                          model.refresh_after_consolidation
-                            ? 'bg-badge-neutral-bg text-badge-neutral-fg border-badge-neutral-bd'
-                            : 'bg-badge-neutral-bg text-badge-neutral-fg border-badge-neutral-bd'
-                        }`}>
-                          {model.refresh_after_consolidation ? 'ON' : 'OFF'}
-                        </span>
-                      </TableCell>
-                      <TableCell className="py-1.5 px-4 text-xs">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium border ${
+                        <span className={`inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-medium border ${
                           model.exclude_all_mental_models
-                            ? 'bg-badge-neutral-bg text-badge-neutral-fg border-badge-neutral-bd'
-                            : 'bg-badge-neutral-bg text-badge-neutral-fg border-badge-neutral-bd'
+                            ? 'bg-surface-card text-foreground-subtle border-border-default'
+                            : 'bg-surface-card text-foreground-subtle border-border-default'
                         }`}>
                           {model.exclude_all_mental_models ? 'ON' : 'OFF'}
                         </span>
-                      </TableCell>
-                      <TableCell className="py-1.5 px-4 text-xs font-mono text-foreground-faint">
-                        {model.max_tokens ?? 2048}
-                      </TableCell>
-                      <TableCell className="py-1.5 px-4 text-xs text-foreground-subtle">
-                        {formatDistanceToNow(new Date(model.created_at), { addSuffix: true })}
                       </TableCell>
                       <TableCell className="py-1.5 px-2" onClick={(e) => e.stopPropagation()}>
                         <Button
@@ -593,6 +592,21 @@ function ModelsPageContent() {
         onClose={() => setManageTagsDialogOpen(false)}
         selectedModelIds={useMemo(() => Array.from(selected), [selected])}
         onTagsUpdated={() => {
+          clearSelection();
+          fetchModels();
+        }}
+      />
+
+      <ScopeBuilderDialog
+        isOpen={scopeBuilderOpen}
+        onClose={() => setScopeBuilderOpen(false)}
+        title="Scope"
+        objects={useMemo(() => Array.from(selected).map((id) => {
+          const m = models.find((mm) => mm.id === id);
+          return { id, tags: m?.tags };
+        }), [selected, models])}
+        save={(id, add, remove) => mentalModelsApi.batchUpdateTags([id], add, remove)}
+        onSaved={() => {
           clearSelection();
           fetchModels();
         }}

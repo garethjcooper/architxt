@@ -27,15 +27,23 @@ export const createServer = (db, data) => dbExec(() => {
   // This should already be validated by route layer
   if (!baseUrl) throw new Error('Internal: svr_base_url is required');
   
-  const sql = `INSERT INTO ${TABLE} (svr_base_url, svr_name, svr_api_key, svr_api_version, svr_contextual_graph_banks) VALUES (?, ?, ?, ?, ?)`;
+  const sql = `INSERT INTO ${TABLE} (svr_base_url, svr_name, svr_api_key, svr_api_version, svr_contextual_graph_banks, svr_mcp_default, svr_mcp_default_bank) VALUES (?, ?, ?, ?, ?, ?, ?)`;
+  const mcpDefault = data.svr_mcp_default ? 1 : 0;
   const result = stmt(db, sql).run(
     baseUrl,
     data.svr_name || null,
     data.svr_api_key || null,
     data.svr_api_version || null,
-    data.svr_contextual_graph_banks !== undefined ? JSON.stringify(data.svr_contextual_graph_banks) : null
+    data.svr_contextual_graph_banks !== undefined ? JSON.stringify(data.svr_contextual_graph_banks) : null,
+    mcpDefault,
+    data.svr_mcp_default_bank || null
   );
-  
+
+  // Only one server can be the MCP default
+  if (mcpDefault) {
+    stmt(db, `UPDATE ${TABLE} SET svr_mcp_default = 0 WHERE ${PK} != ?`).run(result.lastInsertRowid);
+  }
+
   return result.lastInsertRowid;
 }, 'servers.create');
 

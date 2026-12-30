@@ -152,7 +152,7 @@ export function ImportDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+      <DialogContent className="sm:max-w-[880px] max-h-[85vh] flex flex-col overflow-hidden">
         {/* ── Header ───────────────────────── */}
         <DialogHeader className="shrink-0">
           <DialogTitle className="text-xl font-semibold text-foreground-default flex items-center gap-2">
@@ -195,7 +195,7 @@ export function ImportDialog({
                 value={raw}
                 onChange={(e) => setRaw(e.target.value)}
                 placeholder={placeholder}
-                className="h-[160px] !rounded-lg !border !border-border-strong !bg-transparent !text-foreground-default !placeholder:text-foreground-subtle focus:!border-focus-ring focus:!ring-2 focus:!ring-focus-ring-subtle font-mono text-xs overflow-auto leading-relaxed resize-none"
+                className="h-[160px] rounded-lg border-border-strong bg-transparent text-foreground-default placeholder:text-foreground-subtle focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle font-mono text-xs overflow-auto leading-relaxed resize-none"
               />
             </div>
           )}
@@ -396,7 +396,6 @@ export function ImportDialog({
               <Button
                 variant="ghost"
                 onClick={() => onOpenChange(false)}
-                className="text-foreground-faint hover:text-foreground-default hover:bg-surface-card"
               >
                 Close
               </Button>
@@ -421,7 +420,6 @@ export function ImportDialog({
               <Button
                 variant="ghost"
                 onClick={() => setPhase('input')}
-                className="text-foreground-faint hover:text-foreground-default hover:bg-surface-card"
               >
                 Back
               </Button>
@@ -592,10 +590,11 @@ export function parseMetadataImport(input: string): ImportItem[] {
   });
 }
 
-/** Entities: entity_id, entity_name, entity_type, entity_description, entity_aliases */
+/** Entities: entity_id, entity_name, entity_type, entity_description, entity_aliases, parent_entity_id (optional) */
 export function parseEntityImport(
   input: string,
-  entityTypes: { type_name: string; id: number }[]
+  entityTypes: { type_name: string; id: number }[],
+  entities: { id: number; entity_id: string }[] = []
 ): ImportItem[] {
   const { headers, rows } = parseCsv(input, ['entity_id', 'entity_name', 'entity_type']);
 
@@ -636,8 +635,16 @@ export function parseEntityImport(
         h.toLowerCase() === 'wb'
       )
     : -1;
+  const parentIndex = headers.length > 0
+    ? headers.findIndex((h) =>
+        h.toLowerCase() === 'parent_entity_id' ||
+        h.toLowerCase() === 'parent' ||
+        h.toLowerCase() === 'parent_id'
+      )
+    : -1;
 
   const typeMap = new Map(entityTypes.map((t) => [t.type_name.toLowerCase(), t.id]));
+  const entityIdMap = new Map(entities.map((e) => [e.entity_id.toLowerCase(), e.id]));
 
   return rows.map((row) => {
     const raw = row.join(',');
@@ -648,6 +655,7 @@ export function parseEntityImport(
     const aliasField = aliasIndex >= 0 ? stripQuotes(row[aliasIndex] || '') : '';
     const caseMatchRaw = caseMatchIndex >= 0 ? stripQuotes(row[caseMatchIndex] || '').toLowerCase() : '';
     const wordBoundaryMatchRaw = wordBoundaryMatchIndex >= 0 ? stripQuotes(row[wordBoundaryMatchIndex] || '').toLowerCase() : '';
+    const parentRaw = parentIndex >= 0 ? stripQuotes(row[parentIndex] || '').trim() : '';
 
     if (!entityId.trim()) {
       return { valid: false, error: 'Empty entity_id', raw, data: {} };
@@ -707,6 +715,20 @@ export function parseEntityImport(
       aliases = aliasResult.rows[0]?.map(stripQuotes).filter(Boolean) || [];
     }
 
+    let related_entity_id: number | undefined;
+    if (parentRaw) {
+      const parentDbId = entityIdMap.get(parentRaw.toLowerCase());
+      if (!parentDbId) {
+        return {
+          valid: false,
+          error: `Unknown parent_entity_id "${parentRaw}"`,
+          raw,
+          data: {},
+        };
+      }
+      related_entity_id = parentDbId;
+    }
+
     return {
       valid: true,
       raw,
@@ -719,6 +741,7 @@ export function parseEntityImport(
         aliases,
         case_match,
         word_boundary_match,
+        related_entity_id,
       },
     };
   });

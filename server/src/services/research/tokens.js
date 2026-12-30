@@ -6,10 +6,10 @@
  *   [[src — label → target]]      e.g. [[AcmeCore — depends-on → Billing]]
  */
 
-// [[Label (id)]]
-const ENTITY_TOKEN_RE = /\[\[[^\[\]]+?\s*\([^\)]+?\)\]\]/g;
-// [[src — label → target]]
-const EDGE_TOKEN_RE = /\[\[[^\[\]—]+?\s*—\s*[^\[\]—→]+?\s*→\s*[^\[\]]+?\]\]/g;
+// [[Label (id)]] — inner label may contain balanced [bracket] pairs (route params)
+const ENTITY_TOKEN_RE = /\[\[((?:[^()\[\]]|\[[^()\[\]]*\])*?)\s*\([^\)]+?\)\]\](?!\])/g;
+// [[src — label → target]] — segments may contain balanced [bracket] pairs (route params)
+const EDGE_TOKEN_RE = /\[\[((?:[^\[\]—→]|\[[^\[\]—→]*\])+?)\s*—\s*((?:[^\[\]—→]|\[[^\[\]—→]*\])+?)\s*→\s*((?:[^\[\]—]|\[[^\[\]—]*\])+?)\]\]/g;
 
 export function parseEntityTokens(query) {
   if (typeof query !== 'string') return [];

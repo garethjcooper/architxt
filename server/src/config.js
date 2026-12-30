@@ -141,18 +141,16 @@ LOG SAMPLE:
 
 **Connection Mappings:**
 
-| System From | System To | Flow Text | Direction | Description |
-|------|-----|------|-----------|
-| {system} | {system} | {text on flow line} | -> / <- / <-> / - | description of data/action |
+| From | To | Type | Label | Detail | Protocol | Format | Frequency | Auth | Encryption |
+|------|----|------|-------|--------|----------|--------|-----------|------|------------|
+| {system} | {system} | {edge type} | {short phrase, max 5 words} | {2-6 sentence description of the flow} | {e.g. HTTPS, gRPC, SFTP, Kafka} | {e.g. JSON, XML, CSV, protobuf, REST} | {e.g. real-time, on-demand, nightly} | {e.g. OAuth 2.0, mTLS, API key, JWT} | {e.g. TLS 1.3, AES-256-GCM at rest} |
 
-[/image]
-
-Directionality:
-
-• -> : One-way flow (A sends to B)
-• <- : One-way flow (B receives from A)
-• <-> : Bidirectional
-• - : No direction/no flow shown
+Column rules (match the edge-ctx table format):
+- Direction is implicit in From → To. Do NOT use direction symbols (->, <-, <->, -).
+- Type: pick from the valid Edge Type list.
+- Label: short phrase, max 5 words. Do not include system names or ids.
+- Detail: readable description of the flow, 2-6 complete sentences.
+- Use "-" for unknown or unsupported fields.
 
 [/image]`,
 
@@ -190,9 +188,9 @@ export const config = {
     serviceUrl: process.env.DOCLING_SERVICE_URL || 'http://localhost:5001',
     forceOcr: getEnv('ARCHITXT_DOCLING_FORCE_OCR', 'false') === 'true',
   },
-  gitdiagram: {
-    serviceUrl: process.env.GITDIAGRAM_SERVICE_URL || 'http://localhost:5002',
-    timeoutMs: parseInt(process.env.GITDIAGRAM_TIMEOUT_MS || '600000', 10),
+  architxtRepo: {
+    serviceUrl: process.env.ARCHITXT_REPO_SERVICE_URL || 'http://localhost:5002',
+    timeoutMs: parseInt(process.env.ARCHITXT_REPO_TIMEOUT_MS || '600000', 10),
   },
   gotenberg: {
     url: getEnv('ARCHITXT_GOTENBERG_URL', 'http://localhost:3031'),
@@ -203,7 +201,9 @@ export const config = {
   server: {
     port: parseInt(process.env.ARCHITXT_PORT || '3000', 10),
     host: process.env.ARCHITXT_HOST || '0.0.0.0',
-    env: process.env.ARCHITXT_NODE_ENV || 'development'
+    env: process.env.ARCHITXT_NODE_ENV || 'development',
+    // Optional bearer token gating /api/v1/* and /mcp*. Empty = auth off (local dev).
+    apiKey: getEnv('ARCHITXT_API_KEY', '')
   },
   ui: {
     port: parseInt(process.env.ARCHITXT_UI_PORT || '3001', 10),
@@ -299,6 +299,56 @@ export const config = {
     // will fall back to parsing reflect_response.content/text as the standard envelope.
     // Only valid standard envelopes are accepted; anything else fails as before.
     noStructuredOutputFallbackContent: getEnv('ARCHITXT_NO_STRUCTURED_OUTPUT_FALLBACK_CONTENT', 'false') === 'true',
+  },
+  entityCandidates: {
+    provider: getEnv('ARCHITXT_ENTITY_CANDIDATES_PROVIDER', 'ollama_cloud'),
+    model: getEnv('ARCHITXT_ENTITY_CANDIDATES_MODEL', providers.ollama_cloud.default_model),
+    temperature: parseFloat(getEnv('ARCHITXT_ENTITY_CANDIDATES_TEMPERATURE', '0.0')),
+    max_tokens: getEnv('ARCHITXT_ENTITY_CANDIDATES_MAX_TOKENS', '') !== ''
+      ? getInt('ARCHITXT_ENTITY_CANDIDATES_MAX_TOKENS', 0)
+      : 8192,
+    timeout_ms: getInt('ARCHITXT_ENTITY_CANDIDATES_TIMEOUT_MS', 300000),
+    system_prompt: getEnv(
+      'ARCHITXT_ENTITY_CANDIDATES_SYSTEM_PROMPT',
+      [
+        'You are an expert software-architecture entity extractor for a system called Architxt.',
+        'Given a histogram of recurring terms from one or more documents (with counts and a context',
+        'line each), decide which terms are real architectural entities worth tracking.',
+        '',
+        'Rules:',
+        '- Do NOT split phrases: a route like /:id/entities/:entity_id/overrides is ONE entity, never fragments.',
+        '- Ignore markdown table punctuation, filenames, and generic words (candidate, route, component...).',
+        '- Prefer the LONGEST meaningful form of a repeated phrase.',
+        '- Assign each kept term a type_name from the provided catalog, or null if unsure.',
+        '  External/third-party products (OpenAI, Anthropic, payment providers, SaaS vendors) belong to the',
+        '  system-level type in the catalog with Parent null — the outermost "distinct system" type.',
+        '  The service-level type is only for services internal to a system you own.',
+        '- Suggest alias_of when the term clearly matches an existing entity name/alias (normalized).',
+        '- Suggest parent_entity (entity_id) ONLY when a declared relation exists from the chosen type to the parent\'s type',
+        '  (the Type relations list shows which type may attach under which; e.g. a container type attaching under a system type).',
+        '  If no relation exists for the chosen type, Parent MUST be null — never invent parent/child pairs.',
+        '  Pick the parent from the provided root options for that from-type only.',
+        '',
+        'Return ONLY a markdown table with columns: Value | Count | Type | Alias Of | Parent | Rationale.',
+        'No prose, no code fences.',
+      ].join('\n'),
+    ),
+    task_prompt: getEnv(
+      'ARCHITXT_ENTITY_CANDIDATES_TASK_PROMPT',
+      [
+        'Documents: {{DOCUMENTS}}',
+        'Entity type catalog (type_name, description, id pattern):',
+        '{{TYPE_CATALOG}}',
+        'Type relations (from -[edge]-> to, required):',
+        '{{TYPE_RELATIONS}}',
+        'Existing root options per from-type:',
+        '{{ROOT_OPTIONS}}',
+        'Already matched entities:',
+        '{{MATCHED}}',
+        'Histogram entries (value | count | sample context):',
+        '{{HISTOGRAM}}',
+      ].join('\n'),
+    ),
   },
   traceProfileSuggest: {
     provider: getEnv('ARCHITXT_TRACE_PROFILE_SUGGEST_PROVIDER', 'ollama_cloud'),

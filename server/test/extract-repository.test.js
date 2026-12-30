@@ -1,6 +1,6 @@
 /**
  * Tests for the extract-repository pipeline stage and daemon routing.
- * The gitdiagram-serve HTTP client is stubbed via a local HTTP server.
+ * The architxt-repo HTTP client is stubbed via a local HTTP server.
  */
 
 import { test, before, after } from 'node:test';
@@ -12,12 +12,15 @@ let stubServer;
 let stubPort;
 let lastRequest = null;
 let stubResponse = {
-  ok: true,
-  repo: { path: '/repos/demo', head: 'abc123', branch: 'main' },
-  explanation: { text: 'A demo repo.' },
-  graphStats: { nodes: 1, edges: 0 },
-  mermaid: 'graph TD\n  n_a["A"]',
-  usage: { promptTokens: 10, completionTokens: 20 },
+  structured: '## Blocks\n\n| Block | Kind | Confidence | Parts | Signals | Evidence |\n|---|---|---|---|---|---|\n| Express | web-server | confirmed | server | import, routes | 12 routes in server |',
+  surface: {
+    routes: ['POST /v1/analyze'],
+    consumedHosts: [],
+  },
+  blocks: [{ id: 'b1', name: 'Express', kind: 'web-server', confidence: 'confirmed', parts: ['server'], signals: ['import', 'routes'], evidence: ['12 routes in server'] }],
+  edges: [{ from: 'server', rel: 'serves', to: 'Express', count: 5, confidence: 'confirmed', evidence: 'server/src/index.js' }],
+  explanation: 'A demo repo.',
+  stats: { files: 3, imports: 2, blocks: 1, edges: 1, head: 'abc123' },
 };
 
 before(async () => {
@@ -42,31 +45,34 @@ before(async () => {
   });
   await new Promise((resolve) => stubServer.listen(0, '127.0.0.1', resolve));
   stubPort = stubServer.address().port;
-  process.env.GITDIAGRAM_SERVICE_URL = `http://127.0.0.1:${stubPort}`;
+  process.env.ARCHITXT_REPO_SERVICE_URL = `http://127.0.0.1:${stubPort}`;
 });
 
 after(() => stubServer?.close());
 
 test('analyzeRepository posts repo URI and returns parsed result', async () => {
-  const { analyzeRepository } = await import('../src/services/gitdiagram/client.js');
-  const result = await analyzeRepository('https://github.com/example/demo', { maxSourceFiles: 5 });
+  const { analyzeRepository } = await import('../src/services/architxt-repo/client.js');
+  const result = await analyzeRepository('https://github.com/example/demo', { maxFiles: 500 });
   assert.equal(lastRequest.url, '/v1/analyze');
-  assert.deepEqual(lastRequest.body, { repo: 'https://github.com/example/demo', options: { maxSourceFiles: 5 } });
-  assert.equal(result.mermaid, stubResponse.mermaid);
+  assert.deepEqual(lastRequest.body, { repo: 'https://github.com/example/demo', maxFiles: 500 });
+  assert.equal(result.structured, stubResponse.structured);
   assert.equal(result.explanation, 'A demo repo.');
-  assert.equal(result.repo.head, 'abc123');
+  assert.equal(result.stats.head, 'abc123');
+  assert.deepEqual(result.surface, stubResponse.surface);
+  assert.deepEqual(result.blocks, stubResponse.blocks);
+  assert.deepEqual(result.edges, stubResponse.edges);
 });
 
 test('analyzeRepository surfaces service errors', async () => {
-  const { analyzeRepository } = await import('../src/services/gitdiagram/client.js');
+  const { analyzeRepository } = await import('../src/services/architxt-repo/client.js');
   await assert.rejects(() => analyzeRepository('/fail'), /not a git repo/);
 });
 
-test('extract-repository stage emits document-md as markdown with fenced mermaid only', async () => {
+test('extract-repository stage emits document-md with explanation + structured report', async () => {
   const stage = await import('../src/pipeline/stages/extract-repository.js');
   const out = await stage.execute(
     {},
-    { gitdiagram: { serviceUrl: `http://127.0.0.1:${stubPort}` } },
+    { architxtRepo: { serviceUrl: `http://127.0.0.1:${stubPort}` } },
     { doc_id: 1, source_path: 'https://github.com/example/demo', doc_processing_options: { repo_uri: 'https://github.com/example/demo' } },
     {},
     {},
@@ -76,13 +82,13 @@ test('extract-repository stage emits document-md as markdown with fenced mermaid
   // Plain markdown, not a JSON envelope
   assert.match(md.data, /A demo repo\./);
   assert.doesNotMatch(md.data.trim(), /^\{/);
-  // Mermaid in a fenced mermaid block
-  assert.match(md.data, /```mermaid\n[\s\S]*graph TD[\s\S]*```/);
-  // No structured graph block — explanation + mermaid only
+  // Structured report block included
+  assert.match(md.data, /## Blocks/);
   assert.doesNotMatch(md.data, /```json/);
   assert.ok(!out.stageOutput.find((o) => o.name === 'document-envelope'), 'no separate envelope artifact');
-  assert.equal(out.stageMetrics.nodes, 1);
-  assert.equal(out.stageMetrics.edges, 0);
+  assert.equal(out.stageMetrics.files, 3);
+  assert.equal(out.stageMetrics.links, 2);
+  assert.equal(out.stageMetrics.repoHead, 'abc123');
   const images = out.stageOutput.find((o) => o.name === 'document-images');
   assert.deepEqual(images.data, []);
 });
@@ -91,7 +97,7 @@ test('extract-repository stage fails cleanly without repo_uri', async () => {
   const stage = await import('../src/pipeline/stages/extract-repository.js');
   const out = await stage.execute(
     {},
-    { gitdiagram: { serviceUrl: `http://127.0.0.1:${stubPort}` } },
+    { architxtRepo: { serviceUrl: `http://127.0.0.1:${stubPort}` } },
     { doc_id: 2, source_path: 'UPLOADING', doc_processing_options: {} },
     {},
     {},
@@ -106,7 +112,7 @@ test('daemon routes repository docs to the extract-repository pipeline definitio
   const repoDef = getExtractRepositoryPipelineDefinition({});
   assert.equal(repoDef.name, 'extract-repository');
   assert.equal(repoDef.stages[0].stage, 'extract-repository');
-  assert.ok(repoDef.stages[0].config.gitdiagram, 'stage config carries gitdiagram service config');
+  assert.ok(repoDef.stages[0].config.architxtRepo, 'stage config carries architxt-repo service config');
 
   // Sanity: the other two types still route to their own pipelines
   assert.equal(getExtractTracePipelineDefinition({}).name, 'extract-trace');
@@ -119,7 +125,7 @@ test('schema migration widens doc_source_type CHECK to include repository', asyn
   const os = await import('node:os');
   const path = await import('node:path');
   const fs = await import('node:fs');
-  const tmp = path.join(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'gds-schema-')), 't.db');
+  const tmp = path.join(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'architxt-schema-')), 't.db');
   const db = new Database(tmp);
   ensureSchema(db);
   const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='documents'").pluck().get();
@@ -146,11 +152,14 @@ test('schema seeds system source tags with generated_by=system', async () => {
   assert.match(tagsSql, /'system'/, 'tags CHECK allows system');
   const names = db.prepare("SELECT tag_name, tag_generated_by FROM tags ORDER BY tag_name").all()
     .filter((r) => r.tag_name.startsWith('ARCHITXT-'));
-  assert.deepEqual(names, [
-    { tag_name: 'ARCHITXT-DOC', tag_generated_by: 'system' },
-    { tag_name: 'ARCHITXT-REPO', tag_generated_by: 'system' },
-    { tag_name: 'ARCHITXT-TRACE', tag_generated_by: 'system' },
-  ]);
+  assert.ok(names.some((r) => r.tag_name === 'ARCHITXT-COMPONENT-DESIGN' && r.tag_generated_by === 'system'));
+  // Taxonomy + scope seed rows are system tags too.
+  for (const expected of ['ARCHITXT-MODEL', 'ARCHITXT-REFERENCE', 'ARCHITXT-CHANGE',
+    'ARCHITXT-COMPONENT-DESIGN', 'ARCHITXT-REPO', 'ARCHITXT-TRACE',
+    'ARCHITXT-DOMAINS', 'ARCHITXT-ADRS', 'ARCHITXT-BUSINESS-CAPABILITIES',
+    'ARCHITXT-REQUIREMENTS', 'ARCHITXT-MSD-SAD', 'ARCHITXT-DSD', 'ARCHITXT-HLD']) {
+    assert.ok(names.some((r) => r.tag_name === expected && r.tag_generated_by === 'system'), `missing system tag ${expected}`);
+  }
   db.close();
 });
 
@@ -178,30 +187,29 @@ test('applySystemSourceTag stamps the matching system tag (idempotent)', async (
   db.close();
 });
 
-test('extract-repository stage sends per-document gitdiagram overrides, omitting blanks', async () => {
+test('extract-repository stage sends per-document architxt_repo overrides, omitting blanks', async () => {
   const stage = await import('../src/pipeline/stages/extract-repository.js');
   const out = await stage.execute(
     {},
-    { gitdiagram: { serviceUrl: `http://127.0.0.1:${stubPort}` } },
+    { architxtRepo: { serviceUrl: `http://127.0.0.1:${stubPort}` } },
     {
       doc_id: 3,
       source_path: 'https://github.com/example/demo',
       doc_processing_options: {
         repo_uri: 'https://github.com/example/demo',
-        gitdiagram: { maxSourceFiles: 60, maxSourceChars: 120000, maxSourceFileBytes: 262144, maxFactFiles: null, maxFactHeadBytes: 8192, model: 'gpt-oss' },
+        architxt_repo: { maxFiles: 500, maxBlocks: null, depth: 'all', explain: false },
       },
     },
     {},
     {},
   );
   assert.equal(out.stageResult.success, true);
-  // null (blank) fields are omitted so service env defaults apply; set fields pass through
-  // (model is no longer a per-document override — the service model is used)
-  assert.deepEqual(lastRequest.body.options, {
-    maxSourceFiles: 60,
-    maxSourceChars: 120000,
-    maxSourceFileBytes: 262144,
-    maxFactHeadBytes: 8192,
+  // null (blank) fields are omitted so service env defaults apply; set fields pass through.
+  // maxBlocks/depth are dead knobs — never forwarded.
+  assert.deepEqual(lastRequest.body, {
+    repo: 'https://github.com/example/demo',
+    maxFiles: 500,
+    explain: false,
   });
 });
 
@@ -209,33 +217,71 @@ test('extract-repository stage sends no options when per-document block is empty
   const stage = await import('../src/pipeline/stages/extract-repository.js');
   const out = await stage.execute(
     {},
-    { gitdiagram: { serviceUrl: `http://127.0.0.1:${stubPort}` } },
+    { architxtRepo: { serviceUrl: `http://127.0.0.1:${stubPort}` } },
     {
       doc_id: 4,
       source_path: 'https://github.com/example/demo',
-      doc_processing_options: { repo_uri: 'https://github.com/example/demo', gitdiagram: { maxSourceFiles: null, model: '' } },
+      doc_processing_options: { repo_uri: 'https://github.com/example/demo', architxt_repo: { maxFiles: null, maxBlocks: 12, depth: 'all' } },
     },
     {},
     {},
   );
   assert.equal(out.stageResult.success, true);
-  assert.deepEqual(lastRequest.body.options, {});
+  assert.deepEqual(lastRequest.body, { repo: 'https://github.com/example/demo' });
 });
 
-test('buildMarkdown renders explanation + mermaid only (no json fence)', async () => {
+test('buildMarkdown renders explanation + structured report (no json fence, no mermaid)', async () => {
   const { buildMarkdown } = await import('../src/pipeline/stages/extract-repository.js');
   const result = {
     repo: { path: '/repos/architxt-abc', remoteUri: 'https://example/repo.git', head: 'a'.repeat(40), commitDate: '2026-11-21T08:00:00+00:00' },
     explanation: 'The API server routes documents.',
-    graphStats: { nodes: 2, edges: 1 },
-    mermaid: 'graph TD\n  api-->ext',
+    structured: '## Blocks\n\n| Block | Kind |',
+    stats: { files: 2, imports: 1, head: 'a'.repeat(40) },
   };
   const md = buildMarkdown(result);
   // Provenance line names repo + full commit SHA + commit date
   assert.match(md, /^> https:\/\/example\/repo\.git · @ [0-9a-f]{40} · \d{4}-/m);
   assert.match(md, /The API server routes documents\./);
-  assert.match(md, /```mermaid\n[\s\S]*api-->ext[\s\S]*```/);
+  assert.match(md, /## Blocks/);
   assert.doesNotMatch(md, /```json/);
+  assert.doesNotMatch(md, /```mermaid/);
   // Explanation object form also works
   assert.match(buildMarkdown({ ...result, explanation: { text: 'Obj form.' } }), /Obj form\./);
+});
+
+test('buildMarkdown renders the surface block as an External Surface table (concrete columns only)', async () => {
+  const { buildMarkdown, buildSurfaceMarkdown } = await import('../src/pipeline/stages/extract-repository.js');
+  const result = {
+    repo: { path: '/repos/architxt-abc', head: 'a'.repeat(40) },
+    explanation: 'Prose.',
+    structured: '## Blocks\n',
+    surface: {
+      routes: ['POST /v1/analyze'],
+      consumedHosts: [
+        { target: 'api.stripe.com', via: 'code', evidencePath: 'server/pay.js' },
+      ],
+    },
+  };
+  const md = buildMarkdown(result);
+  assert.match(md, /## External Surface/);
+  assert.match(md, /\*\*Exposed:\*\*/);
+  assert.match(md, /\| Kind \| Detail \| Component \| Confidence \|/);
+  assert.doesNotMatch(md, /Protocol/);
+  assert.match(md, /\| route \| POST \/v1\/analyze \| - \| candidate \|/);
+  assert.match(md, /\*\*Consumed:\*\*/);
+  assert.match(md, /\| Target \| Via \|/);
+  assert.match(md, /\| api\.stripe\.com \| code \|/);
+  // pipe in values is escaped
+  assert.equal(buildSurfaceMarkdown({ exposed: [{ kind: 'route', detail: 'a|b' }] }).includes('a\\|b'), true);
+  // architxt-repo shape: { routes: string[], consumedHosts: [...] }
+  const repoShape = buildSurfaceMarkdown({ routes: ['/health', '/v1/analyze'], consumedHosts: [{ target: 'api.openai.com', via: 'code' }] });
+  assert.match(repoShape, /\| route \| \/health \| - \| candidate \|/);
+  // new repo shape: routes as { detail, component } objects
+  const objShape = buildSurfaceMarkdown({ routes: [{ detail: '/v1/analyze', component: 'server' }], consumedHosts: [] });
+  assert.match(objShape, /\| route \| \/v1\/analyze \| server \| candidate \|/);
+  assert.match(repoShape, /\| api\.openai\.com \| code \|/);
+  // no surface -> no section
+  assert.doesNotMatch(buildMarkdown({ explanation: 'x' }), /External Surface/);
+  assert.equal(buildSurfaceMarkdown(null), '');
+  assert.equal(buildSurfaceMarkdown({}), '');
 });

@@ -39,10 +39,12 @@ Views are opened as tabs in the panel header.
 The **MCP assist** slider sits in the panel header, left of the **Controls** slider. It is off by default and everything behaves as usual. When you turn it **on** — useful when an agent is editing the same view over MCP — auto-save on every change is suspended:
 
 - Your local edits (node moves, graph changes, control tweaks) are held unsaved instead of overwriting the server state, so MCP-side changes are not clobbered.
-- A **Save** button (disk icon) appears next to the rename pencil; it is highlighted when there are unsaved changes. Click it to persist everything at once.
+- A **Save** button (disk icon) appears next to the rename pencil; it is highlighted when there are unsaved changes (dirty dot on the tab). Click it to persist everything at once.
 - The active view **refreshes automatically every 5 seconds**, so changes made over MCP appear live on the canvas.
 
-Turn the slider off to return to per-change auto-save; any still-unsaved local changes are discarded.
+Turn the slider off to return to per-change auto-save; any still-unsaved local changes are discarded (you'll be asked to confirm).
+
+While an agent works over MCP, external edits surface here and elsewhere as **toasts** and a **three-colour change glow** (green = added, orange = updated, red = removed) — see [MCP UI assist](../mcp-server/mcp-ui-assist) for the standard meaning of these signals.
 
 ### View groups
 

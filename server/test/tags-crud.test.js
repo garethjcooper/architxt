@@ -26,13 +26,13 @@ function closeAndDelete({ db, file }) {
 test('system tags cannot be updated (FORBIDDEN)', async () => {
   const ctx = tempDb();
   try {
-    const tag = getTagByName(ctx.db, 'ARCHITXT-DOC');
+    const tag = getTagByName(ctx.db, 'ARCHITXT-COMPONENT-DESIGN');
     assert.ok(tag?.data, 'seeded system tag exists');
     const result = updateTag(ctx.db, tag.data.tag_id, { tag_name: 'RENAMED' });
     assert.equal(result.success, false);
     assert.equal(result.code, 'FORBIDDEN');
     // Name unchanged
-    const after = getTagByName(ctx.db, 'ARCHITXT-DOC');
+    const after = getTagByName(ctx.db, 'ARCHITXT-COMPONENT-DESIGN');
     assert.ok(after?.data, 'original name still present');
   } finally {
     closeAndDelete(ctx);

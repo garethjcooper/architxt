@@ -4,7 +4,7 @@ sidebar_position: 2
 
 # Tools and the Exploration Ladder
 
-The MCP server exposes **37 query tools** on `POST /mcp` plus two manage tools on `POST /mcp/manage`, and three resources on the query endpoint. Tool descriptions are the primary guidance surface: each one names when to use it, its place in the workflow, and its tuning knobs. The server `instructions` and the `architxt://workflow` resource define the required answer sequence (below).
+The MCP server exposes **37 query tools** on `POST /mcp` plus thirty-one manage tools on `POST /mcp/manage`, and five resources on the query endpoint. Tool descriptions are the primary guidance surface: each one names when to use it, its place in the workflow, and its tuning knobs. The server `instructions` and the `architxt://workflow` resource define the required answer sequence (below).
 
 ## The answer workflow (required sequence)
 
@@ -25,6 +25,17 @@ DECISION 1: enough to answer? YES → answer now (cite mental-model ext_ids / me
 PHASE B — ask ONCE with a narrow question (optionally AQL-structured) targeting the named gaps
           (async handle → get_operation; default is synchronous).
 DECISION 2: enough now? YES → answer. NO → formulate the deeper question but ASK THE USER first.
+PHASE C — persist the results:
+  - Curated page: list_sessions / create_session → save_curated_page (section refs + payloads
+    from the ask result); mutate afterwards with add_curated_section / delete_curated_section,
+    update_session / delete_session.
+  - View: search_entities / get_entity_graph / find_paths → save_view with bare canonical ids.
+    Edges: "all" = induced subgraph of nodes[]; an explicit list of { ref_id } or
+    { source_ref_id, target_ref_id } (from/to accepted as aliases, so ask graph-section edges
+    drop straight in); omitted = hindsight skeleton edges only. Prefer contextual-graph-sourced
+    edges (detail="with_graph" / find_paths hops) — hindsight skeleton edges are co-occurrence
+    only and are auto-attached anyway. Then update_view / arrange_view (auto ELK: group-preserving,
+    non-overlapping) / group_view_nodes / delete_view; organize with the view-group tools.
 ```
 
 Rules: never call `ask` before Phase A; never call it twice without user approval; graph node selection happens in `search_entities`/`get_entity_graph`, not inside `query` text; `search_content` takes keywords (not NL questions — that is `ask_initial`'s job), and `ask_initial` output is a discovery probe, not a final answer.
@@ -53,15 +64,17 @@ Rules: never call `ask` before Phase A; never call it twice without user approva
 | `update_session` | `session_id` | Partial patch — `title` and/or `description` (empty string clears); status/scope changes are parked |
 | `delete_session` | `session_id`, `confirm: true` | Permanently deletes the workspace and cascades its steps/pages — rejected without `confirm: true` |
 | `save_curated_page` | `session_id`, `title`, `sections[]` | Save ask sections as a curated page; optional `description` shown in `list_context_artifacts kind=curated_page` |
+| `save_curated_page_from_view` | `view_id`, `formats[]` | Convert a saved view into curated-page sections (the "Save to..." equivalent). Create a new page with `session_id` + `title` (optional `description`), or append to an existing page with `page_id` (rstep:id) — graph replaces, tables/diagrams append |
 
 ### Views and view groups (local writes, sub-100ms)
 
 | Tool | Required args | Returns |
 |---|---|---|
-| `save_view` | `name`, `nodes[]` | Create a view from canonical graph refs; optional `description`, `diagram_type`, `group_id` (`vg:<uuid>` — omit to file under the default "Views WIP" group). Returns `view:<uuid>` |
+| `save_view` | `name`, `nodes[]` | Create a view from canonical graph refs; optional `description`, `diagram_type`, `group_id` (`vg:<uuid>` — omit to file under the default "Views WIP" group). `edges`: `"all"` = induced subgraph, an explicit list (`ref_id` exact edge, or `source_ref_id`/`target_ref_id` — `from`/`to` accepted as aliases), or omitted = hindsight skeleton edges only (auto-attached per included node pair). Prefer contextual-graph-sourced edges over hindsight skeleton. Returns `view:<uuid>` |
 | `update_view` | `view_id` | Patch a view — `name`, `description`, `diagram_type`, `group_id` (move between groups), or replacement `graph` |
 | `delete_view` | `view_id`, `confirm: true` | Permanently deletes one view and cascade-deletes its timeline snapshots — rejected without `confirm: true`; for whole groups use `delete_view_group` |
-| `arrange_view` | `view_id`, `mode` | Layout: `auto` (server ELK), `manual` positions, or `viewport` |
+| `arrange_view` | `view_id`, `mode` | Layout: `auto` (server ELK — preserves canvas group membership, non-overlapping boxes; tune `node_spacing`/`layer_spacing`), `manual` positions (entries accept optional `parent` = group node id to file a node under a canvas group; `replace=true` drops unlisted nodes' positions and parents), or `viewport` |
+| `group_view_nodes` | `view_id`, `node_ids[]` | Atomically create a canvas group (omit `group_id`, optional `label`), add nodes to an existing `group_id`, or ungroup via `remove_from` — enforces group membership invariants in one update |
 | `list_view_groups` | — | View groups in scope, ids as `vg:<uuid>`, with optional `description` per group |
 | `save_view_group` | `name` | Create a view group (optional `description`, like workspaces) — returns `vg:<uuid>` |
 | `update_view_group` | `group_id` | Rename a group and/or set its `description` (empty string clears); move *views* with `update_view group_id` instead |
@@ -73,6 +86,49 @@ Rules: never call `ask` before Phase A; never call it twice without user approva
 |---|---|---|
 | `health` | — | `{status, timestamp}`; use first to confirm reachability |
 | `list_documents` | — | Ingested documents, newest first, optional status filter |
+| `list_contexts_manage` | — | All contexts: id, description, generated_by, usage_count (documents referencing it), timestamps. System contexts (derived from doc_source_type) are read-only |
+| `save_context` | `description` | Create a context; `generated_by` is `user` (default) or `import` — `system` is reserved. Returns `{id}` |
+| `update_context` | `id`, `description` | Patch a context's description; system contexts rejected |
+| `delete_context` | `id` | Delete a context; referencing documents become context-less (FK `ON DELETE SET NULL`); system contexts rejected |
+| `set_document_context` | `document_ids[]`, `context_id` | Attach a context to documents (sets the user context, separate from the system one); `context_id: null` detaches. Returns `{docsUpdated}` |
+| `list_entity_types_manage` | — | All entity types with id-pattern settings and architecture mappings. Typed relationships between types are listed via `list_entity_type_relations_manage` |
+| `save_entity_type` | `type_name` | Create an entity type; pattern fields validated when `uses_entity_id_pattern` is true. Typed relationships to other types are declared separately via `save_entity_type_relation`; returns `{id}` |
+| `update_entity_type` | `id` | Patch an entity type (≥1 field); turning the pattern off clears pattern fields |
+| `delete_entity_type` | `id` | Delete an entity type; fails while entities still reference it |
+| `get_next_entity_id` | `type_id` | Next formatted entity id from the type's pattern (`ENT-001` style), or `null` if no pattern; `exclude_entity_id` skips an existing id when editing |
+| `list_entity_type_relations_manage` | — | All typed relations between entity types (from_type `-[edge]->` to_type, e.g. `a-sys -[exposes]-> a-int`) with cardinality and required flag |
+| `save_entity_type_relation` | `from_type_id`, `to_type_id`, `edge_type_id` | Create a typed relation between two entity types; `cardinality` is free text (default `many`); `required` marks relations every entity of the to-type must have |
+| `update_entity_type_relation` | `id` | Patch a type relation (cardinality and/or required only; from/to/edge are its identity) |
+| `delete_entity_type_relation` | `id` | Delete a type relation by numeric id |
+| `list_entity_relations_manage` | — | All instance-level relations (from_entity `-[edge]->` to_entity, e.g. `SYS-001 -[exposes]-> INT-003`) |
+| `save_entity_relation` | `from_ent_id`, `to_ent_id`, `edge_type_id` | Create an instance-level relation; both entities' types must match a declared type relation |
+| `delete_entity_relation` | `id` | Delete an instance relation |
+| `get_entity_relations` | `entity_id` | Relations of one entity, split into incoming/outgoing |
+| `list_entities_manage` | — | All entities with type name + aliases; optional `type_name`/`query` filters, `limit`/`offset` paging, returns `{total, count, entities}` |
+| `save_entity` | `type_name`, `name` | Create an entity by type **name**; `entity_id` is optional for patterned types (auto-allocated from the id pattern). `name` is the raw matched text only — for parent-scoped types the server composes `{from-type}:{parent-entity-id}:{local}`. When the type declares a required incoming relation, `related_entity_id` is **required** and accepts a numeric id, an entity_id string, or a name/alias (resolved server-side); the parent link is stored as an instance relation |
+| `save_entities` | `entities[]` | Batch create — same fields as `save_entity` per entry. **Not atomic**: each entry is attempted and reported individually (`{created, failed, results[]}` with per-item ok/error); patterned entries without `entity_id` get sequential auto-allocated ids |
+| `update_entity` | `id` | Patch an entity (≥1 field); id/name/alias changes re-run the uniqueness check (per parent scope for parent-scoped types); `entity_id` is immutable; `type_id` change is rejected for entities linked by a relation; `related_entity_id` re-points the parent link, `null` clears it |
+| `delete_entity` | `id` | Delete an entity |
+| `list_edge_types_manage` | — | All edge (relationship) types |
+| `save_edge_type` | `type_name`, `description` | Create an edge type; `type_name` must be a lowercase slug, unique; returns `{id}` |
+| `update_edge_type` | `id` | Patch an edge type (≥1 field) |
+| `delete_edge_type` | `id` | Delete an edge type |
+| `entity_histogram` | `document_ids` | Value histogram across the lines of the given documents; each entry flagged `matched` when it exists as an entity name/alias. Token values + short context windows only, never full document text — use to find entity candidates, then `save_entity` |
+| `entity_tag_scan` | `document_ids`, optional `entity_ids[]` | Validate entity-tag changes: scans documents with the full catalog (name + id + aliases) and returns per-entity counts split into `tagMatches` (existing tags) vs `textMatches` (raw text), with a few sample matched texts. Counts only, never document text. STEP 3 of the refactor loop — see below |
+| `entity_candidates` | `document_ids` | LLM-proposed entity candidates (COST LLM). Builds the histogram, then one model call proposes a **markdown table** (`Value | Count | Type | Alias Of | Parent | Rationale`) returned as `candidates_markdown`, plus `type_relations`, `parent_options` (concrete existing entities per declared relation), `root_options` (attach-to choices per from-type), and `matched`. Human-in-the-loop: present the table, let the human accept/review/skip per group, pass the picked parent from `root_options` as `related_entity_id` to `save_entity`, pass the RAW matched text as `name`, and re-call after saves — accepted candidates flip to matched |
+| `list_changes` | — | Rows from the append-only **change log** (`change_log` table, newest first): `table`, `rowId`, `op` (`insert`/`update`/`delete`/`undo`), `before`/`after` row JSON, `actor` (`ui`/`mcp`/`sync`/`system`), `actorRef` (for `actor=mcp` this is the `mcp_tool_calls` id that caused the change), `batch`, `undoneBy`. Optional `limit` (1–500, default 100), `table`, `rowId`, `actor`, `batch` filters. Every write through the REST or MCP surface is recorded here. |
+| `undo_change` | `change_id` | Undo one change-log row: restores the before-image (deletes the row for an insert, re-inserts it for a delete, reverts the fields for an update), appends an `op="undo"` row, and marks the original `undoneBy`. The log is never rewritten. Refuses already-undone rows and undo rows. Use after a bad `save_entity`/`update_view`/etc. |
+
+### Entity refactoring (manage endpoint, local writes)
+
+A three-step loop for removing or collapsing entities across documents. Descriptions are self-documenting: each tool names its step and the expected post-condition.
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `entity_refactor_preview` | `source_ids[]` | STEP 1 — impact analysis: affected documents, mental models, and relations with matched texts and per-row source entity ids. Keep the affected `document_ids` for step 3 |
+| `entity_refactor_remove` | `source_ids[]`, optional `delete_entities`, `confirm_models` | STEP 2 — strips the sources' tags from all documents (matched text kept), swaps document-tag junctions, optionally deletes the entities. Aborts with `MODEL_IMPACT` when models are affected and `confirm_models` is not `true`. Returns a per-document report (updated/failed rows, per-entity counts) |
+| `entity_refactor_replace` | `source_ids[]`, `target_entity_id`, optional `harvest_aliases` | STEP 2 — rewrites the sources' tags to the target (matched text preserved), swaps junctions, and with `harvest_aliases: true` copies source names/aliases/matched texts into the target's alias list so future scans re-detect them. Returns per-document report, coverage warnings, harvested aliases |
+| `entity_tag_scan` | `document_ids`, optional `entity_ids[]` | STEP 3 — validates the write: removed sources should show `tagMatches: 0` (text matches may remain when aliases were harvested); a replace target should show its new tag count |
 
 ### Local contextual graph (sub-100ms, no Hindsight call)
 
@@ -112,7 +168,7 @@ Rules: never call `ask` before Phase A; never call it twice without user approva
 
 | URI | Content |
 |---|---|
-| `architxt://workflow` | The required answer workflow: Phase A local gathering → Decision 1 → one targeted `ask` → Decision 2 → ask before deeper analysis |
+| `architxt://workflow` | The required answer workflow: Phase A local gathering → Decision 1 → one targeted `ask` → Decision 2 → ask before deeper analysis → Phase C persist (curated page via `save_curated_page`, view via `save_view` + `update_view`/`arrange_view`/`group_view_nodes`) |
 | `aql://grammar` | Compact reference for the Architxt Query Language used by `ask` |
 | `architxt://envelope` | UnifiedEnvelope schema — output shape of `ask` and mental models, and how evidence ids trace to source memories |
 | `architxt://mermaid` | Index of all per-diagram-type syntax resources |

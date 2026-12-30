@@ -68,7 +68,7 @@ Many mental models use a standard data envelope schema in json. The shape is sho
   disposition: { empathy: 1, literalism: 4, skepticism: 1 },
   retain_extraction_mode: 'verbose',
   retain_chunk_size: 2000,
-  default_observation_scopes: 'per_tag',
+  default_observation_scopes: 'combined',
 };
 
 const EXTRACTION_MODES = ['concise', 'verbose', 'custom', 'verbatim', 'chunks'];

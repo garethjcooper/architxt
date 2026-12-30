@@ -947,7 +947,7 @@ function buildValueHistogram(rows, {
   const sorted = [...valueStats.entries()]
     .filter(([, v]) => v.count >= minCount && v.count < constantCutoff && (!shapes || shapes.has(v.shape)))
     .map(([value, v]) => ({
-      value: value.length > 80 ? `${value.slice(0, 80)}…` : value,
+      value: value.length > 200 ? `${value.slice(0, 200)}…` : value,
       count: v.count,
       rowCount: totalRows,
       shape: v.shape,

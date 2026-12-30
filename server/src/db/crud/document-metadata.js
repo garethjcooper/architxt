@@ -1,5 +1,6 @@
 import { stmt } from '../../cache.js';
 import { dbExec, requireInt } from '../../utils/db-helpers.js';
+import { ENTITY_TAG_REGEX_SOURCE } from '../../entity-tag-format.js';
 
 const TABLE = 'document_metadata';
 
@@ -33,7 +34,7 @@ const DOCUMENT_FIELD_EXPANDERS = {
   'architxt-entities': (doc, db) => {
     if (!doc.doc_content) return null;
     // Active format: v2-single → [[MatchedText (EntityId)]]
-    const regex = /\[\[(.*?)\s*(?:\(([^)]*)\))?\]\]/g;
+    const regex = new RegExp(ENTITY_TAG_REGEX_SOURCE, 'g');
     const ids = new Set();
     let m;
     while ((m = regex.exec(doc.doc_content)) !== null) {

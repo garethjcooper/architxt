@@ -25,7 +25,8 @@ function freshDb() {
     mtc_result_bytes INTEGER,
     mtc_result_preview TEXT,
     mtc_operation_id TEXT,
-    mtc_client TEXT
+    mtc_client TEXT,
+    mtc_session TEXT
   )`);
   return db;
 }

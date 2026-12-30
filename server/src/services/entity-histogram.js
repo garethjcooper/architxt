@@ -15,7 +15,7 @@ export const DEFAULT_ENTITY_HISTOGRAM_KNOBS = {
   minSupport: 2,
   minSupportPct: 0,
   constantRatio: 0.9,
-  maxEntries: 200,
+  maxEntries: -1, // uncapped: entries are sorted by support, the LLM filters
   contextChars: 120,
   minTokenLength: 2,
 };

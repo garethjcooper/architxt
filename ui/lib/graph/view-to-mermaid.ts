@@ -13,6 +13,13 @@ export interface ViewToMermaidOptions {
   title?: string;
   /** Include edge labels. Defaults to true. */
   showEdgeLabels?: boolean;
+  /**
+   * Canvas group membership: map of node id -> group node id (from
+   * view.layout.positions `parent`). Group nodes (type 'group') are emitted
+   * as Mermaid `subgraph` blocks wrapping their members — the direct analog
+   * of the bounding group box on the canvas.
+   */
+  parentByNodeId?: Record<string, string | null | undefined>;
 }
 
 const DIRECTION_MAP: Record<string, 'TB' | 'BT' | 'RL' | 'LR'> = {
@@ -108,7 +115,7 @@ export function viewToMermaid(
   edges: MermaidEdgeInput[],
   options: ViewToMermaidOptions = {},
 ) {
-  const { direction = 'TB', title, showEdgeLabels = true } = options;
+  const { direction = 'TB', title, showEdgeLabels = true, parentByNodeId } = options;
   const flowchartDirection = DIRECTION_MAP[direction] ?? 'TB';
   const nodeSet = new Set(nodes.map((n) => n.id));
   const visibleEdges = edges.filter((e) => nodeSet.has(e.source) && nodeSet.has(e.target));
@@ -127,11 +134,38 @@ export function viewToMermaid(
 
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
   const mermaidIdByNodeId = new Map(nodes.map((n) => [n.id, mermaidNodeId(n)]));
+  const groupNodes = nodes.filter((n) => n.type === 'group');
+  const membersByGroup = new Map<string, ViewNode[]>();
+  if (parentByNodeId) {
+    for (const node of nodes) {
+      if (node.type === 'group') continue;
+      const parent = parentByNodeId[node.id];
+      if (!parent || !groupNodes.some((g) => g.id === parent)) continue;
+      const list = membersByGroup.get(parent) || [];
+      list.push(node);
+      membersByGroup.set(parent, list);
+    }
+  }
+  const groupedNodeIds = new Set([...membersByGroup.values()].flat().map((n) => n.id));
 
   for (const node of nodes) {
+    if (node.type === 'group') continue; // emitted as a subgraph below
+    if (groupedNodeIds.has(node.id)) continue; // emitted inside its subgraph
     const id = mermaidNodeId(node);
     const label = nodeLabel(node);
     lines.push(`    ${id}[${quotedLabel(label)}]`);
+  }
+
+  // Mermaid subgraph per canvas group. Subgraph ids go through the same
+  // safe-id escaping as nodes; the label is the group title.
+  for (const group of groupNodes) {
+    const members = membersByGroup.get(group.id) ?? [];
+    lines.push(`    subgraph ${safeNodeId(group.id)}[${quotedLabel(truncateLabel(group.label || group.id, 28))}]`);
+    for (const member of members) {
+      const id = mermaidIdByNodeId.get(member.id) ?? safeNodeId(member.id);
+      lines.push(`        ${id}[${quotedLabel(nodeLabel(member))}]`);
+    }
+    lines.push('    end');
   }
 
   for (const edge of visibleEdges) {

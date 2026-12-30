@@ -1,15 +1,27 @@
 import { Router } from 'express';
 import { mcpHandler, mcpManageHandler } from '../mcp/server.js';
 import { db } from '../db/connection.js';
-import { recordToolCall as _record } from '../db/crud/mcp-trace.js';
+import { recordToolCall as _record, updateToolCall } from '../db/crud/mcp-trace.js';
+import { actorContext, setActorContext } from '../db/crud/with-change-history.js';
 import { summarizeToolResult } from '../utils/result-preview.js';
 import { createLogger } from '../utils/logger.js';
 
 const logger = createLogger('mcp-route');
 
+/**
+ * Per-request actor context for change_log: the mtc_id of the tool call being
+ * served, so change rows join to the MCP trace. Set after the trace INSERT,
+ * read by CRUD wrappers via withChangeHistory.
+ */
+export const mcpActorContext = actorContext; // shared ALS: /mcp writes join mcp trace via mtc_id
 // Best-effort trace write; never throws into request handling.
 const traceToolCall = (row) => {
-  try { _record(db, row); } catch { /* tracing must not break requests */ }
+  try { return _record(db, row); } catch { /* tracing must not break requests */ }
+};
+
+// Best-effort trace completion of a pre-inserted row; never throws.
+const traceToolCallUpdate = (database, mtcId, fields) => {
+  try { updateToolCall(database, mtcId, fields); } catch { /* tracing must not break requests */ }
 };
 
 /**
@@ -55,10 +67,34 @@ const buildMcpRouter = (handler, label) => {
       : typeof req.body?.params?._meta?.['architxt/caller'] === 'string'
         ? req.body.params._meta['architxt/caller'].slice(0, 120)
         : null;
+    // Conversation correlation label (not a credential): caller supplies it per
+    // request via the x-session-id header or params._meta['architxt/session'].
+    // MCP 2026-07-28 is stateless, so this is the app-level session handle.
+    const session = typeof headers['x-session-id'] === 'string' && headers['x-session-id']
+      ? headers['x-session-id'].slice(0, 120)
+      : typeof req.body?.params?._meta?.['architxt/session'] === 'string'
+        ? req.body.params._meta['architxt/session'].slice(0, 120)
+        : null;
     const start = Date.now();
     let status = 0;
+    // Pre-insert the trace row so the mtc_id is known before the tool runs;
+    // change_log rows written by CRUD wrappers then join to it via ch_actor_ref.
+    const traceResult = traceToolCall({
+      method: method ?? '', tool: `${label}:${tool}`,
+      argKeys: method === 'tools/call' ? Object.keys(args) : undefined,
+      params: method === 'tools/call' && args && typeof args === 'object'
+        ? Object.fromEntries(Object.entries(args).filter(([, v]) =>
+            typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'))
+        : undefined,
+      client,
+      session,
+    });
+    const mtcId = traceResult?.success ? traceResult.data : null;
+    // ALS context is the primary channel; the module-level fallback covers
+    // any path where ALS propagation is unavailable.
+    const actorCtx = { actor: 'mcp', actorRef: mtcId != null ? String(mtcId) : null };
     try {
-      const webResponse = await handler.fetch(webRequest);
+      const webResponse = await mcpActorContext.run(actorCtx, () => handler.fetch(webRequest));
       status = webResponse.status;
       res.status(webResponse.status);
       webResponse.headers.forEach((value, key) => res.setHeader(key, value));
@@ -110,6 +146,23 @@ const buildMcpRouter = (handler, label) => {
         params.mode = args.mode === 'shallow' ? 'shallow' : 'deep';
         params.max_tokens = typeof args.max_tokens === 'number' ? args.max_tokens : 4096;
       }
+      // Complete the pre-inserted trace row with the outcome (duration, status,
+      // result preview, ...). The row was already inserted before the handler
+      // ran so change_log rows could reference its mtc_id.
+      if (mtcId != null) {
+        traceToolCallUpdate(db, mtcId, {
+          preview: typeof args.question === 'string' ? args.question.slice(0, 160)
+            : typeof args.query === 'string' ? args.query.slice(0, 160)
+            : null,
+          params,
+          durationMs: Date.now() - start,
+          status,
+          isError,
+          resultBytes: buf.length,
+          resultPreview,
+          operationId,
+        });
+      } else {
       traceToolCall({
         method: method ?? '',
         tool: `${label}:${tool}`,
@@ -125,13 +178,17 @@ const buildMcpRouter = (handler, label) => {
         resultPreview,
         operationId,
         client,
+        session,
       });
+      }
       res.send(buf);
     } catch (err) {
       status = 500;
       logger.error(`MCP ${label} ${method ?? 'unknown'} ${tool} threw (${Date.now() - start}ms)`, { error: err.message });
       traceToolCall({ method: method ?? '', tool: `${label}:${tool}`, durationMs: Date.now() - start, status, isError: true });
       res.status(500).json({ jsonrpc: '2.0', id: req.body?.id ?? null, error: { code: -32603, message: err.message } });
+    } finally {
+      setActorContext(null); // don't leak the mcp actor into later REST requests
     }
   });
   return router;

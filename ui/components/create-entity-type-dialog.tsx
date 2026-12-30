@@ -118,7 +118,7 @@ export function CreateEntityTypeDialog({ open, onOpenChange, onEntityTypeCreated
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) reset(); onOpenChange(v); }}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-[737px]">
         <DialogHeader>
           <DialogTitle className="text-xl font-semibold text-foreground-default">
             Create Entity Type
@@ -153,21 +153,18 @@ export function CreateEntityTypeDialog({ open, onOpenChange, onEntityTypeCreated
             />
           </div>
 
-          {/* Entity Id Pattern Toggle */}
-          <div className="flex items-center justify-between">
-            <div className="space-y-0.5">
-              <Label className="text-xs uppercase text-foreground-subtle font-medium">Use Entity Id Pattern</Label>
-              <p className="text-[10px] text-foreground-subtle">Generate formatted ids like PREFIX-001</p>
-            </div>
-            <Switch checked={usesPattern} onCheckedChange={(v) => setUsesPattern(v)} />
-          </div>
-
           {/* Pattern Fields */}
           <div className={`space-y-3 transition-opacity ${!usesPattern ? disabledClass : ''}`}>
-            <div className="flex gap-3 items-start">
+            <div className="flex gap-3 items-end">
+              <div className="space-y-2 shrink-0">
+                <Label className="text-xs uppercase text-foreground-subtle font-medium">Use Pattern</Label>
+                <div className="flex items-center h-8">
+                  <Switch checked={usesPattern} onCheckedChange={(v) => setUsesPattern(v)} />
+                </div>
+              </div>
               <div className="flex-1 space-y-2 min-w-0">
                 <Label htmlFor="cet-prefix" className="text-xs uppercase text-foreground-subtle font-medium">
-                  Id Format Prefix *
+                  Id Prefix *
                 </Label>
                 <Input
                   id="cet-prefix"
@@ -260,6 +257,9 @@ export function CreateEntityTypeDialog({ open, onOpenChange, onEntityTypeCreated
               />
             </div>
           </div>
+
+          {/* Related type / edge picker removed: typed relations between entity
+              types are managed via the entity type relations table. */}
 
           <div className="flex justify-end gap-3 pt-4 border-t border-border-default">
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} className="text-foreground-faint hover:text-foreground-default hover:bg-surface-card">

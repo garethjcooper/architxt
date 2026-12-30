@@ -60,7 +60,7 @@ describe('entity-histogram', () => {
     });
 
     it('merges knob overrides over defaults', () => {
-      assert.equal(DEFAULT_ENTITY_HISTOGRAM_KNOBS.maxEntries, 200);
+      assert.equal(DEFAULT_ENTITY_HISTOGRAM_KNOBS.maxEntries, -1, 'default is uncapped');
       const h = buildEntityHistogram(docs, [], { minSupport: 1, maxEntries: 5 });
       assert.ok(h.entries.length <= 5);
     });

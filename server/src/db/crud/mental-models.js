@@ -120,7 +120,7 @@ const MIN_MAX_TOKENS = 256;
 const MAX_MAX_TOKENS = 8192;
 export const DEFAULT_MAX_TOKENS = 2048;
 export const DEFAULT_REFRESH_MODE = 'full';
-export const DEFAULT_TAGS_MATCH_MODE = 'all_strict';
+export const DEFAULT_TAGS_MATCH_MODE = 'any_strict';
 export const DEFAULT_BOOL = 'false';
 
 /**
@@ -515,9 +515,10 @@ export async function composeDerivedMentalModels(db, derivedRows) {
 }
 
 const TAGS_SQL = `
-  (SELECT json_group_array(json_object('id', t.tag_id, 'name', t.tag_name, 'generated_by', t.tag_generated_by))
+  (SELECT json_group_array(json_object('id', t.tag_id, 'name', t.tag_name, 'generated_by', t.tag_generated_by, 'kind', t.tag_kind, 'display_name', t.tag_display_name, 'parent_id', t.tag_parent_id, 'parent_name', p.tag_name))
    FROM mental_model_tags mmt
    JOIN tags t ON mmt.tag_id = t.tag_id
+   LEFT JOIN tags p ON p.tag_id = t.tag_parent_id
    WHERE mmt.mm_id = m.${PK})`;
 
 /**

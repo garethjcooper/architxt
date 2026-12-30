@@ -13,6 +13,11 @@ import {
   getDocumentTags
 } from '../db/crud/document-tags.js';
 import { getDocument } from '../db/crud/documents.js';
+import { stmt } from '../cache.js';
+import { validateTagChangeForDocument } from '../utils/taxonomy-guard.js';
+
+const getDocTagRows = (docId) =>
+  stmt(db, 'SELECT t.* FROM tags t JOIN document_tags dt ON t.tag_id = dt.tag_id WHERE dt.doc_id = ?').all(docId);
 
 const logger = createLogger('document-tags-route');
 const router = Router({ mergeParams: true });
@@ -28,6 +33,11 @@ const toApiDocumentTag = (dbRow) => ({
   generated_by: dbRow.tag_generated_by,
   created_at: dbRow.tag_created_at,
   updated_at: dbRow.tag_updated_at,
+  kind: dbRow.tag_kind ?? null,
+  display_name: dbRow.tag_display_name ?? null,
+  description: dbRow.tag_description ?? null,
+  parent_id: dbRow.tag_parent_id ?? null,
+  source_type: dbRow.tag_source_type ?? null,
 });
 
 /**
@@ -157,6 +167,20 @@ router.post('/add', async (req, res) => {
     const duration = Date.now() - start;
     sendResponse({
       res, status: 404, error: 'Document not found', code: 'NOT_FOUND',
+      logger, method: 'POST', path, duration
+    });
+    return;
+  }
+
+  // Taxonomy guard: adding a tag must not create a conflicting taxonomy set
+  // (e.g. a CHANGE child on a MODEL document).
+  const violation = validateTagChangeForDocument(db, (d, sql) => stmt(d, sql), getDocTagRows, docId, [tagId], []);
+  if (violation.error) {
+    const duration = Date.now() - start;
+    sendResponse({
+      res, status: 400,
+      error: `Document ${docId}: ${violation.error}`,
+      code: 'TAXONOMY_CONFLICT',
       logger, method: 'POST', path, duration
     });
     return;

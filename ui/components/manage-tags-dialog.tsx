@@ -17,11 +17,16 @@ interface ManageTagsDialogProps {
 interface TagState {
   id: number;
   name: string;
+  kind?: string | null;
   originalState: 'common' | 'partial' | 'none'; // original state
   currentState: 'common' | 'partial' | 'none'; // current state after modifications
   docsWithTag: number; // number of docs that originally had this tag
   docsCount: number; // total docs selected
 }
+
+// Taxonomy and scope tags are managed elsewhere (document-type selector and the
+// upcoming scope manager) and must not be editable here.
+const isManagedTag = (kind?: string | null) => kind === 'taxonomy' || kind === 'scope';
 
 export function ManageTagsDialog({
   isOpen,
@@ -55,7 +60,9 @@ export function ManageTagsDialog({
         }
 
         // Build tag states based on current database state
-        const tagStates: TagState[] = allTags.map((tag) => {
+        // Taxonomy/scope tags are excluded — they are managed via the document
+        // type selector and scope manager, not this dialog.
+        const tagStates: TagState[] = allTags.filter((tag) => !isManagedTag(tag.kind)).map((tag) => {
           let docsWithTag = 0;
           for (const docId of selectedDocIds) {
             if (docTagMap.get(docId)?.includes(tag.id)) {
@@ -75,6 +82,7 @@ export function ManageTagsDialog({
           return {
             id: tag.id,
             name: tag.name,
+            kind: tag.kind,
             originalState,
             currentState: originalState,
             docsWithTag,

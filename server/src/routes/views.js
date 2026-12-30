@@ -16,6 +16,7 @@ import {
   getTimelineSnapshot,
   clearViewTimeline,
 } from '../db/crud/views.js';
+import { ensureDefaultViewGroup, listViewGroupsByBank } from '../db/crud/view-groups.js';
 
 const logger = createLogger('views-route');
 const router = Router({ mergeParams: true });
@@ -230,13 +231,24 @@ router.post('/', async (req, res) => {
   }
 
   try {
+    // Resolve the group: explicit group_id, else the scope's real default
+    // "Views WIP" group (created on demand so fresh banks always have one).
+    let groupId = typeof req.body.group_id === 'string' && req.body.group_id ? req.body.group_id : null;
+    if (!groupId) {
+      const groupsR = listViewGroupsByBank(db, { server_id: serverId, bank_id: bankId });
+      const groups = Array.isArray(groupsR) ? groupsR : (groupsR?.data ?? []);
+      const wip = groups.find((g) => g.vgrp_name === 'Views WIP');
+      groupId = wip ? wip.vgrp_id : (groups.length === 0
+        ? (ensureDefaultViewGroup(db, { server_id: serverId, bank_id: bankId })?.data?.vgrp_id ?? null)
+        : groups[0].vgrp_id);
+    }
     const result = await createView(db, {
       server_id: serverId,
       bank_id: bankId,
       name: req.body.name,
       description: typeof req.body.description === 'string' ? req.body.description.trim() || null : null,
       diagram_type: diagramType,
-      group_id: typeof req.body.group_id === 'string' && req.body.group_id ? req.body.group_id : null,
+      group_id: groupId,
       graph: req.body.graph,
       layout: req.body.layout,
       style_defaults: req.body.style_defaults,

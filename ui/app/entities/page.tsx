@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
-import { formatDistanceToNow } from 'date-fns';
 import { PageShell } from '@/app/components/page-shell';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -20,19 +19,21 @@ import {
   Trash2,
   Box,
   Layers,
-  Users,
-  Search,
   X,
+  Search,
   RefreshCw,
   Download,
   Table as TableIcon,
   Settings2,
   FileText,
+  GitBranch,
   MessageSquareText,
   Loader2,
 } from 'lucide-react';
-import { entitiesApi, entityTypesApi, edgeTypesApi, type Entity, type EntityType, type EdgeType } from '@/lib/api/client';
+import { entitiesApi, entityTypesApi, edgeTypesApi, typeRelationsApi, entityRelationsApi, type Entity, type EntityType, type EdgeType, type EntityTypeRelation, type EntityRelation } from '@/lib/api/client';
 import { useMultiSelect } from '@/hooks/useMultiSelect';
+import { useChangeGlow, changeGlowClass, type ChangeGlowEvent } from '@/lib/use-change-glow';
+import { subscribeChanges } from '@/lib/use-change-monitor';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { BatchProgressDialog, type BatchItem, type BatchResult } from '@/components/batch-progress-dialog';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -45,17 +46,23 @@ import { ViewEdgeTypeDialog } from '@/components/view-edge-type-dialog';
 import { ImportDialog, parseEntityImport } from '@/components/import-dialog';
 import { ManageEntityConfigDialog } from '@/components/manage-entity-config-dialog';
 import { EntityDocumentsDialog } from '@/components/entity-documents-dialog';
+import { EntityRefactorDialog } from '@/components/entity-refactor-dialog';
 import { toast } from 'sonner';
 import { createLogger } from '@/lib/logger';
 import { formatEntityIdPattern } from '@/lib/entity-id-pattern';
 import { familyClass } from '@/lib/status-badge';
+import { MultiPillCell, useMultiPillMode } from '@/components/multi-pill-cell';
 
 const logger = createLogger('EntitiesPage');
 
 export default function EntitiesPage() {
+  const relPills = useMultiPillMode('count');
+  const typeRelPills = useMultiPillMode('count');
   const [entities, setEntities] = useState<Entity[]>([]);
   const [entityTypes, setEntityTypes] = useState<EntityType[]>([]);
   const [edgeTypes, setEdgeTypes] = useState<EdgeType[]>([]);
+  const [relations, setRelations] = useState<EntityTypeRelation[]>([]);
+  const [entityRels, setEntityRels] = useState<EntityRelation[]>([]);
   const [loading, setLoading] = useState(true);
 
   /* ── Shared modals ── */
@@ -80,8 +87,32 @@ export default function EntitiesPage() {
   const [selectedEntity, setSelectedEntity] = useState<Entity | null>(null);
   const [viewEntityOpen, setViewEntityOpen] = useState(false);
   const [entitySearch, setEntitySearch] = useState('');
+  const [typeSearch, setTypeSearch] = useState('');
+  const [edgeTypeSearch, setEdgeTypeSearch] = useState('');
   const [entityTypeFilter, setEntityTypeFilter] = useState<number | 'all'>('all');
   const [manageConfigDialogOpen, setManageConfigDialogOpen] = useState(false);
+
+  const filteredEntityTypes = useMemo(() => {
+    if (!typeSearch.trim()) return entityTypes;
+    const q = typeSearch.toLowerCase();
+    return entityTypes.filter(
+      (t) =>
+        t.type_name.toLowerCase().includes(q) ||
+        String(t.id).includes(q) ||
+        (t.description ?? '').toLowerCase().includes(q)
+    );
+  }, [entityTypes, typeSearch]);
+
+  const filteredEdgeTypes = useMemo(() => {
+    if (!edgeTypeSearch.trim()) return edgeTypes;
+    const q = edgeTypeSearch.toLowerCase();
+    return edgeTypes.filter(
+      (t) =>
+        (t.type_name ?? '').toLowerCase().includes(q) ||
+        String(t.id).includes(q) ||
+        (t.description ?? '').toLowerCase().includes(q)
+    );
+  }, [edgeTypes, edgeTypeSearch]);
 
   /* ── Freeze panes state ── */
   const [freeze, setFreeze] = useState(false);
@@ -91,6 +122,7 @@ export default function EntitiesPage() {
   const [selectedEntityType, setSelectedEntityType] = useState<EntityType | null>(null);
   const [viewTypeOpen, setViewTypeOpen] = useState(false);
   const [entityDocumentsOpen, setEntityDocumentsOpen] = useState(false);
+  const [refactorOpen, setRefactorOpen] = useState(false);
    /* ── Edge Types tab state ── */
    const [createEdgeTypeOpen, setCreateEdgeTypeOpen] = useState(false);
    const [selectedEdgeType, setSelectedEdgeType] = useState<EdgeType | null>(null);
@@ -144,24 +176,55 @@ export default function EntitiesPage() {
   const typeMulti = useMultiSelect(entityTypes);
 
   /* ── Fetch ── */
-  const fetchAll = async () => {
-    setLoading(true);
+  const fetchAll = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
-      const [entData, typeData, edgeData] = await Promise.all([
+      const [entData, typeData, edgeData, relData, entRelData] = await Promise.all([
         entitiesApi.list(),
         entityTypesApi.list(),
         edgeTypesApi.list(),
+        typeRelationsApi.list().catch(() => [] as EntityTypeRelation[]),
+        entityRelationsApi.list().catch(() => [] as EntityRelation[]),
       ]);
       setEntities(entData);
       setEntityTypes(typeData);
       setEdgeTypes(edgeData);
+      setRelations(relData);
+      setEntityRels(entRelData);
     } catch (err: any) {
       logger.error('Failed to fetch', { error: err });
-      toast.error(err.message || 'Failed to load data');
+      if (!silent) toast.error(err.message || 'Failed to load data');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
+
+  // Change glow on the entity rows + toasts on external (MCP) entity changes.
+  const entityGlow = useChangeGlow(
+    entities.map((e) => ({ id: String(e.id), updated_at: e.updated_at, label: e.name })),
+    {
+      externalOnly: true,
+      onEvents: (events: ChangeGlowEvent[]) => {
+        for (const e of events) {
+          const name = e.label ? `“${e.label}”` : 'entity';
+          if (e.type === 'added') toast.success(`Entity ${name} added`);
+          else if (e.type === 'removed') toast.warning(`Entity removed (${e.id})`);
+          else toast.info(`Entity ${name} updated`);
+        }
+      },
+    }
+  );
+
+  // Refetch (silently) when an external (MCP) change-log row touches
+  // entities or entity relations, so the glow diff above picks it up.
+  useEffect(() => {
+    const ENTITY_TABLES = new Set(['entities', 'entity_relations']);
+    return subscribeChanges((e) => {
+      if (e.type !== 'new') return;
+      const relevant = e.changes.some((c) => c.actor === 'mcp' && ENTITY_TABLES.has(c.table));
+      if (relevant) void fetchAll(true);
+    });
+  }, []);
 
   useEffect(() => {
     fetchAll();
@@ -295,25 +358,18 @@ export default function EntitiesPage() {
   return (
     <PageShell title="Entities" loading={loading} compactHeader>
       <Tabs defaultValue="entities" className="flex flex-col flex-1 min-h-0">
-        <TabsList variant="line" className="mb-2 shrink-0">
-          <TabsTrigger value="entities" className="text-xs">
-            <Users className="h-3.5 w-3.5 mr-1.5" />
-            Entities
-          </TabsTrigger>
-          <TabsTrigger value="types" className="text-xs">
-            <Layers className="h-3.5 w-3.5 mr-1.5" />
-            Entity Types
-          </TabsTrigger>
-           <TabsTrigger value="edge-types" className="text-xs">
-             <Box className="h-3.5 w-3.5 mr-1.5" />
-             Edge Types
-           </TabsTrigger>
-        </TabsList>
+        <div className="flex items-center justify-between gap-3 border-b border-border-default pb-2 shrink-0">
+          <TabsList variant="line" className="shrink-0">
+            <TabsTrigger value="entities">Entities</TabsTrigger>
+            <TabsTrigger value="types">Entity Types</TabsTrigger>
+            <TabsTrigger value="edge-types">Edge Types</TabsTrigger>
+          </TabsList>
+        </div>
 
         {/* ═══════════════════════════════════════════════════════════
             TAB: Entities
            ═══════════════════════════════════════════════════════════ */}
-        <TabsContent value="entities" className="flex flex-col flex-1 min-h-0 mt-0">
+        <TabsContent value="entities" className="flex flex-col flex-1 min-h-0 mt-2">
           {/* Action bar */}
           <div className="flex items-center gap-2 mb-2 shrink-0">
             {/* Type filter */}
@@ -366,11 +422,19 @@ export default function EntitiesPage() {
               <FileText className="h-3.5 w-3.5" />Documents
             </Button>
 
+            <Button
+              onClick={() => setRefactorOpen(true)}
+              disabled={entityMulti.selected.size === 0}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-border-strong text-foreground-muted hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <GitBranch className="h-3.5 w-3.5" />Refactor
+            </Button>
+
             <div className="flex-1" />
             <div className="w-px h-5 bg-surface-panel mx-1" />
 
             <Button onClick={() => setImportOpen(true)} title="Import" className="inline-flex items-center justify-center h-8 w-8 rounded text-sm font-medium bg-surface-card border border-border-default text-foreground-default hover:bg-surface-hover transition-colors"><Download className="h-3.5 w-3.5" /></Button>
-            <Button onClick={fetchAll} title="Refresh" className="inline-flex items-center justify-center h-8 w-8 rounded text-sm font-medium bg-surface-card border border-border-default text-foreground-default hover:bg-surface-hover transition-colors"><RefreshCw className="h-3.5 w-3.5" /></Button>
+            <Button onClick={() => fetchAll()} title="Refresh" className="inline-flex items-center justify-center h-8 w-8 rounded text-sm font-medium bg-surface-card border border-border-default text-foreground-default hover:bg-surface-hover transition-colors"><RefreshCw className="h-3.5 w-3.5" /></Button>
             <Button
               onClick={openDeleteEntities}
               disabled={entityMulti.selected.size === 0}
@@ -426,15 +490,15 @@ export default function EntitiesPage() {
                           onCheckedChange={toggleEntityMultiAll}
                         />
                       </TableHead>
-                      <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Entity ID</TableHead>
+                      <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>ID</TableHead>
                       <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left w-20", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Pattern</TableHead>
                       <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Name</TableHead>
-                      <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Type</TableHead>
+                      <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left w-40", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Type</TableHead>
+                      <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left w-40", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Relations</TableHead>
                       <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left w-16", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Case</TableHead>
                       <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left w-16", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Boundary</TableHead>
                       <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Documents</TableHead>
                       <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Aliases</TableHead>
-                      <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Created</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -442,6 +506,8 @@ export default function EntitiesPage() {
                       <TableRow
                         key={item.id}
                         className={`border-b border-border-subtle transition-colors cursor-pointer ${
+                          entityGlow.changedIds.has(String(item.id)) ? changeGlowClass(entityGlow.kindOf(String(item.id)) ?? 'updated') : ''
+                        } ${
                           entityMulti.selected.has(item.id) ? 'bg-accent-primary-bg' : 'hover:bg-surface-card'
                         }`}
                         onClick={() => handleEntityClick(item)}
@@ -473,7 +539,33 @@ export default function EntitiesPage() {
                         <TableCell className="py-1.5 px-4 text-xs text-foreground-faint">
                           {entityTypeName(item.type_id)}
                         </TableCell>
-                        <TableCell className="py-1.5 px-4">
+                        <TableCell className="py-1.5 px-4 text-xs text-foreground-faint">
+                          {(() => {
+                            const mine = entityRels.filter((r) => r.from_ent_id === item.id || r.to_ent_id === item.id);
+                            const empty = <span className="text-foreground-placeholder text-[10px]">-</span>;
+                            return (
+                              <MultiPillCell
+                                mode={relPills.mode}
+                                count={mine.length}
+                                label="rels"
+                                empty={empty}
+                                title={mine.map((r) => `${r.from_entity_id ?? '?'} -[${r.edge_type_name ?? '?'}]-> ${r.to_entity_id ?? '?'}`).join('\n')}
+                                renderPill={() => (
+                                  <span>
+                                    {mine.map((r) => (
+                                      <span key={r.id} className="inline-block mr-1 mb-0.5 px-1 py-0.5 rounded-full bg-surface-card border border-border-subtle text-[10px] font-mono" title={r.edge_type_name ?? ''}>
+                                        {r.from_ent_id === item.id
+                                          ? `${r.from_entity_id ?? '?'} -[${r.edge_type_name ?? '?'}]-> ${r.to_entity_id ?? '?'}`
+                                          : `${r.from_entity_id ?? '?'} -[${r.edge_type_name ?? '?'}]-> ${r.to_entity_id ?? '?'}`}
+                                      </span>
+                                    ))}
+                                  </span>
+                                )}
+                              />
+                            );
+                          })()}
+                        </TableCell>
+                        <TableCell className="py-1.5 px-4 text-xs text-foreground-faint">
                           {(() => {
                             const entityValue = item.case_match ?? 'insensitive';
                             const typeValue = item.type_case_match ?? 'insensitive';
@@ -482,7 +574,7 @@ export default function EntitiesPage() {
                             return (
                               <span
                                 title={differs ? `Entity override — entity type: case-${typeValue}` : `Case-${isSensitive ? 'sensitive' : 'insensitive'} match`}
-                                className={`inline-flex items-center justify-center px-2.5 py-1 rounded text-[10px] font-mono font-medium border ${
+                                className={`inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-mono font-medium border ${
                                   isSensitive
                                     ? 'bg-accent-secondary-bg text-accent-secondary-fg border-accent-secondary-bd'
                                     : 'bg-surface-card text-foreground-subtle border-border-default'
@@ -503,7 +595,7 @@ export default function EntitiesPage() {
                             return (
                               <span
                                 title={differs ? `Entity override — entity type: ${typeLabel}` : `${hasBoundaries ? 'Whole-word' : 'No boundaries'} match`}
-                                className={`inline-flex items-center justify-center px-2.5 py-1 rounded text-[10px] font-mono font-medium border ${
+                                className={`inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-mono font-medium border ${
                                   !hasBoundaries
                                     ? 'bg-diff-differ-bg text-diff-differ-fg border-diff-differ-bd'
                                     : 'bg-surface-card text-foreground-subtle border-border-default'
@@ -542,9 +634,6 @@ export default function EntitiesPage() {
                             <span className="text-foreground-placeholder text-[10px]">-</span>
                           )}
                         </TableCell>
-                        <TableCell className="py-1.5 px-4 text-xs text-foreground-subtle">
-                          {formatDistanceToNow(new Date(item.created_at), { addSuffix: true })}
-                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -557,12 +646,30 @@ export default function EntitiesPage() {
         {/* ═══════════════════════════════════════════════════════════
             TAB: Entity Types
            ═══════════════════════════════════════════════════════════ */}
-        <TabsContent value="types" className="flex flex-col flex-1 min-h-0 mt-0">
+        <TabsContent value="types" className="flex flex-col flex-1 min-h-0 mt-2">
           {/* Action bar */}
           <div className="flex items-center gap-2 mb-2 shrink-0">
+            {/* Search */}
+            <div className="relative flex-1 max-w-xs">
+              <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-foreground-subtle" />
+              <Input
+                value={typeSearch}
+                onChange={(e) => setTypeSearch(e.target.value)}
+                placeholder="Search name, id, description…"
+                className="h-8 pl-7 pr-7 text-xs rounded-full bg-surface-card border-2 border-border-default text-foreground-default placeholder:text-foreground-placeholder focus-visible:border-focus-ring focus-visible:ring-2 focus-visible:ring-focus-ring-subtle"
+              />
+              {typeSearch && (
+                <button
+                  onClick={() => setTypeSearch('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-foreground-subtle hover:text-foreground-faint"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
             <div className="flex-1" />
             <div className="w-px h-5 bg-surface-panel mx-1" />
-            <Button onClick={fetchAll} title="Refresh" className="inline-flex items-center justify-center h-8 w-8 rounded text-sm font-medium bg-surface-card border border-border-default text-foreground-default hover:bg-surface-hover transition-colors"><RefreshCw className="h-3.5 w-3.5" /></Button>
+            <Button onClick={() => fetchAll()} title="Refresh" className="inline-flex items-center justify-center h-8 w-8 rounded text-sm font-medium bg-surface-card border border-border-default text-foreground-default hover:bg-surface-hover transition-colors"><RefreshCw className="h-3.5 w-3.5" /></Button>
             <Button
               onClick={openDeleteTypes}
               disabled={typeMulti.selected.size === 0}
@@ -586,12 +693,12 @@ export default function EntitiesPage() {
             <div className="flex items-center justify-between px-4 py-2 bg-accent-primary-bg border-b border-accent-primary-bd shrink-0">
               <div className="flex-1" />
               <span className="text-xs font-mono text-accent-secondary-fg bg-surface-inset border border-accent-secondary-bd px-2 py-0.5 rounded">
-                {entityTypes.length} ({typeMulti.selected.size})
+                {filteredEntityTypes.length} ({typeMulti.selected.size})
               </span>
             </div>
 
             <div className="flex-1 overflow-y-auto">
-              {entityTypes.length === 0 && !loading ? (
+              {filteredEntityTypes.length === 0 && !loading ? (
                 <div className="text-center py-12">
                   <Layers className="h-8 w-8 opacity-30 mx-auto mb-3" />
                   <p className="text-foreground-subtle text-sm">No entity types found.</p>
@@ -614,11 +721,11 @@ export default function EntitiesPage() {
                       <TableHead className="text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left w-16">Boundary</TableHead>
                       <TableHead className="text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left w-28">C4</TableHead>
                       <TableHead className="text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left w-32">ArchiMate</TableHead>
-                      <TableHead className="text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left">Created</TableHead>
+                      <TableHead className="text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left w-40">Relations</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {entityTypes.map((type) => (
+                    {filteredEntityTypes.map((type) => (
                       <TableRow
                         key={type.id}
                         className={`border-b border-border-subtle transition-colors cursor-pointer ${
@@ -647,7 +754,7 @@ export default function EntitiesPage() {
                               return (
                                 <span
                                   title={`${placeholder.length} digit(s)`}
-                                  className="inline-flex items-center justify-center px-2.5 py-1 rounded text-[10px] font-mono font-medium border bg-accent-primary-bg text-accent-primary-fg border-accent-primary-bd"
+                                  className="inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-mono font-medium border bg-accent-primary-bg text-accent-primary-fg border-accent-primary-bd"
                                 >
                                   {type.id_format_prefix || ''}{sep}{placeholder}
                                 </span>
@@ -663,7 +770,7 @@ export default function EntitiesPage() {
                             return (
                               <span
                                 title={isSensitive ? 'Case-sensitive match (default for entities of this type)' : 'Case-insensitive match (default for entities of this type)'}
-                                className={`inline-flex items-center justify-center px-2.5 py-1 rounded text-[10px] font-mono font-medium border ${
+                                className={`inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-mono font-medium border ${
                                   isSensitive
                                     ? 'bg-accent-secondary-bg text-accent-secondary-fg border-accent-secondary-bd'
                                     : 'bg-surface-card text-foreground-placeholder border-border-subtle'
@@ -680,7 +787,7 @@ export default function EntitiesPage() {
                             return (
                               <span
                                 title={hasBoundaries ? 'Respects word boundaries (default)' : 'Substring match'}
-                                className={`inline-flex items-center justify-center px-2.5 py-1 rounded text-[10px] font-mono font-medium border ${
+                                className={`inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-mono font-medium border ${
                                   hasBoundaries
                                     ? 'bg-surface-card text-foreground-placeholder border-border-subtle'
                                     : 'bg-diff-differ-bg text-diff-differ-fg border-diff-differ-bd'
@@ -697,8 +804,29 @@ export default function EntitiesPage() {
                         <TableCell className="py-1.5 px-4 text-xs text-foreground-faint">
                           {type.archimate_element || <span className="text-foreground-placeholder">-</span>}
                         </TableCell>
-                        <TableCell className="py-1.5 px-4 text-xs text-foreground-subtle">
-                          {formatDistanceToNow(new Date(type.created_at), { addSuffix: true })}
+                        <TableCell className="py-1.5 px-4 text-xs text-foreground-faint">
+                          {(() => {
+                            const mine = relations.filter((r) => r.from_type_id === type.id || r.to_type_id === type.id);
+                            const empty = <span className="text-foreground-placeholder text-[10px]">-</span>;
+                            return (
+                              <MultiPillCell
+                                mode={typeRelPills.mode}
+                                count={mine.length}
+                                label={mine.length === 1 ? 'rel' : 'rels'}
+                                empty={empty}
+                                title={mine.map((r) => `${r.from_type_name ?? r.from_type_id} -[${r.edge_type_name ?? r.edge_type_id}]-> ${r.to_type_name ?? r.to_type_id}${r.cardinality ? ` (${r.cardinality}${r.required ? ', required' : ''})` : ''}`).join('\n')}
+                                renderPill={() => (
+                                  <span>
+                                    {mine.map((r) => (
+                                      <span key={r.id} className="inline-block mr-1 mb-0.5 px-1 py-0.5 rounded-full bg-surface-card border border-border-subtle text-[10px] font-mono" title={`${r.cardinality}${r.required ? ' · required' : ''}`}>
+                                        {`${r.from_type_name ?? r.from_type_id} -[${r.edge_type_name ?? r.edge_type_id}]-> ${r.to_type_name ?? r.to_type_id}`}
+                                      </span>
+                                    ))}
+                                  </span>
+                                )}
+                              />
+                            );
+                          })()}
                         </TableCell>
                       </TableRow>
                     ))}
@@ -712,11 +840,28 @@ export default function EntitiesPage() {
         {/* ═══════════════════════════════════════════════════════════
             TAB: Edge Types
            ═══════════════════════════════════════════════════════════ */}
-        <TabsContent value="edge-types" className="flex flex-col flex-1 min-h-0 mt-0">
+        <TabsContent value="edge-types" className="flex flex-col flex-1 min-h-0 mt-2">
           {/* Action bar */}
           <div className="flex items-center gap-2 mb-2 shrink-0">
+            {/* Search */}
+            <div className="relative flex-1 max-w-xs">
+              <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-foreground-subtle" />
+              <Input
+                value={edgeTypeSearch}
+                onChange={(e) => setEdgeTypeSearch(e.target.value)}
+                placeholder="Search name, id, description…"
+                className="h-8 pl-7 pr-7 text-xs rounded-full bg-surface-card border-2 border-border-default text-foreground-default placeholder:text-foreground-placeholder focus-visible:border-focus-ring focus-visible:ring-2 focus-visible:ring-focus-ring-subtle"
+              />
+              {edgeTypeSearch && (
+                <button
+                  onClick={() => setEdgeTypeSearch('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-foreground-subtle hover:text-foreground-faint"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
             <div className="flex-1" />
-            <div className="w-px h-5 bg-surface-panel mx-1" />
             <Button
               onClick={handleEdgeTypePromptPreview}
               disabled={edgeTypePreviewLoading}
@@ -725,7 +870,8 @@ export default function EntitiesPage() {
             >
               {edgeTypePreviewLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MessageSquareText className="h-3.5 w-3.5" />}
             </Button>
-            <Button onClick={fetchAll} title="Refresh" className="inline-flex items-center justify-center h-8 w-8 rounded text-sm font-medium bg-surface-card border border-border-default text-foreground-default hover:bg-surface-hover transition-colors"><RefreshCw className="h-3.5 w-3.5" /></Button>
+            <div className="w-px h-5 bg-surface-panel mx-1" />
+            <Button onClick={() => fetchAll()} title="Refresh" className="inline-flex items-center justify-center h-8 w-8 rounded text-sm font-medium bg-surface-card border border-border-default text-foreground-default hover:bg-surface-hover transition-colors"><RefreshCw className="h-3.5 w-3.5" /></Button>
             <Button
               onClick={openDeleteEdgeTypes}
               disabled={edgeTypeMulti.selected.size === 0}
@@ -749,12 +895,12 @@ export default function EntitiesPage() {
             <div className="flex items-center justify-between px-4 py-2 bg-accent-primary-bg border-b border-accent-primary-bd shrink-0">
               <div className="flex-1" />
               <span className="text-xs font-mono text-accent-secondary-fg bg-surface-inset border border-accent-secondary-bd px-2 py-0.5 rounded">
-                {edgeTypes.length} ({edgeTypeMulti.selected.size})
+                {filteredEdgeTypes.length} ({edgeTypeMulti.selected.size})
               </span>
             </div>
 
             <div className="flex-1 overflow-y-auto">
-              {edgeTypes.length === 0 && !loading ? (
+              {filteredEdgeTypes.length === 0 && !loading ? (
                 <div className="text-center py-12">
                   <Box className="h-8 w-8 opacity-30 mx-auto mb-3" />
                   <p className="text-foreground-subtle text-sm">No edge types found.</p>
@@ -774,11 +920,10 @@ export default function EntitiesPage() {
                       <TableHead className="text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left">Description</TableHead>
                       <TableHead className="text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left w-32">C4</TableHead>
                       <TableHead className="text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left w-32">ArchiMate</TableHead>
-                      <TableHead className="text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left">Created</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {edgeTypes.map((type) => (
+                    {filteredEdgeTypes.map((type) => (
                       <TableRow
                         key={type.id}
                         className={`border-b border-border-subtle transition-colors cursor-pointer ${
@@ -803,9 +948,6 @@ export default function EntitiesPage() {
                         </TableCell>
                         <TableCell className="py-1.5 px-4 text-xs text-foreground-faint">
                           {type.archimate_relationship || <span className="text-foreground-placeholder">-</span>}
-                        </TableCell>
-                        <TableCell className="py-1.5 px-4 text-xs text-foreground-subtle">
-                          {formatDistanceToNow(new Date(type.created_at), { addSuffix: true })}
                         </TableCell>
                       </TableRow>
                     ))}
@@ -856,6 +998,7 @@ export default function EntitiesPage() {
         onOpenChange={setViewEntityOpen}
         entity={selectedEntity}
         entityTypes={entityTypes}
+        entities={entities}
         onEntityUpdated={fetchAll}
       />
 
@@ -870,6 +1013,8 @@ export default function EntitiesPage() {
         open={viewTypeOpen}
         onOpenChange={setViewTypeOpen}
         onEntityTypeUpdated={fetchAll}
+        allTypes={entityTypes}
+        allRelations={relations}
       />
 
       <CreateEdgeTypeDialog
@@ -926,15 +1071,24 @@ export default function EntitiesPage() {
         isOpen={entityDocumentsOpen}
         onClose={() => setEntityDocumentsOpen(false)}
         selectedEntityIds={useMemo(() => Array.from(entityMulti.selected), [entityMulti.selected])}
+        selectedEntityLabels={entities.filter((e) => entityMulti.selected.has(e.id)).map((e) => `${e.type_name}:${e.entity_id}`)}
+      />
+
+      <EntityRefactorDialog
+        open={refactorOpen}
+        onOpenChange={setRefactorOpen}
+        selectedEntities={entities.filter((e) => entityMulti.selected.has(e.id))}
+        allEntities={entities}
+        onComplete={fetchAll}
       />
 
       <ImportDialog
         open={importOpen}
         onOpenChange={setImportOpen}
         title="Import Entities"
-        description="Paste CSV with entity_id, entity_name, entity_type, entity_description, entity_aliases, case_match, word_boundary_match. entity_type must match an existing type name. Aliases are a packed CSV string. case_match and word_boundary_match are optional ('insensitive'/'sensitive' and 'boundaries'/'no-boundaries')."
-        placeholder={`entity_id,entity_name,entity_type,entity_description,entity_aliases,case_match,word_boundary_match\n"COM-AAA","Billing System","ac","Strategic billing platform","BS, Billing System, BillingSys","insensitive","boundaries"\n"COM-AAB","Finance Gateway","ac","Core finance API","FG, Finance API","sensitive","no-boundaries"`}
-        parser={(input) => parseEntityImport(input, entityTypes.map((t) => ({ type_name: t.type_name, id: t.id })))}
+        description="Paste CSV with entity_id, entity_name, entity_type, entity_description, entity_aliases, case_match, word_boundary_match, parent_entity_id. entity_type must match an existing type name. parent_entity_id (optional) is another entity's entity_id, resolved to the parent link. Aliases are a packed CSV string. case_match and word_boundary_match are optional ('insensitive'/'sensitive' and 'boundaries'/'no-boundaries')."
+        placeholder={`entity_id,entity_name,entity_type,entity_description,entity_aliases,case_match,word_boundary_match,parent_entity_id\n"COM-AAA","Billing System","ac","Strategic billing platform","BS, Billing System, BillingSys","insensitive","boundaries",\n"COM-AAB","Finance Gateway","ac","Core finance API","FG, Finance API","sensitive","no-boundaries","COM-AAA"`}
+        parser={(input) => parseEntityImport(input, entityTypes.map((t) => ({ type_name: t.type_name, id: t.id })), entities.map((e) => ({ id: e.id, entity_id: e.entity_id })))}
         onImport={async (item) => {
           await entitiesApi.create({
             type_id: item.data.type_id,
@@ -944,6 +1098,7 @@ export default function EntitiesPage() {
             aliases: item.data.aliases || [],
             case_match: item.data.case_match,
             word_boundary_match: item.data.word_boundary_match,
+            related_entity_id: item.data.related_entity_id ?? null,
             generated_by: 'import',
           });
         }}
@@ -956,6 +1111,7 @@ export default function EntitiesPage() {
           { key: 'aliases', label: 'Aliases', width: '140px' },
           { key: 'case_match', label: 'Case', width: '60px' },
           { key: 'word_boundary_match', label: 'Boundary', width: '60px' },
+          { key: 'related_entity_id', label: 'Parent', width: '80px' },
         ]}
       />
     </PageShell>

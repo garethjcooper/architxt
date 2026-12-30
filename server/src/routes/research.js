@@ -449,6 +449,7 @@ const toApiStepSummary = (dbRow) => {
     status: dbRow.rstep_status || 'completed',
     error_message: dbRow.rstep_error_message || null,
     created_at: dbRow.rstep_created_at,
+    updated_at: dbRow.rstep_updated_at ?? dbRow.rstep_created_at ?? null,
   };
 };
 

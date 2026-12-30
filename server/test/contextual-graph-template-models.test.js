@@ -59,10 +59,10 @@ describe('contextual graph template models', () => {
     assert.ok(spec.source_query.includes('svc-AAC'));
     assert.ok(spec.source_query.includes('Billing Service'));
     assert.equal(spec.refresh_mode, 'delta');
-    assert.equal(spec.refresh_after_consolidation, false);
+    assert.equal(spec.refresh_after_consolidation, true);
     assert.equal(spec.exclude_all_mental_models, true);
     assert.equal(spec.max_tokens, 8192);
-    assert.equal(spec.tags_match_mode, 'any');
+    assert.equal(spec.tags_match_mode, 'any_strict');
   });
 
   it('derives an entity-capabilities model from a node', async () => {
@@ -76,7 +76,7 @@ describe('contextual graph template models', () => {
     assert.equal(spec.refresh_mode, 'delta');
     assert.equal(spec.exclude_all_mental_models, true);
     assert.equal(spec.max_tokens, 8192);
-    assert.equal(spec.tags_match_mode, 'any');
+    assert.equal(spec.tags_match_mode, 'any_strict');
   });
 
   it('derives an edge context model from source and target nodes', async () => {
@@ -94,7 +94,7 @@ describe('contextual graph template models', () => {
     assert.equal(spec.refresh_mode, 'delta');
     assert.equal(spec.exclude_all_mental_models, true);
     assert.equal(spec.max_tokens, 8192);
-    assert.equal(spec.tags_match_mode, 'any');
+    assert.equal(spec.tags_match_mode, 'any_strict');
   });
 
   it('no longer seeds or derives a discover model — the seed template was removed', async () => {
@@ -104,7 +104,7 @@ describe('contextual graph template models', () => {
     assert.equal(rows.length, 0, 'discover-{seed-id} template must not be seeded');
   });
 
-  it('system templates have no tags', () => {
+  it('system templates carry all ARCHITXT-MODEL children (no root tag)', () => {
     const rows = db.prepare(`
       SELECT m.mm_id
       FROM mental_models m
@@ -112,9 +112,17 @@ describe('contextual graph template models', () => {
         AND m.mm_ext_id LIKE '%{%'
     `).all();
     assert.ok(rows.length > 0);
+    // expected set = direct children of ARCHITXT-MODEL only (root is not allowed on models)
+    const expected = db.prepare(`
+      SELECT t.tag_name FROM tags t
+      WHERE t.tag_parent_id = (SELECT tag_id FROM tags WHERE tag_name = 'ARCHITXT-MODEL')
+    `).all().map((r) => r.tag_name).sort();
+    assert.ok(!expected.includes('ARCHITXT-MODEL'));
     for (const { mm_id } of rows) {
-      const tagCount = db.prepare('SELECT COUNT(*) AS c FROM mental_model_tags WHERE mm_id = ?').pluck().get(mm_id);
-      assert.equal(tagCount, 0, `system template ${mm_id} should not have user tags`);
+      const tagNames = db.prepare(`
+        SELECT t.tag_name FROM mental_model_tags mmt JOIN tags t ON t.tag_id = mmt.tag_id WHERE mmt.mm_id = ?
+      `).all(mm_id).map((r) => r.tag_name).sort();
+      assert.deepEqual(tagNames, expected, `system template ${mm_id} should carry ARCHITXT-MODEL children only, got ${tagNames}`);
     }
   });
 

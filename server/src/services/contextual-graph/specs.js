@@ -1,6 +1,6 @@
 import { createLogger } from '../../utils/logger.js';
 import { getNode, listEdges } from '../../db/crud/contextual-graph.js';
-import { getMentalModelRowByExtId } from '../../db/crud/mental-models.js';
+import { getMentalModelRowByExtId, getMentalModelTags } from '../../db/crud/mental-models.js';
 import {
   deriveContextualModelSpec,
   SCOPE_VALUES,
@@ -15,9 +15,19 @@ const logger = createLogger('contextual-graph-specs');
  * to prefix matching for legacy refs.
  */
 function resolveTemplateForRef(db, ref) {
+  const withTags = (t) => {
+    if (!t) return null;
+    // getMentalModelRowByExtId returns a bare row without the tags join;
+    // attach tag names so deriveContextualModelSpec sees them (same shape as
+    // getTemplateByExtId/normalizeTemplateRow).
+    if (t.tags === undefined) {
+      t.tags = (getMentalModelTags(db, t.mm_id)?.data || []).map((x) => x.tag_name);
+    }
+    return t;
+  };
   if (!ref) return null;
   if (ref.model_ext_id) {
-    const t = getMentalModelRowByExtId(db, ref.model_ext_id);
+    const t = withTags(getMentalModelRowByExtId(db, ref.model_ext_id));
     if (t) return t;
   }
   if (ref.ext_id) {
@@ -26,7 +36,7 @@ function resolveTemplateForRef(db, ref) {
     const base = String(ref.ext_id).replace(/-(?=[^-]*$)/, '-{');
     const candidates = [ref.ext_id, base];
     for (const c of candidates) {
-      const t = getMentalModelRowByExtId(db, c);
+      const t = withTags(getMentalModelRowByExtId(db, c));
       if (t) return t;
     }
   }

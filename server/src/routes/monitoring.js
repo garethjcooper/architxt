@@ -9,7 +9,7 @@ import { healthCheck as hindsightHealthCheck } from '../services/hindsight/healt
 import { probeConsolidationStatus } from '../services/hindsight/consolidation.js';
 import { healthCheck as doclingHealthCheck } from '../services/docling/client.js';
 import { healthCheck as gotenbergHealthCheck } from '../services/gotenberg/client.js';
-import { isServiceAvailable as gitdiagramAvailable } from '../services/gitdiagram/client.js';
+import { isServiceAvailable as architxtRepoAvailable } from '../services/architxt-repo/client.js';
 
 const router = Router();
 
@@ -39,7 +39,7 @@ const checkHttpHealth = async (url) => {
  *     summary: System monitoring overview
  *     description: |
  *       Aggregates health of the architxt server, external services (docling-serve,
- *       Gotenberg, gitdiagram-serve, each configured Hindsight server), internal
+ *       Gotenberg, architxt-repo, each configured Hindsight server), internal
  *       daemons, and queue/operation counts. Also returns the newest MCP trace rows
  *       for live caller monitoring. All external checks run in parallel with a
  *       5s timeout each; a failing check degrades only its own entry.
@@ -60,8 +60,8 @@ router.get('/overview', async (req, res) => {
       name: 'gotenberg', url: config.gotenberg.url,
       ok: ok === true, detail: ok === true ? 'ok' : 'unreachable', ms: null,
     })),
-    withTimeout(gitdiagramAvailable(), HEALTH_TIMEOUT_MS).then((ok) => ({
-      name: 'gitdiagram-serve', url: config.gitdiagram.serviceUrl,
+    withTimeout(architxtRepoAvailable(), HEALTH_TIMEOUT_MS).then((ok) => ({
+      name: 'architxt-repo', url: config.architxtRepo.serviceUrl,
       ok: ok === true, detail: ok === true ? 'ok' : 'unreachable', ms: null,
     })),
   ]);

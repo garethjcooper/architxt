@@ -5,7 +5,7 @@
 
 'use client';
 
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -25,38 +25,35 @@ import {
   CheckCircle2,
   Tag,
   FolderOpen,
-  ScrollText,
+  Braces,
   XCircle,
   AlertTriangle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createLogger } from '@/lib/logger';
 import { contextsApi, tagsApi, metadataApi, documentsApi, traceProfilesApi } from '@/lib/api/client';
-import type { Context, Tag as TagType, Metadata, TraceProfile } from '@/lib/types/index';
+import type { Context, Tag as TagType, TaxonomyNode, Metadata, TraceProfile } from '@/lib/types/index';
+import { docTypeOptionsFromTree, allowedScopesForRoot, defaultScopeIdsForRoot, tagLabel, taxonomyRootPill } from '@/lib/taxonomy-rules';
 
 const logger = createLogger('UploadDialog');
 
-type UploadMode = 'document' | 'trace' | 'repository';
 type UploadPhase = 'select' | 'running' | 'done';
 
-const UPLOAD_MODE_LABELS: Record<UploadMode, string> = {
-  document: 'Document',
-  trace: 'Trace Data',
-  repository: 'Repository',
-};
-
-/** System tag auto-selected per upload mode (ARCHITXT-DOC / -TRACE / -REPO). */
-const SYSTEM_TAG_BY_MODE: Record<UploadMode, string> = {
-  document: 'ARCHITXT-DOC',
-  trace: 'ARCHITXT-TRACE',
-  repository: 'ARCHITXT-REPO',
-};
+type UploadSourceType = 'document' | 'trace' | 'repository';
 
 interface UploadFileItem {
   id: string;
   file: File;
   status: 'pending' | 'uploading' | 'success' | 'error';
   error?: string;
+}
+
+// Repository uploads reuse the same list workflow as files: each entry is a
+// repo URI shown as a row. `file.name` carries a friendly name and
+// `file.size` is 0 (no bytes — nothing is uploaded for a repo ref).
+interface RepoEntry {
+  id: string;
+  uri: string;
 }
 
 interface UploadDialogProps {
@@ -74,6 +71,11 @@ function filenameToExtId(name: string): string {
   return name.replace(/\.[^/.]+$/, '');
 }
 
+// Derive a friendly display name + ext_id from a repo URI/path.
+function repoDisplayName(uri: string): string {
+  return uri.trim().replace(/\.git$/, '').replace(/\/+$/, '').split('/').pop() || 'repo';
+}
+
 // isRepoRef removed — no client-side repo URI validation; the server is the authority.
 
 export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenChange }: UploadDialogProps) {
@@ -87,24 +89,29 @@ export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenCha
   const inputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef(false);
 
-  // Mode state
-  const [uploadMode, setUploadMode] = useState<UploadMode>('document');
-
-  // Shared context & tags for the batch
+  // Shared context & metadata for the batch
   const [allContexts, setAllContexts] = useState<Context[]>([]);
   const [allTags, setAllTags] = useState<TagType[]>([]);
   const [allMetadata, setAllMetadata] = useState<Metadata[]>([]);
   const [selectedContextId, setSelectedContextId] = useState<number | null>(null);
-  const [selectedTagIds, setSelectedTagIds] = useState<Set<number>>(new Set());
+  const [selectedPlainTagIds, setSelectedPlainTagIds] = useState<Set<number>>(new Set());
   const [selectedMetaIds, setSelectedMetaIds] = useState<Set<number>>(new Set());
   const [prefsLoading, setPrefsLoading] = useState(false);
+
+  // Taxonomy & scopes for the tag column
+  const [taxonomyTree, setTaxonomyTree] = useState<TaxonomyNode[]>([]);
+  const [scopes, setScopes] = useState<TagType[]>([]);
+  const [selectedDocTypeId, setSelectedDocTypeId] = useState<number | null>(null);
+  const [selectedScopeIds, setSelectedScopeIds] = useState<Set<number>>(new Set());
 
   // Profile selection for trace uploads
   const [traceProfiles, setTraceProfiles] = useState<TraceProfile[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<string>('');
 
-  // Repository URI for repository uploads (local path or git URI)
-  const [repoUri, setRepoUri] = useState('');
+  // Repository URIs for repository uploads (one entry per repo, list-style
+  // like files). Replaces the single repoUri text field.
+  const [repoEntries, setRepoEntries] = useState<RepoEntry[]>([]);
+  const [repoUriInput, setRepoUriInput] = useState('');
 
   /* ── Reset on open ─────────────────────── */
   useEffect(() => {
@@ -114,16 +121,18 @@ export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenCha
       setProgress({ current: 0, total: 0, succeeded: 0, failed: 0 });
       abortRef.current = false;
       setSelectedContextId(null);
-      setSelectedTagIds(new Set());
+      setSelectedPlainTagIds(new Set());
+      setSelectedScopeIds(new Set());
       setSelectedMetaIds(new Set());
-      setUploadMode('document');
+      setSelectedDocTypeId(null);
       setTraceProfiles([]);
       setSelectedProfileId('');
-      setRepoUri('');
+      setRepoEntries([]);
+      setRepoUriInput('');
     }
   }, [open]);
 
-  // Load contexts, tags, metadata & trace profiles once when dialog opens
+  // Load contexts, tags, metadata, taxonomy, scopes & trace profiles once when dialog opens
   useEffect(() => {
     if (!open) return;
     setPrefsLoading(true);
@@ -131,16 +140,18 @@ export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenCha
       contextsApi.list().catch(() => [] as Context[]),
       tagsApi.list().catch(() => [] as TagType[]),
       metadataApi.list().catch(() => [] as Metadata[]),
+      tagsApi.listTaxonomy().catch(() => [] as TaxonomyNode[]),
+      tagsApi.listScopes().catch(() => [] as TagType[]),
       traceProfilesApi.list().catch(() => [] as TraceProfile[]),
     ])
-      .then(([ctxs, tgs, mds, profiles]) => {
-        setAllContexts(ctxs);
+      .then(([ctxs, tgs, mds, tax, scp, profiles]) => {
+        // System contexts are derived from the document source type — not user-selectable.
+        setAllContexts(ctxs.filter((c) => c.generated_by !== 'system'));
         setAllTags(tgs);
         setAllMetadata(mds);
+        setTaxonomyTree(tax);
+        setScopes(scp);
         setTraceProfiles(profiles);
-        // Auto-select the system tag for the default upload mode (document)
-        const sysTag = tgs.find((t) => t.name === SYSTEM_TAG_BY_MODE.document);
-        if (sysTag) setSelectedTagIds(new Set([sysTag.id]));
       })
       .catch(() => {
         // non-fatal — user can still upload without tags/context/metadata
@@ -180,8 +191,17 @@ export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenCha
     }
   }, [phase, progress.succeeded, setOpen, onUploadComplete]);
 
-  const toggleTag = useCallback((tagId: number) => {
-    setSelectedTagIds((prev) => {
+  const togglePlainTag = useCallback((tagId: number) => {
+    setSelectedPlainTagIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(tagId)) next.delete(tagId);
+      else next.add(tagId);
+      return next;
+    });
+  }, []);
+
+  const toggleScope = useCallback((tagId: number) => {
+    setSelectedScopeIds((prev) => {
       const next = new Set(prev);
       if (next.has(tagId)) next.delete(tagId);
       else next.add(tagId);
@@ -198,37 +218,125 @@ export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenCha
     });
   }, []);
 
+  // ── Taxonomy document type ──────────────────────────────────────────
+  // Second-level taxonomy entries (base root -> child) become the document
+  // type options: "Change — DSD — Detailed design documents".
+  const docTypeOptions = useMemo(() => docTypeOptionsFromTree(taxonomyTree), [taxonomyTree]);
+
+  const selectedDocType = docTypeOptions.find((o) => o.id === selectedDocTypeId) ?? null;
+
+  // Source type is mastered by the selected taxonomy child's tag (feat/v057):
+  // ARCHITXT-TRACE -> trace, ARCHITXT-REPO -> repository, everything else -> document.
+  const uploadSourceType: UploadSourceType =
+    selectedDocType?.child.source_type === 'trace' ? 'trace'
+    : selectedDocType?.child.source_type === 'repository' ? 'repository'
+    : 'document';
+  const isRepositoryUpload = uploadSourceType === 'repository';
+  const isTraceUpload = uploadSourceType === 'trace';
+
+  // Scopes offered for the selected root: CHANGE -> user-defined scopes only;
+  // MODEL/REFERENCE get none (their scope is implied by the root tag).
+  const offeredScopes = useMemo(
+    () => allowedScopesForRoot(selectedDocType?.root ?? null, scopes),
+    [selectedDocType, scopes]
+  );
+
+  // Selecting a document type sets taxonomy tags; scope selection is manual and
+  // optional (no default, no minimum) — scopes only apply to CHANGE docs.
+  const handleDocTypeChange = useCallback((idStr: string) => {
+    const id = idStr === '' ? null : parseInt(idStr, 10);
+    setSelectedDocTypeId(id);
+    const opt = docTypeOptions.find((o) => o.id === id);
+    setSelectedScopeIds(defaultScopeIdsForRoot(opt?.root ?? null, scopes));
+    // Clear type-specific fields that don't belong to the newly selected type,
+    // so stale values never leak across document types.
+    const nextType: UploadSourceType =
+      opt?.child.source_type === 'trace' ? 'trace'
+      : opt?.child.source_type === 'repository' ? 'repository'
+      : 'document';
+    if (nextType !== 'trace') setSelectedProfileId('');
+    if (nextType !== 'repository') { setRepoEntries([]); setRepoUriInput(''); }
+    if (nextType === 'repository') setItems([]); // repo mode has no file list
+  }, [docTypeOptions, scopes]);
+
+  // Keep scope selection valid if the document type changes root: drop scopes
+  // no longer offered (e.g. when switching away from CHANGE).
+  // Guarded by a ref so it only runs when the offered set actually changes.
+  const offeredIdsKey = offeredScopes.map((s) => s.id).sort((a, b) => a - b).join(',');
+  const prevOfferedKey = useRef('');
+  useEffect(() => {
+    if (prevOfferedKey.current === offeredIdsKey) return;
+    prevOfferedKey.current = offeredIdsKey;
+    const allowed = new Set(offeredScopes.map((s) => s.id));
+    setSelectedScopeIds((prev) => {
+      const next = new Set([...prev].filter((id) => allowed.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [offeredIdsKey, offeredScopes]);
+
+  // Effective tags sent on upload: taxonomy child only (from doc type) + scopes + plain tags.
+  // The root is NOT added — root and child are mutually exclusive server-side.
+  const effectiveTagIds = useMemo(() => {
+    const ids = new Set<number>();
+    if (selectedDocType) {
+      ids.add(selectedDocType.id);
+    }
+    selectedScopeIds.forEach((id) => ids.add(id));
+    selectedPlainTagIds.forEach((id) => ids.add(id));
+    return ids;
+  }, [selectedDocType, taxonomyTree, selectedScopeIds, selectedPlainTagIds]);
+
+  // Plain tags = all tags excluding taxonomy and scope meta tags
+  const plainTags = useMemo(
+    () => allTags.filter((t) => t.kind !== 'taxonomy' && t.kind !== 'scope'),
+    [allTags]
+  );
+
+  // Scopes are optional — upload is never blocked for scope reasons.
+  const uploadBlocked = false;
+
   const uploadAll = useCallback(async () => {
-    if (uploadMode === 'repository') {
-      // Repository mode: a single "document" per repo ref, no file picker items.
+    if (uploadBlocked) {
+      return;
+    }
+    if (isRepositoryUpload) {
+      // Repository mode: one "document" per repo ref, list-style like files.
       // No client-side validation — any non-empty text is sent; the server is the authority.
-      if (!repoUri.trim()) {
-        toast.error('Enter a repository URI or local path');
+      if (repoEntries.length === 0) {
+        toast.error('Add at least one repository URI or local path');
         return;
       }
     } else if (items.length === 0) {
       return;
     }
 
-    const pendingItems = items.filter((it) => it.status === 'pending');
-    if (uploadMode !== 'repository' && pendingItems.length === 0) return;
+    // In repository mode the repo entries become list items (synthetic empty
+    // File carrying the display name) so all phases render them like files.
+    const effectiveItems: UploadFileItem[] = isRepositoryUpload
+      ? repoEntries.map((e) => ({
+          id: e.id,
+          file: new File([], repoDisplayName(e.uri)) as File,
+          status: 'pending' as const,
+        }))
+      : items.filter((it) => it.status === 'pending');
+    if (effectiveItems.length === 0) return;
+    if (isRepositoryUpload) {
+      setItems(effectiveItems);
+    }
 
     setPhase('running');
     abortRef.current = false;
-    setProgress({ current: 0, total: pendingItems.length, succeeded: 0, failed: 0 });
+    setProgress({ current: 0, total: effectiveItems.length, succeeded: 0, failed: 0 });
 
     let succeeded = 0;
     let failed = 0;
 
-    const profile = uploadMode === 'trace'
+    const profile = isTraceUpload
       ? traceProfiles.find((p) => String(p.id) === selectedProfileId)
       : undefined;
     const profileName = profile?.name;
 
     let current = 0;
-    const effectiveItems = uploadMode === 'repository'
-      ? [{ id: 'repo', file: { name: repoUri.trim().replace(/\.git$/, '').replace(/\/+$/, '').split('/').pop() || 'repo' } as File, status: 'pending' as const }]
-      : pendingItems;
     for (const item of effectiveItems) {
       if (abortRef.current) break;
 
@@ -240,27 +348,29 @@ export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenCha
 
       try {
         const extId = filenameToExtId(item.file.name);
+        const repoUriForItem = isRepositoryUpload
+          ? repoEntries.find((e) => e.id === item.id)?.uri.trim()
+          : undefined;
         let response: Response;
-        if (uploadMode === 'trace') {
+        if (isTraceUpload) {
           response = await documentsApi.create(item.file, extId, {
-            source_type: 'trace',
             trace_profile: profileName,
             context_id: selectedContextId,
-            tags_to_add: selectedTagIds.size > 0 ? [...selectedTagIds] : undefined,
+            tags_to_add: [...effectiveTagIds],
             metadata_to_add: selectedMetaIds.size > 0 ? [...selectedMetaIds] : undefined,
           });
-        } else if (uploadMode === 'repository') {
+        } else if (isRepositoryUpload) {
           response = await documentsApi.create(null, extId, {
             source_type: 'repository',
-            repo_uri: repoUri.trim(),
+            repo_uri: repoUriForItem,
             context_id: selectedContextId,
-            tags_to_add: selectedTagIds.size > 0 ? [...selectedTagIds] : undefined,
+            tags_to_add: [...effectiveTagIds],
             metadata_to_add: selectedMetaIds.size > 0 ? [...selectedMetaIds] : undefined,
           });
         } else {
           response = await documentsApi.create(item.file, extId, {
             context_id: selectedContextId,
-            tags_to_add: selectedTagIds.size > 0 ? [...selectedTagIds] : undefined,
+            tags_to_add: [...effectiveTagIds],
             metadata_to_add: selectedMetaIds.size > 0 ? [...selectedMetaIds] : undefined,
           });
         }
@@ -289,16 +399,19 @@ export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenCha
     if (failed > 0) toast.error(`${failed} upload(s) failed`);
   }, [
     items,
-    uploadMode,
-    repoUri,
+    isRepositoryUpload,
+    isTraceUpload,
+    repoEntries,
     selectedProfileId,
     selectedContextId,
-    selectedTagIds,
+    effectiveTagIds,
     selectedMetaIds,
-    traceProfiles
+    traceProfiles,
+    uploadBlocked
   ]);
 
   const pendingCount = items.filter((it) => it.status === 'pending').length;
+  const pendingRepoCount = repoEntries.length;
   const hasErrors = items.some((it) => it.status === 'error');
   const doneSuccess = progress.succeeded > 0 && progress.failed === 0;
   const doneFailed = progress.succeeded === 0 && progress.failed > 0;
@@ -317,59 +430,121 @@ export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenCha
         />
       )}
 
-      <DialogContent className="sm:max-w-lg max-h-[85vh] flex flex-col">
+      <DialogContent className="sm:max-w-[880px] h-[85vh] flex flex-col">
         <DialogHeader>
           <DialogTitle>Upload Documents</DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4 py-2 flex-1 overflow-y-auto min-h-0">
+        <div className="py-2 flex-1 min-h-0 grid grid-cols-2 gap-3 overflow-hidden">
           {/* ═══════════════ SELECT PHASE ═══════════════ */}
           {phase === 'select' && (
             <>
-              {/* Shared Context & Tags */}
-              <div className="rounded-lg border border-border-default bg-surface-card p-3 space-y-3">
-                {/* Context selector */}
+              {/* ── LEFT COLUMN: document type + taxonomy + scope/tags ── */}
+              <div className="rounded-lg border border-border-default bg-surface-card p-3 flex flex-col gap-3 overflow-hidden min-h-0">
+                {/* Document + Taxonomy + Scope (1/3) */}
+                <div className="flex flex-col gap-3 min-h-0 overflow-y-auto" style={{ flex: "1 1 33.333%" }}>
+                {/* Document type (second-level taxonomy) */}
                 <div className="space-y-1.5">
-                  <Label className="text-xs text-foreground-faint flex items-center gap-1.5">
-                    <FolderOpen className="h-3 w-3" /> Context (applies to all)
-                  </Label>
+                  <Label className="text-xs text-foreground-faint">Document</Label>
                   {prefsLoading ? (
                     <div className="h-8 bg-surface-card rounded animate-pulse" />
                   ) : (
                     <select
-                      value={selectedContextId ?? ''}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        setSelectedContextId(v === '' ? null : parseInt(v, 10));
-                      }}
+                      value={selectedDocTypeId ?? ''}
+                      onChange={(e) => handleDocTypeChange(e.target.value)}
                       className="w-full h-8 rounded-md border border-border-default bg-surface-card px-2.5 text-sm text-foreground-muted focus:border-accent-primary-bd focus:ring-2 focus:ring-focus-ring-subtle outline-none"
                     >
                       <option value="">None</option>
-                      {allContexts.map((ctx) => (
-                        <option key={ctx.id} value={ctx.id}>{ctx.description || `Context ${ctx.id}`}</option>
+                      {docTypeOptions.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {(o.rootDisplay || o.root.replace('ARCHITXT-', ''))} — {o.child.display_name || o.child.name.replace('ARCHITXT-', '')}{o.child.description ? ` — ${o.child.description}` : ''}
+                        </option>
                       ))}
                     </select>
                   )}
                 </div>
 
-                {/* Tag selector */}
+                {/* Taxonomy tags (read-only, derived 1-1 from the Document type above) */}
                 <div className="space-y-1.5">
                   <Label className="text-xs text-foreground-faint flex items-center gap-1.5">
-                    <Tag className="h-3 w-3" /> Tags (applies to all)
+                    <Tag className="h-3 w-3" /> Taxonomy
                   </Label>
                   {prefsLoading ? (
                     <div className="h-6 bg-surface-card rounded animate-pulse" />
-                  ) : allTags.length === 0 ? (
-                    <p className="text-xs text-foreground-subtle italic">No tags available</p>
+                  ) : selectedDocType ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      <span
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border"
+                        style={taxonomyRootPill(selectedDocType.root)}
+                      >
+                        ✓ {tagLabel(selectedDocType.child)}
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-foreground-subtle italic">Set by selecting a Document type</p>
+                  )}
+                </div>
+
+                {/* Scope tags */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-foreground-faint flex items-center gap-1.5">
+                    <Tag className="h-3 w-3" /> Scope
+                  </Label>
+                  {prefsLoading ? (
+                    <div className="h-6 bg-surface-card rounded animate-pulse" />
+                  ) : offeredScopes.length === 0 ? (
+                    <p className="text-xs text-foreground-subtle italic">No scopes available</p>
                   ) : (
                     <div className="flex flex-wrap gap-1.5">
-                      {allTags.map((tag) => {
-                        const active = selectedTagIds.has(tag.id);
+                      {offeredScopes.map((scope) => {
+                        const active = selectedScopeIds.has(scope.id);
+                        return (
+                          <button
+                            key={scope.id}
+                            type="button"
+                            onClick={() => toggleScope(scope.id)}
+                            className={`
+                              inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs
+                              transition-colors border
+                              ${active
+                                ? 'border'
+                                : 'bg-surface-card text-foreground-subtle border-border-default hover:bg-surface-panel hover:text-foreground-faint'
+                              }
+                              `}
+                              style={active ? taxonomyRootPill('ARCHITXT-SCOPE') : undefined}
+                          >
+                            {active && <span>✓</span>}
+                            {tagLabel(scope)}
+                            {scope.generated_by === 'system' && (
+                              <span className="text-[9px] text-badge-neutral-fg">(system)</span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                </div>
+                {/* Tags (1/3) */}
+                <div className="flex flex-col min-h-0" style={{ flex: "1 1 33.333%" }}>
+                <div className="space-y-1.5 min-h-0 flex flex-col flex-1">
+                  <Label className="text-xs text-foreground-faint flex items-center gap-1.5 shrink-0">
+                    <Tag className="h-3 w-3" /> Tags
+                  </Label>
+                  {prefsLoading ? (
+                    <div className="h-6 bg-surface-card rounded animate-pulse" />
+                  ) : plainTags.length === 0 ? (
+                    <p className="text-xs text-foreground-subtle italic">No tags available</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5 content-start overflow-y-auto min-h-0 flex-1">
+                      {plainTags.map((tag) => {
+                        const active = selectedPlainTagIds.has(tag.id);
                         return (
                           <button
                             key={tag.id}
                             type="button"
-                            onClick={() => toggleTag(tag.id)}
+                            onClick={() => togglePlainTag(tag.id)}
                             className={`
                               inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs
                               transition-colors border
@@ -390,18 +565,19 @@ export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenCha
                     </div>
                   )}
                 </div>
-
-                {/* Metadata selector */}
-                <div className="space-y-1.5">
-                  <Label className="text-xs text-foreground-faint flex items-center gap-1.5">
-                    <ScrollText className="h-3 w-3" /> Metadata (applies to all)
+                </div>
+                {/* Metadata (1/3) */}
+                <div className="flex flex-col min-h-0" style={{ flex: "1 1 33.333%" }}>
+                <div className="space-y-1.5 min-h-0 flex flex-col flex-1">
+                  <Label className="text-xs text-foreground-faint flex items-center gap-1.5 shrink-0">
+                    <Braces className="h-3 w-3" /> Metadata
                   </Label>
                   {prefsLoading ? (
                     <div className="h-6 bg-surface-card rounded animate-pulse" />
                   ) : allMetadata.length === 0 ? (
                     <p className="text-xs text-foreground-subtle italic">No metadata available</p>
                   ) : (
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-1.5 content-start overflow-y-auto min-h-0 flex-1">
                       {allMetadata.map((meta) => {
                         const active = selectedMetaIds.has(meta.id);
                         const isSystem = meta.generated_by === 'system';
@@ -433,39 +609,45 @@ export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenCha
                     </div>
                   )}
                 </div>
-              </div>
-              
-              {/* Type selector + per-type options — placed just above the file drop zone */}
-              <div className="rounded-lg border border-border-default bg-surface-card p-3 space-y-3">
-                <div className="flex items-center justify-between">
-                  <Label className="text-xs text-foreground-faint">Type</Label>
-                  <select
-                    value={uploadMode}
-                    onChange={(e) => {
-                      const mode = e.target.value as UploadMode;
-                      setUploadMode(mode);
-                      // Swap the auto-selected system tag to match the mode
-                      const sysTag = allTags.find((t) => t.name === SYSTEM_TAG_BY_MODE[mode]);
-                      if (sysTag) setSelectedTagIds((prev) => {
-                        const next = new Set(prev);
-                        // remove other system tags, add this one
-                        for (const m of Object.keys(SYSTEM_TAG_BY_MODE) as UploadMode[]) {
-                          const other = allTags.find((t) => t.name === SYSTEM_TAG_BY_MODE[m]);
-                          if (other && m !== mode) next.delete(other.id);
-                        }
-                        next.add(sysTag.id);
-                        return next;
-                      });
-                    }}
-                    className="h-8 rounded-md border border-border-default bg-surface-card px-2 text-xs text-foreground-muted focus:border-accent-primary-bd focus:ring-2 focus:ring-focus-ring-subtle outline-none"
-                  >
-                    {(Object.keys(UPLOAD_MODE_LABELS) as UploadMode[]).map((m) => (
-                      <option key={m} value={m}>{UPLOAD_MODE_LABELS[m]}</option>
-                    ))}
-                  </select>
                 </div>
+              </div>
 
-                {uploadMode === 'trace' && (
+              {/* ── RIGHT COLUMN: document settings ── */}
+              <div className="space-y-3 overflow-y-auto min-h-0 flex flex-col">
+                <div className="rounded-lg border border-border-default bg-surface-card p-3 space-y-3">
+                {/* Context selector */}
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-foreground-faint flex items-center gap-1.5">
+                    <FolderOpen className="h-3 w-3" /> Context (applies to all)
+                  </Label>
+                  {prefsLoading ? (
+                    <div className="h-8 bg-surface-card rounded animate-pulse" />
+                  ) : (
+                    <select
+                      value={selectedContextId ?? ''}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setSelectedContextId(v === '' ? null : parseInt(v, 10));
+                      }}
+                      className="w-full h-8 rounded-md border border-border-default bg-surface-card px-2.5 text-sm text-foreground-muted focus:border-accent-primary-bd focus:ring-2 focus:ring-focus-ring-subtle outline-none"
+                    >
+                      <option value="">None</option>
+                      {allContexts.map((ctx) => (
+                        <option key={ctx.id} value={ctx.id}>{ctx.description || `Context ${ctx.id}`}</option>
+                      ))}
+                    </select>
+                  )}
+                  {(isTraceUpload || isRepositoryUpload) && (
+                    <p className="text-[11px] text-foreground-subtle italic">
+                      A system {isTraceUpload ? 'system-trace' : 'system-repository'} context is prepended automatically (read-only) — it is not part of the selector above.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Per-type options driven by the selected Document type's taxonomy tag — placed just above the file drop zone */}
+              <div className="rounded-lg border border-border-default bg-surface-card p-3 space-y-3">
+                {isTraceUpload && (
                 <div className="space-y-3 border-t border-border-default pt-3">
                   <div className="space-y-2">
                     <Label className="text-xs text-foreground-faint">Trace profile (optional)</Label>
@@ -493,26 +675,51 @@ export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenCha
                 </div>
                 )}
 
-                {uploadMode === 'repository' && (
+                {isRepositoryUpload && (
                 <div className="space-y-3 border-t border-border-default pt-3">
                   <div className="space-y-2">
-                    <Label className="text-xs text-foreground-faint">Repository URI</Label>
-                    <Input
-                      value={repoUri}
-                      onChange={(e) => setRepoUri(e.target.value)}
-                      placeholder="https://github.com/org/repo  or  /host-repos/myrepo"
-                      className="h-10 font-mono text-sm"
-                    />
+                    <Label className="text-xs text-foreground-faint">Repositories</Label>
+                    <div className="flex gap-2">
+                      <Input
+                        value={repoUriInput}
+                        onChange={(e) => setRepoUriInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const uri = repoUriInput.trim();
+                            if (!uri) return;
+                            setRepoEntries((prev) => [...prev, { id: nextId(), uri }]);
+                            setRepoUriInput('');
+                          }
+                        }}
+                        placeholder="https://github.com/org/repo  or  /host-repos/myrepo"
+                        className="h-10 font-mono text-sm"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="shrink-0 border-border-on-dark text-foreground-default hover:bg-surface-card"
+                        disabled={!repoUriInput.trim()}
+                        onClick={() => {
+                          const uri = repoUriInput.trim();
+                          if (!uri) return;
+                          setRepoEntries((prev) => [...prev, { id: nextId(), uri }]);
+                          setRepoUriInput('');
+                        }}
+                      >
+                        Add
+                      </Button>
+                    </div>
                   </div>
                   <p className="text-[10px] text-foreground-subtle italic">
-                    No file upload — the repo is cloned/cached by gitdiagram-serve and analyzed and becomes a document with a Mermaid architecture diagram.
+                    One document per repository — each is cloned/cached by architxt-repo and analyzed into an architecture document. Press Enter or “Add” to queue another.
                   </p>
                 </div>
                 )}
               </div>
 
               {/* Drag & Drop Zone (hidden in repository mode — no file upload) */}
-              {uploadMode !== 'repository' && (
+              {!isRepositoryUpload && (
               <div
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={handleDrop}
@@ -538,8 +745,49 @@ export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenCha
               </div>
               )}
 
+              {/* Repository list (repository mode mirrors the file list) */}
+              {isRepositoryUpload && repoEntries.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs text-foreground-faint uppercase tracking-wider">
+                      {repoEntries.length} {repoEntries.length !== 1 ? 'repositories' : 'repository'} queued
+                    </Label>
+                    <button
+                      type="button"
+                      onClick={() => setRepoEntries([])}
+                      className="text-xs text-destructive-fg hover:text-destructive-fg"
+                    >
+                      Clear all
+                    </button>
+                  </div>
+
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {repoEntries.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="rounded-lg border border-border-default bg-surface-card p-3 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <FileText className="h-4 w-4 text-foreground-subtle shrink-0" />
+                          <span className="text-sm font-mono text-foreground-default truncate min-w-0" title={entry.uri}>
+                            {entry.uri}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setRepoEntries((prev) => prev.filter((e) => e.id !== entry.id))}
+                          className="text-foreground-placeholder hover:text-destructive-fg shrink-0 p-0.5"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* File list */}
-              {items.length > 0 && (
+              {!isRepositoryUpload && items.length > 0 && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <Label className="text-xs text-foreground-faint uppercase tracking-wider">
@@ -581,12 +829,13 @@ export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenCha
                   </div>
                 </div>
               )}
+              </div>
             </>
           )}
 
           {/* ═══════════════ RUNNING PHASE ═══════════════ */}
           {phase === 'running' && (
-            <div className="space-y-4">
+            <div className="col-span-2 space-y-4 overflow-y-auto min-h-0">
               {/* Progress bar */}
               <div className="space-y-1.5">
                 <div className="flex justify-between text-xs text-foreground-faint">
@@ -659,7 +908,7 @@ export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenCha
 
           {/* ═══════════════ DONE PHASE ═══════════════ */}
           {phase === 'done' && (
-            <div className="space-y-3">
+            <div className="col-span-2 space-y-3 overflow-y-auto min-h-0">
               {/* Status header */}
               <div className="flex items-center gap-3">
                 {doneSuccess ? (
@@ -720,14 +969,14 @@ export function UploadDialog({ onUploadComplete, open: controlledOpen, onOpenCha
               >
                 Close
               </Button>
-              {(items.length > 0 || uploadMode === 'repository') && (
+              {(items.length > 0 || (isRepositoryUpload && repoEntries.length > 0)) && (
                 <Button
                   onClick={uploadAll}
-                  disabled={uploadMode === 'repository' ? !repoUri.trim() : pendingCount === 0}
+                  disabled={uploadBlocked || (isRepositoryUpload ? repoEntries.length === 0 : pendingCount === 0)}
                   className="bg-accent-primary-solid hover:bg-accent-primary-solid-hover text-foreground-default"
                 >
-                  {uploadMode === 'repository'
-                    ? 'Upload'
+                  {isRepositoryUpload
+                    ? `Upload ${pendingRepoCount}`
                     : hasErrors && pendingCount === 0
                       ? 'Retry failed'
                       : `Upload ${pendingCount}`}

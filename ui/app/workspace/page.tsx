@@ -52,6 +52,8 @@ import { normalizeEnvelope } from '@/lib/envelope-markdown';
 import { type EnvelopeCopyEvent } from '@/lib/envelope-copy-event';
 import { mergeGraphs } from '@/lib/envelope-merge';
 import { AddToViewModal } from '@/components/add-to-view-modal';
+import { subscribeChanges } from '@/lib/use-change-monitor';
+import { useChangeGlow, changeGlowClass } from '@/lib/use-change-glow';
 
 const logger = createLogger('WorkspacePage');
 
@@ -1024,6 +1026,54 @@ export default function WorkspacePage() {
 
   const workspaceItems = workspaceSession.workspaceItems;
 
+  // Change-glow detectors over the refreshable lists: session selector rows,
+  // session item rows, and curated page tabs/options. The glow hook diffs
+  // successive snapshots, so after the MCP-driven refresh() above lands,
+  // externally changed rows light up (added/updated/removed) for 5s.
+  // stepGlow uses updated_at (null before the column existed -> falls back
+  // to created_at server-side, so updates still diff).
+  const sessionGlow = useChangeGlow(
+    workspaceSession.sessions.map((s) => ({ id: String(s.id), updated_at: s.updated_at, label: s.title })),
+    { externalOnly: true },
+  );
+  const stepGlow = useChangeGlow(
+    workspaceSession.trail.map((s) => ({ id: String(s.id), updated_at: s.updated_at ?? s.created_at, label: s.title ?? s.intent_text })),
+    { externalOnly: true },
+  );
+  const pageGlow = useChangeGlow(
+    workspaceSession.curatedPages.map((p) => ({ id: String(p.id), updated_at: p.updated_at ?? p.created_at, label: p.intent_text })),
+    { externalOnly: true },
+  );
+
+  // Live-refresh when an external (MCP) write touches research sessions or
+  // steps: sessions list / active session (research_sessions), session
+  // items + curated pages (research_steps). A single refresh covers all
+  // three because fetchSessions + fetchTrail rebuild every list the page
+  // shows; debounce with a microtask so a burst of rows (e.g. a session
+  // delete cascading its steps) collapses into one refresh.
+  const mcpRefreshQueuedRef = useRef(false);
+  // Keep the latest refresh fn in a ref so the (once-mounted) subscription
+  // always calls the current closure instead of the first render's one.
+  const refreshRef = useRef(workspaceSession.refresh);
+  useEffect(() => {
+    refreshRef.current = workspaceSession.refresh;
+  }, [workspaceSession.refresh]);
+  useEffect(() => {
+    const RESEARCH_TABLES = new Set(['research_sessions', 'research_steps']);
+    return subscribeChanges((e) => {
+      if (e.type !== 'new') return;
+      const relevant = e.changes.some((c) => c.actor === 'mcp' && RESEARCH_TABLES.has(c.table));
+      if (!relevant) return;
+      if (mcpRefreshQueuedRef.current) return;
+      mcpRefreshQueuedRef.current = true;
+      queueMicrotask(() => {
+        mcpRefreshQueuedRef.current = false;
+        void refreshRef.current();
+      });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleReflect = useCallback(
     async (e?: React.FormEvent) => {
       e?.preventDefault();
@@ -1310,6 +1360,18 @@ export default function WorkspacePage() {
               activeSessionId={workspaceSession.activeSessionId}
               loading={workspaceSession.sessionsLoading}
               disabled={!serverId || !bankId}
+              glowSelectorClassName={
+                sessionGlow.hasChanged
+                  ? changeGlowClass(
+                      sessionGlow.kindOf([...sessionGlow.removedIds][0] ?? [...sessionGlow.changedIds][0] ?? '') === 'removed' ? 'removed'
+                        : sessionGlow.addedIds.size > 0 ? 'added'
+                          : 'updated'
+                    )
+                  : undefined
+              }
+              glowOf={(id) => sessionGlow.changedIds.has(String(id)) || sessionGlow.removedIds.has(String(id))
+                ? sessionGlow.kindOf(String(id)) ?? 'updated'
+                : undefined}
               onSelect={async (id) => {
                 const session = workspaceSession.sessions.find((s) => s.id === id);
                 if (!session) return;
@@ -1391,6 +1453,7 @@ export default function WorkspacePage() {
                   loading={reflectLoading}
                   queryOptions={queryOptions}
                   onQueryOptionsChange={setQueryOptions}
+                  bankId={bankId}
                   className="flex-1 min-h-0"
                 />
               </div>
@@ -1424,6 +1487,9 @@ export default function WorkspacePage() {
                         loading={workspaceSession.sessionsLoading || workspaceSession.trailLoading}
                         activeStepId={selectedStep?.id}
                         runningStepId={workspaceSession.runningStepId}
+                        glowOf={(id) => stepGlow.changedIds.has(String(id)) || stepGlow.removedIds.has(String(id))
+                          ? stepGlow.kindOf(String(id)) ?? 'updated'
+                          : undefined}
                         onSelectStep={handleSelectStep}
                         onReuseStep={handleReuseStep}
                         onRerunStep={handleRerunStep}
@@ -1527,6 +1593,18 @@ export default function WorkspacePage() {
                   tabs={tabs}
                   activeTabId={activeTabId}
                   curatedPages={workspaceSession.curatedPages}
+                  glowOf={(stepId) => pageGlow.changedIds.has(String(stepId)) || pageGlow.removedIds.has(String(stepId))
+                    ? pageGlow.kindOf(String(stepId)) ?? 'updated'
+                    : undefined}
+                  glowSelectorClassName={
+                    pageGlow.hasChanged
+                      ? changeGlowClass(
+                          pageGlow.kindOf([...pageGlow.removedIds][0] ?? [...pageGlow.changedIds][0] ?? '') === 'removed' ? 'removed'
+                            : pageGlow.addedIds.size > 0 ? 'added'
+                              : 'updated'
+                        )
+                      : undefined
+                  }
                   onSelect={setActiveTabId}
                   onSelectCuratedPage={selectCuratedPage}
                   onCreateCuratedPage={async (title) => {

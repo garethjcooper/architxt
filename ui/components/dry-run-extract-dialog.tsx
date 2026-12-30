@@ -251,7 +251,7 @@ export function DryRunExtractDialog({
   const loadContexts = async () => {
     try {
       const data = await contextsApi.list();
-      setContexts(Array.isArray(data) ? data : []);
+      setContexts(Array.isArray(data) ? data.filter((c) => c.generated_by !== 'system') : []);
     } catch (err) {
       setContexts([]);
     }

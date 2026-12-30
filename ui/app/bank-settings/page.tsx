@@ -23,7 +23,7 @@ const EMPTY_SETTINGS: BankSettings = {
   retain_extraction_mode: 'verbose',
   retain_chunk_size: 2000,
   entities_allow_free_form: false,
-  default_observation_scopes: 'per_tag',
+  default_observation_scopes: 'combined',
   disposition: { empathy: 1, literalism: 4, skepticism: 1 },
 };
 
@@ -236,7 +236,7 @@ export default function BankSettingsPage() {
                       ))}
                     </select>
                   ) : (
-                    <span className="text-sm text-foreground-muted">{settings.default_observation_scopes ?? 'per_tag'}</span>
+                    <span className="text-sm text-foreground-muted">{settings.default_observation_scopes ?? 'combined'}</span>
                   )}
                 </div>
               </div>

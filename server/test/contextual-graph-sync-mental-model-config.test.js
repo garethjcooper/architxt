@@ -57,7 +57,7 @@ function makeRemoteModel(overrides = {}) {
     fact_types: ['observation'],
     trigger: {
       mode: 'full',
-      refresh_after_consolidation: false,
+      refresh_after_consolidation: true,
       exclude_mental_models: false,
       tags_match: 'all_strict',
       response_schema: UNIFIED_RESPONSE_SCHEMA,

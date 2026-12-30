@@ -79,6 +79,37 @@ describe('documents core trace endpoints', () => {
     });
   });
 
+  describe('POST /api/v1/documents (repository mode)', () => {
+    it('stores the repo URI as both source_path and full_path, and lists it back', async () => {
+      const extId = `repo-${Date.now()}`;
+      const repoUri = 'https://github.com/garethjcooper/architxt.git';
+      const res = await request(app)
+        .post('/api/v1/documents')
+        .field('ext_id', extId)
+        .field('source_type', 'repository')
+        .field('repo_uri', repoUri);
+
+      assert.equal(res.status, 201);
+      assert.equal(res.body.source_type, 'repository');
+      assert.equal(res.body.source_path, repoUri);
+
+      const doc = db.prepare('SELECT doc_source_path, doc_full_path, doc_filename FROM documents WHERE doc_ext_id = ?').get(extId);
+      assert.equal(doc.doc_source_path, repoUri);
+      assert.equal(doc.doc_full_path, repoUri, 'repo URI must be persisted as full path on add');
+      assert.equal(doc.doc_filename, 'architxt');
+
+      // The list projection must also expose full_path (the documents table /
+      // view dialog read it from here). sendResponse wraps data as the body
+      // root, so the array is at res.body directly.
+      const listRes = await request(app).get('/api/v1/documents');
+      assert.equal(listRes.status, 200);
+      const listBody = Array.isArray(listRes.body) ? listRes.body : (listRes.body.data || []);
+      const listed = listBody.find((d) => d.ext_id === extId);
+      assert.ok(listed, 'created repository document should appear in list');
+      assert.equal(listed.full_path, repoUri, 'list endpoint must return full_path for repository docs');
+    });
+  });
+
   describe('POST /api/v1/documents/batch/updateconfig', () => {
     function insertDoc(extId, sourceType) {
       const info = db.prepare(

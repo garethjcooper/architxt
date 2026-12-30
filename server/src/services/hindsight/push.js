@@ -10,7 +10,7 @@ import { retainMemories, resolveChildOperationId } from './memories.js';
 import { getDocument, patchDocument } from './documents.js';
 import { computeDocumentDivergence, tagsOnlyDivergence } from './document-divergence.js';
 import { db } from '../../db/connection.js';
-import { getDocument as getArchitxtDocument } from '../../db/crud/documents.js';
+import { getDocument as getArchitxtDocument, effectiveDocSourceType } from '../../db/crud/documents.js';
 import { getExpandedDocumentMetadata } from '../../db/crud/document-metadata.js';
 import { createPendingOperation } from '../../db/crud/pending-operations.js';
 import { stmt } from '../../cache.js';
@@ -57,7 +57,7 @@ function getDocumentWithRelations(docId) {
   }
 
   // Trace documents always get the system trace context prepended
-  context = applySystemTraceContext(context, doc.doc_source_type);
+  context = applySystemTraceContext(context, effectiveDocSourceType(db, doc.doc_id, doc.doc_source_type));
 
   return { ...doc, tags, metadata, context };
 }

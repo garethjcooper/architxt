@@ -52,6 +52,20 @@ import {
   resolveEntitiesFromText,
   groupResolvedEntities,
 } from '../services/agent/entity-resolver.js';
+import {
+  createRelation,
+  updateRelation,
+  deleteRelation,
+  listAllRelations,
+  listRelations,
+} from '../db/crud/entity-type-relations.js';
+import {
+  createEntityRelation,
+  deleteEntityRelation,
+  listAllEntityRelations,
+  listIncomingForEntity,
+  listOutgoingForEntity,
+} from '../db/crud/entity-relations.js';
 
 const logger = createLogger('entities-route');
 const router = Router();
@@ -106,6 +120,8 @@ const toApiEntity = (dbRow) => ({
   type_min_id_digits: dbRow.et_min_id_digits,
   type_id_separator: dbRow.et_id_separator ?? 'none',
   generated_by: dbRow.ent_generated_by,
+  parent_entity_id: dbRow.parent_entity_id ?? null,
+  parent_name: dbRow.parent_name ?? null,
   usage_count: dbRow.usage_count || 0,
   created_at: dbRow.ent_created_at,
   updated_at: dbRow.ent_updated_at,
@@ -259,6 +275,7 @@ router.post('/types', async (req, res) => {
  *               c4_element: { type: string, enum: [Person, SoftwareSystem, Container, Component], nullable: true, description: 'Optional C4 element type for entities of this type' }
  *               archimate_element: { type: string, enum: [BusinessActor, ApplicationComponent, ApplicationService, ApplicationInterface, DataObject], nullable: true, description: 'Optional ArchiMate element type for entities of this type' }
  *               likec4_shape: { type: string, enum: [rectangle, component, storage, cylinder, browser, mobile, person, queue, bucket, document, agent], nullable: true, description: 'Optional LikeC4 shape for the element kind of this entity type' }
+ *               relations: { type: array, description: 'When present, atomically replaces all relations touching this type (items without id are inserts; existing ids absent from the list are deleted). Omit to leave relations unchanged.', items: { type: object, required: [from_type_id, to_type_id, edge_type_id], properties: { from_type_id: { type: integer }, to_type_id: { type: integer }, edge_type_id: { type: integer }, cardinality: { type: string, default: 'many' }, required: { type: boolean, default: false } } } }
  *     responses:
  *       200:
  *         description: Entity type updated
@@ -290,26 +307,93 @@ router.put('/types/:id', async (req, res) => {
     }
   }
 
-  const result = await updateEntityType(getDb(req), idCheck.id, {
-    type_name: req.body.type_name,
-    description: req.body.description,
-    id_label: req.body.id_label,
-    name_label: req.body.name_label,
-    case_match: req.body.case_match,
-    word_boundary_match: req.body.word_boundary_match,
-    uses_entity_id_pattern: req.body.uses_entity_id_pattern,
-    id_format_prefix: req.body.id_format_prefix,
-    min_id_digits: req.body.min_id_digits,
-    id_separator: req.body.id_separator,
-    c4_element: req.body.c4_element,
-    archimate_element: req.body.archimate_element,
-    likec4_shape: normalizedLikeC4Shape,
-  });
+  const hasRelations = Array.isArray(req.body.relations);
+  if (hasRelations) {
+    for (const [i, rel] of req.body.relations.entries()) {
+      if (!rel || typeof rel !== 'object') {
+        return sendResponse({ res, status: 400, error: `relations[${i}] must be an object`, code: 'VALIDATION_ERROR', logger, method: 'PUT', path, duration: Date.now() - start });
+      }
+      for (const field of ['from_type_id', 'to_type_id', 'edge_type_id']) {
+        if (!Number.isInteger(rel[field])) {
+          return sendResponse({ res, status: 400, error: `relations[${i}].${field} must be an integer`, code: 'VALIDATION_ERROR', logger, method: 'PUT', path, duration: Date.now() - start });
+        }
+      }
+    }
+  }
 
-  handleCrudResult({
-    res, result, notFoundError: 'Entity type not found', successStatus: 200,
-    successData: { success: true }, logger, method: 'PUT', path, start,
-  });
+  const db = getDb(req);
+  const typeRow = getEntityType(db, idCheck.id);
+  if (!typeRow.success || !typeRow.data) {
+    return sendResponse({ res, status: 404, error: 'Entity type not found', code: 'NOT_FOUND', logger, method: 'PUT', path, duration: Date.now() - start });
+  }
+  const applyAll = () => {
+    const updateResult = updateEntityType(db, idCheck.id, {
+      type_name: req.body.type_name,
+      description: req.body.description,
+      id_label: req.body.id_label,
+      name_label: req.body.name_label,
+      case_match: req.body.case_match,
+      word_boundary_match: req.body.word_boundary_match,
+      uses_entity_id_pattern: req.body.uses_entity_id_pattern,
+      id_format_prefix: req.body.id_format_prefix,
+      min_id_digits: req.body.min_id_digits,
+      id_separator: req.body.id_separator,
+      c4_element: req.body.c4_element,
+      archimate_element: req.body.archimate_element,
+      likec4_shape: normalizedLikeC4Shape,
+    });
+    if (!updateResult.success) throw new Error(updateResult.error);
+
+    if (hasRelations) {
+      // Replace semantics: the submitted list is the full set of relations
+      // touching this type. Delete existing ones absent from the list, then
+      // upsert the submitted ones, all inside the same transaction.
+      const existing = listRelations(db).data
+        .filter((r) => r.etr_from_type_id === idCheck.id || r.etr_to_type_id === idCheck.id);
+      const keepIds = new Set(req.body.relations.map((r) => r.id).filter((v) => Number.isInteger(v)));
+      for (const old of existing) {
+        if (!keepIds.has(old.etr_id)) {
+          const del = deleteRelation(db, old.etr_id);
+          if (!del.success) throw new Error(del.error);
+        }
+      }
+      const existingIds = new Set(existing.map((r) => r.etr_id));
+      for (const rel of req.body.relations) {
+        // Kept rows (id present in the existing set) are unchanged — skip them
+        // so the unique (from,to,edge) triple is not violated by a re-insert.
+        if (Number.isInteger(rel.id) && existingIds.has(rel.id)) continue;
+        const created = createRelation(db, {
+          from_type_id: rel.from_type_id,
+          to_type_id: rel.to_type_id,
+          edge_type_id: rel.edge_type_id,
+          cardinality: rel.cardinality,
+          required: rel.required,
+        });
+        if (!created.success) throw new Error(created.error);
+      }
+    }
+    return { ok: true };
+  };
+
+  if (hasRelations) {
+    // Field update + relation replace in one transaction.
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      applyAll();
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch { /* already rolled back */ }
+      return sendResponse({ res, status: 400, error: err.message, code: 'DATABASE_ERROR', logger, method: 'PUT', path, duration: Date.now() - start });
+    }
+  } else {
+    try {
+      applyAll();
+    } catch (err) {
+      return sendResponse({ res, status: 400, error: err.message, code: 'DATABASE_ERROR', logger, method: 'PUT', path, duration: Date.now() - start });
+    }
+  }
+
+  sendResponse({ res, status: 200, data: { success: true }, logger, method: 'PUT', path, duration: Date.now() - start });
 });
 
 /**
@@ -332,6 +416,275 @@ router.put('/types/:id', async (req, res) => {
 router.delete('/types/:id', handleDeleteById({
   db: getDb, crudFn: deleteEntityType, resourceName: 'entity type', logger, basePath: '/entity-types',
 }));
+
+/* ═══════════════════════════════════════════
+   ENTITY TYPE RELATIONS
+   ═══════════════════════════════════════════ */
+
+const toApiRelation = (dbRow) => ({
+  id: dbRow.etr_id,
+  from_type_id: dbRow.etr_from_type_id,
+  to_type_id: dbRow.etr_to_type_id,
+  edge_type_id: dbRow.etr_edge_type_id,
+  from_type_name: dbRow.from_type_name ?? null,
+  to_type_name: dbRow.to_type_name ?? null,
+  edge_type_name: dbRow.edge_type_name ?? null,
+  cardinality: dbRow.etr_cardinality,
+  required: dbRow.etr_required === 1,
+  created_at: dbRow.etr_created_at,
+});
+
+/**
+ * @openapi
+ * /entities/type-relations:
+ *   get:
+ *     summary: List all entity type relations
+ *     tags: [Entities]
+ *     responses:
+ *       200:
+ *         description: Array of entity type relations
+ */
+router.get('/type-relations', async (req, res) => {
+  const start = Date.now();
+  const result = await listAllRelations(getDb(req));
+  handleCrudResult({
+    res,
+    result,
+    notFoundError: null,
+    successStatus: 200,
+    successData: result.success ? result.data.map(toApiRelation) : null,
+    logger,
+    method: 'GET',
+    path: '/entity-type-relations',
+    start,
+  });
+});
+
+/**
+ * @openapi
+ * /entities/type-relations:
+ *   post:
+ *     summary: Create an entity type relation
+ *     tags: [Entities]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [from_type_id, to_type_id, edge_type_id]
+ *             properties:
+ *               from_type_id: { type: integer }
+ *               to_type_id: { type: integer }
+ *               edge_type_id: { type: integer }
+ *               cardinality: { type: string, default: 'many' }
+ *               required: { type: boolean, default: false }
+ *     responses:
+ *       201:
+ *         description: Relation created
+ *       400:
+ *         description: Validation error
+ */
+router.post('/type-relations', async (req, res) => {
+  const start = Date.now();
+  const path = '/entity-type-relations';
+  const fromCheck = validateBodyId({ req, res, field: 'from_type_id', logger, path, start });
+  if (!fromCheck.valid) return;
+  const toCheck = validateBodyId({ req, res, field: 'to_type_id', logger, path, start });
+  if (!toCheck.valid) return;
+  const edgeCheck = validateBodyId({ req, res, field: 'edge_type_id', logger, path, start });
+  if (!edgeCheck.valid) return;
+
+  const result = await createRelation(getDb(req), {
+    from_type_id: fromCheck.id,
+    to_type_id: toCheck.id,
+    edge_type_id: edgeCheck.id,
+    cardinality: req.body.cardinality,
+    required: req.body.required,
+  });
+
+  handleCrudResult({
+    res, result, notFoundError: null, successStatus: 201,
+    successData: result.success ? { id: result.data } : null,
+    logger, method: 'POST', path, start,
+  });
+});
+
+/**
+ * @openapi
+ * /entities/type-relations/{id}:
+ *   put:
+ *     summary: Update an entity type relation (cardinality/required)
+ *     tags: [Entities]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer }
+ *     responses:
+ *       200:
+ *         description: Relation updated
+ *       404:
+ *         description: Relation not found
+ */
+router.put('/type-relations/:id', async (req, res) => {
+  const start = Date.now();
+  const path = '/entity-type-relations';
+  const idCheck = validateId({ req, res, logger, path, start });
+  if (!idCheck.valid) return;
+
+  const result = await updateRelation(getDb(req), idCheck.id, {
+    cardinality: req.body.cardinality,
+    required: req.body.required,
+  });
+
+  handleCrudResult({
+    res, result, notFoundError: 'Relation not found', successStatus: 200,
+    successData: { success: true }, logger, method: 'PUT', path, start,
+  });
+});
+
+/**
+ * @openapi
+ * /entities/type-relations/{id}:
+ *   delete:
+ *     summary: Delete an entity type relation
+ *     tags: [Entities]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer }
+ *     responses:
+ *       200:
+ *         description: Relation deleted
+ *       404:
+ *         description: Relation not found
+ */
+router.delete('/type-relations/:id', handleDeleteById({
+  db: getDb, crudFn: deleteRelation, resourceName: 'entity type relation', logger, basePath: '/entity-type-relations',
+}));
+
+/* ═══════════════════════════════════════════
+   ENTITY RELATIONS (instance-level links)
+   ═══════════════════════════════════════════ */
+
+const toApiEntityRelation = (dbRow) => ({
+  id: dbRow.erel_id,
+  from_ent_id: dbRow.erel_from_ent_id,
+  to_ent_id: dbRow.erel_to_ent_id,
+  edge_type_id: dbRow.erel_edge_type_id,
+  from_entity_id: dbRow.from_entity_id ?? null,
+  from_entity_name: dbRow.from_entity_name ?? null,
+  from_type_name: dbRow.from_type_name ?? null,
+  to_entity_id: dbRow.to_entity_id ?? null,
+  to_entity_name: dbRow.to_entity_name ?? null,
+  to_type_name: dbRow.to_type_name ?? null,
+  edge_type_name: dbRow.edge_type_name ?? null,
+  created_at: dbRow.erel_created_at,
+});
+
+/**
+ * @openapi
+ * /entities/relations:
+ *   get:
+ *     summary: List all instance-level entity relations
+ *     tags: [Entities]
+ */
+router.get('/relations', async (req, res) => {
+  const start = Date.now();
+  const result = await listAllEntityRelations(getDb(req));
+  handleCrudResult({
+    res,
+    result,
+    notFoundError: null,
+    successStatus: 200,
+    successData: result.success ? result.data.map(toApiEntityRelation) : null,
+    logger,
+    method: 'GET',
+    path: '/entity-relations',
+    start,
+  });
+});
+
+/**
+ * @openapi
+ * /entities/relations:
+ *   post:
+ *     summary: Create an instance relation between two entities
+ *     tags: [Entities]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [from_ent_id, to_ent_id, edge_type_id]
+ */
+router.post('/relations', async (req, res) => {
+  const start = Date.now();
+  const path = '/entity-relations';
+  const fromCheck = validateBodyId({ req, res, field: 'from_ent_id', logger, path, start });
+  if (!fromCheck.valid) return;
+  const toCheck = validateBodyId({ req, res, field: 'to_ent_id', logger, path, start });
+  if (!toCheck.valid) return;
+  const edgeCheck = validateBodyId({ req, res, field: 'edge_type_id', logger, path, start });
+  if (!edgeCheck.valid) return;
+
+  const result = await createEntityRelation(getDb(req), {
+    from_ent_id: fromCheck.id,
+    to_ent_id: toCheck.id,
+    edge_type_id: edgeCheck.id,
+  });
+
+  handleCrudResult({
+    res, result, notFoundError: null, successStatus: 201,
+    successData: result.success ? { id: result.data } : null,
+    logger, method: 'POST', path, start,
+  });
+});
+
+/**
+ * @openapi
+ * /entities/relations/{id}:
+ *   delete:
+ *     summary: Delete an instance relation
+ *     tags: [Entities]
+ */
+router.delete('/relations/:id', handleDeleteById({
+  db: getDb, crudFn: deleteEntityRelation, resourceName: 'entity relation', logger, basePath: '/entity-relations',
+}));
+
+/**
+ * @openapi
+ * /entities/{id}/relations:
+ *   get:
+ *     summary: List incoming and outgoing relations for an entity
+ *     tags: [Entities]
+ */
+router.get('/:id/relations', async (req, res) => {
+  const start = Date.now();
+  const path = '/entity-relations';
+  const idCheck = validateId({ req, res, logger, path, start });
+  if (!idCheck.valid) return;
+  const db = getDb(req);
+  const [incoming, outgoing] = await Promise.all([
+    listIncomingForEntity(db, idCheck.id),
+    listOutgoingForEntity(db, idCheck.id),
+  ]);
+  const ok = incoming.success && outgoing.success;
+  sendResponse({
+    res,
+    status: ok ? 200 : 500,
+    ...(ok
+      ? { data: { incoming: incoming.data.map(toApiEntityRelation), outgoing: outgoing.data.map(toApiEntityRelation) } }
+      : { error: 'Failed to load relations', code: 'INTERNAL_ERROR' }),
+    logger,
+    method: 'GET',
+    path,
+    start,
+  });
+});
 
 /**
  * @openapi
@@ -899,6 +1252,8 @@ router.post('/', async (req, res) => {
     case_match: req.body.case_match,
     word_boundary_match: req.body.word_boundary_match,
     generated_by: req.body.generated_by || 'user',
+    related_entity_id: req.body.related_entity_id ?? null,
+    related_edge_type_id: req.body.related_edge_type_id ?? null,
   });
 
   handleCrudResult({
@@ -962,6 +1317,8 @@ router.put('/:id', async (req, res) => {
     case_match: req.body.case_match,
     word_boundary_match: req.body.word_boundary_match,
     generated_by: req.body.generated_by,
+    related_entity_id: req.body.related_entity_id,
+    related_edge_type_id: req.body.related_edge_type_id,
   });
 
   handleCrudResult({
@@ -1154,6 +1511,9 @@ router.post('/documents', async (req, res) => {
  *               text:
  *                 type: string
  *                 description: Text to scan for entity references
+ *               scope:
+ *                 type: string
+ *                 description: Optional parent scope — db id or canonical "type:ENTITY-ID" (e.g. "a-sys:SYS-001"). When set, matches whose entity type has a required incoming relation are kept only if the scope entity is their parent or ancestor. Explicit [[...]] tags are never filtered.
  *     responses:
  *       200:
  *         description: Resolved entities
@@ -1184,7 +1544,16 @@ router.post('/resolve-from-text', async (req, res) => {
   const textCheck = validateRequiredString({ req, res, field: 'text', logger, path, start });
   if (!textCheck.valid) return;
 
-  const result = await resolveEntitiesFromText(getDb(req), textCheck.value);
+  const scope = req.body?.scope;
+  if (scope !== undefined && scope !== null && typeof scope !== 'string' && typeof scope !== 'number') {
+    sendResponse({
+      res, status: 400, error: 'scope must be a string (canonical "type:ENTITY-ID") or a numeric db id', code: 'VALIDATION_ERROR',
+      logger, method: 'POST', path, duration: Date.now() - start,
+    });
+    return;
+  }
+
+  const result = await resolveEntitiesFromText(getDb(req), textCheck.value, { scope });
 
   if (!result.success) {
     const status = result.code === 'VALIDATION_ERROR' ? 400 : 500;

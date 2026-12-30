@@ -20,43 +20,21 @@ import { addDocumentMetadata, removeAllDocumentMetadata } from '../../db/crud/do
 import { getMetadataByKeyValue, getSystemMetadataByKey, createMetadata, RESERVED_METADATA_KEYS } from '../../db/crud/metadata.js';
 import { getOrCreateContextByDesc } from '../../db/crud/contexts.js';
 import {
-  SYSTEM_TRACE_CONTEXT_TEXT,
-  SYSTEM_REPOSITORY_CONTEXT_TEXT,
+  stripSystemContextPreamble,
+  systemContextForSourceType,
 } from '../trace/system-context.js';
+import { effectiveDocSourceType } from '../../db/crud/documents.js';
 import { writeToStorage } from '../../utils/file-helpers.js';
 import { config } from '../../config.js';
 
 const logger = createLogger('hindsight-pull');
 
 /**
- * Strip a leading system document-type context preamble (system-trace /
- * system-repository) from a context string pulled from Hindsight.
- *
- * Push prepends the system text via applySystemTraceContext before retain,
- * so the bank stores the combined string. On pull we must not persist that
- * preamble as a user-style context row — the system context is derived from
- * doc_source_type at read/push time. Format on push is `${system.text}\n\n---\n\n${user}`.
- * Returns the remaining user context (or null).
- */
-function stripSystemContextPreamble(contextDesc) {
-  if (typeof contextDesc !== 'string' || contextDesc.trim() === '') return null;
-  for (const sysText of [SYSTEM_TRACE_CONTEXT_TEXT, SYSTEM_REPOSITORY_CONTEXT_TEXT]) {
-    if (contextDesc.startsWith(sysText)) {
-      const rest = contextDesc.slice(sysText.length);
-      const sep = /^\s*\n\s*---\s*\n\s*/.exec(rest);
-      const userPart = sep ? rest.slice(sep[0].length) : '';
-      return userPart.trim() !== '' ? userPart : null;
-    }
-  }
-  return contextDesc;
-}
-
-/**
  * Resolve or create a context by description string.
  * Returns the context_id (number) or null on failure.
  */
 function resolveContextId(contextDesc) {
-  const cleaned = stripSystemContextPreamble(contextDesc);
+  const cleaned = stripSystemContextPreamble(contextDesc).user;
   if (!cleaned) return null;
 
   const result = getOrCreateContextByDesc(db, cleaned);
@@ -186,12 +164,26 @@ export async function pullDocument(serverId, bankId, documentId) {
     // === SYNC EXISTING DOCUMENT ===
     logger.info('Syncing existing architxt document', { docId: existingDocId, extId: h.id });
 
+    // System context FK is immutable per document — set it if missing, from
+    // the effective source type (pull never changes an existing assignment).
+    const existingRow = getDocumentByExtId(db, h.id);
+    const sourceType = existingRow.success && existingRow.data
+      ? effectiveDocSourceType(db, existingDocId, existingRow.data.doc_source_type)
+      : 'document';
+    let docSystemCtxtId = null;
+    const sysCtx = systemContextForSourceType(sourceType);
+    if (sysCtx) {
+      const row = db.prepare(`SELECT ctxt_id FROM contexts WHERE ctxt_desc = ? AND ctxt_generated_by = 'system'`).get(sysCtx.text);
+      docSystemCtxtId = row ? row.ctxt_id : null;
+    }
+
     // Build update data (only DB column names)
     const updateData = {
       doc_content: h.original_text || '',
       doc_content_hash: h.content_hash || null,
       doc_timestamp: docTimestamp,
       ctxt_id: contextId,
+      doc_system_ctxt_id: docSystemCtxtId,
       doc_updated_at: h.updated_at || new Date().toISOString(),
       doc_filename: hindsightFilename,
     };
@@ -213,12 +205,36 @@ export async function pullDocument(serverId, bankId, documentId) {
   logger.info('Creating new architxt document from Hindsight', { extId: h.id });
 
   // 4a. Insert the document row first (without source_path since we need the doc_id)
+  // System context FK from the taxonomy tag's source type (immutable), same as upload.
+  const sourceTypeForNew = effectiveDocSourceType(db, null, 'document');
+  // No doc yet — derive from the incoming tags if any carry a source type.
+  let effectiveNew = sourceTypeForNew;
+  const tagNames = h.tags || [];
+  if (tagNames.length > 0) {
+    const rows = db.prepare(
+      `SELECT tag_source_type FROM tags WHERE tag_name IN (${tagNames.map(() => '?').join(',')})
+       AND tag_kind = 'taxonomy' AND tag_parent_id IS NOT NULL
+       AND tag_source_type IN ('document', 'trace', 'repository')`
+    ).all(...tagNames);
+    const precedence = { trace: 3, repository: 2, document: 1 };
+    rows.sort((a, b) => (precedence[b.tag_source_type] || 0) - (precedence[a.tag_source_type] || 0));
+    effectiveNew = rows[0]?.tag_source_type || effectiveNew;
+  }
+  const sysCtxNew = systemContextForSourceType(effectiveNew);
+  let docSystemCtxtIdNew = null;
+  if (sysCtxNew) {
+    const row = db.prepare(`SELECT ctxt_id FROM contexts WHERE ctxt_desc = ? AND ctxt_generated_by = 'system'`).get(sysCtxNew.text);
+    docSystemCtxtIdNew = row ? row.ctxt_id : null;
+  }
+
   const newDocData = {
     doc_ext_id: h.id,
     doc_content: h.original_text || '',
     doc_content_hash: h.content_hash || null,
     doc_status: 'processed_extract_success',
     doc_generated_by: 'import',
+    doc_source_type: effectiveNew,
+    doc_system_ctxt_id: docSystemCtxtIdNew,
     doc_timestamp: docTimestamp,
     ctxt_id: contextId,
     doc_created_at: h.created_at || new Date().toISOString(),

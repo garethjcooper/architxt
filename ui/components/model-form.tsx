@@ -64,7 +64,7 @@ export function ModelForm({ initial, mode, availableEntities = [], availableEdge
   const [maxTokensError, setMaxTokensError] = useState<string | null>(null);
   const [budget, setBudget] = useState<'low' | 'mid' | 'high'>(initial?.budget ?? 'mid');
   const [factTypes, setFactTypes] = useState<string[]>(initial?.fact_types ?? ['observation']);
-  const [tagsMatchMode, setTagsMatchMode] = useState<'all_strict' | 'any_strict' | 'all' | 'any' | 'exact'>(initial?.tags_match_mode ?? 'all_strict');
+  const [tagsMatchMode, setTagsMatchMode] = useState<'all_strict' | 'any_strict' | 'all' | 'any' | 'exact'>(initial?.tags_match_mode ?? 'any_strict');
   const [isTemplate, setIsTemplate] = useState(initial?.is_template ?? false);
   // Scope lives on the model itself; templates with a scope derive per-entity.
   const [derivationScope, setDerivationScope] = useState<'node' | 'edge' | 'none'>(

@@ -1,23 +1,23 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
-import { formatDistanceToNow } from 'date-fns';
 import { PageShell } from '@/app/components/page-shell';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Plus, Trash2, Tags, Search, X, RefreshCw, Download, TableIcon } from 'lucide-react';
 import { tagsApi } from '@/lib/api/client';
-import { useMultiSelect } from '@/hooks/useMultiSelect';
 import { CreateTagDialog } from '@/components/create-tag-dialog';
 import { ViewTagDialog } from '@/components/view-tag-dialog';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { BatchProgressDialog, type BatchItem, type BatchResult } from '@/components/batch-progress-dialog';
 import { ImportDialog, parseTagImport } from '@/components/import-dialog';
-import { BadgeCompactIcon } from '@/components/icons/badge-compact-icon';
+import { useMultiSelect } from '@/hooks/useMultiSelect';
 import { toast } from 'sonner';
 import { createLogger } from '@/lib/logger';
-import type { Tag } from '@/lib/types';
+import type { Tag, TaxonomyNode } from '@/lib/types';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { TaxonomyTab, ScopesTab } from './taxonomy-tabs';
 
 const logger = createLogger('TagsPage');
 
@@ -37,9 +37,30 @@ export default function TagsPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [deletingIds, setDeletingIds] = useState<number[]>([]);
 
+  /* ── Taxonomy / Scopes tabs state ── */
+  const [taxonomy, setTaxonomy] = useState<TaxonomyNode[]>([]);
+  const [scopes, setScopes] = useState<Tag[]>([]);
+  const [metaLoading, setMetaLoading] = useState(true);
+
+  const fetchMeta = async () => {
+    setMetaLoading(true);
+    try {
+      const [tax, sc] = await Promise.all([tagsApi.listTaxonomy(), tagsApi.listScopes()]);
+      setTaxonomy(tax);
+      setScopes(sc);
+    } catch (err) {
+      logger.error('Failed to fetch taxonomy/scopes', { error: err });
+    } finally {
+      setMetaLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchMeta();
+  }, []);
+
   /* ── Freeze panes state ── */
   const [freeze, setFreeze] = useState(false);
-  const [compactBadges, setCompactBadges] = useState(false);
 
   // Multi-select hook — scoped to filtered results
   const filteredTags = useMemo(() => {
@@ -155,6 +176,16 @@ export default function TagsPage() {
       title="Tags"
       loading={loading}
     >
+      <Tabs defaultValue="tags" className="flex flex-col flex-1 min-h-0">
+        <div className="flex items-center justify-between gap-3 border-b border-border-default pb-2 shrink-0">
+          <TabsList variant="line" className="shrink-0">
+            <TabsTrigger value="tags">Tags</TabsTrigger>
+            <TabsTrigger value="taxonomy">Taxonomy</TabsTrigger>
+            <TabsTrigger value="scopes">Scopes</TabsTrigger>
+          </TabsList>
+        </div>
+
+        <TabsContent value="tags" className="flex flex-col flex-1 min-h-0 mt-2">
       <div className="flex items-center gap-2 mb-2">
         {/* Search */}
         <div className="relative flex-1 max-w-xs">
@@ -201,13 +232,6 @@ export default function TagsPage() {
           <div className="flex-1" />
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setCompactBadges(!compactBadges)}
-              title={compactBadges ? 'Expand badges' : 'Compact badges'}
-              className={["inline-flex items-center justify-center h-6 rounded-md transition-colors px-1", compactBadges ? "bg-accent-secondary-bg text-accent-secondary-fg border border-accent-secondary-bd" : "text-foreground-subtle hover:text-foreground-faint border border-transparent"].join(" ")}
-            >
-              <BadgeCompactIcon className="h-5 w-5" />
-            </button>
-            <button
               onClick={() => setFreeze(!freeze)}
               title={!freeze ? 'Unfreeze panes' : 'Freeze panes'}
               className={["inline-flex items-center justify-center h-6 w-6 rounded transition-colors", !freeze ? "bg-accent-secondary-bg text-accent-secondary-fg border border-accent-secondary-bd" : "text-foreground-subtle hover:text-foreground-faint border border-transparent"].join(" ")}
@@ -230,17 +254,16 @@ export default function TagsPage() {
                   onCheckedChange={toggleAll}
                 />
               </th>
-              <th className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Tag ID</th>
-              <th className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Name</th>
+              <th className={["w-16 text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>ID</th>
+              <th className={["w-48 text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Name</th>
               <th className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Documents</th>
               <th className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Generated By</th>
-              <th className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Created</th>
             </tr>
           </thead>
           <tbody>
             {displayTags.length === 0 && !loading ? (
               <tr>
-                <td colSpan={6} className="text-center py-8 text-foreground-faint">
+                <td colSpan={5} className="text-center py-8 text-foreground-faint">
                   <div className="flex flex-col items-center gap-2">
                     <Tags className="h-8 w-8 opacity-50" />
                     <p>No tags found.</p>
@@ -248,26 +271,32 @@ export default function TagsPage() {
                 </td>
               </tr>
             ) : (
-              displayTags.map((tag) => (
+              displayTags.map((tag) => {
+                const isSystem = tag.generated_by === 'system';
+                return (
                 <tr
                   key={tag.id}
                   className={`border-b border-border-subtle transition-colors cursor-pointer ${
-                    selected.has(tag.id) ? 'bg-accent-primary-bg' : 'hover:bg-surface-card'
+                    isSystem
+                      ? 'bg-accent-primary-bg hover:bg-accent-primary-bg-hover'
+                      : selected.has(tag.id) ? 'bg-accent-primary-bg' : 'hover:bg-surface-card'
                   }`}
                   onClick={(e) => handleTagClick(tag, e)}
                 >
-                  <td className={["py-1.5 px-4", freeze && "sticky left-0 z-10 border-r border-border-subtle", selected.has(tag.id) ? "bg-accent-primary-bg" : "bg-surface-card"].filter(Boolean).join(" ")} onClick={(e) => e.stopPropagation()}>
+                  <td className={["py-1.5 px-4", freeze && "sticky left-0 z-10 border-r border-border-subtle", isSystem ? "bg-accent-primary-bg/50" : (selected.has(tag.id) ? "bg-accent-primary-bg" : "bg-surface-card")].filter(Boolean).join(" ")} onClick={(e) => e.stopPropagation()}>
                     <Checkbox
                       checked={selected.has(tag.id)}
-                      disabled={tag.generated_by === 'system'}
-                      onCheckedChange={() => toggleSelection(tag.id)}
+                      disabled={isSystem}
+                      onCheckedChange={() => {
+                        if (!isSystem) toggleSelection(tag.id);
+                      }}
                     />
                   </td>
                   <td className="py-1.5 px-4 text-xs text-foreground-subtle font-mono">{tag.id}</td>
                   <td className="py-1.5 px-4 text-xs">
                     {tag.name ? (
                       <span
-                        className={`${!compactBadges ? 'inline-flex truncate max-w-[150px]' : 'inline-block whitespace-normal break-words max-w-[200px]'} px-2.5 py-1 rounded-full text-[10px] border transition-colors ${
+                        className={`inline-flex truncate max-w-[200px] px-2 py-0.5 rounded-full text-[10px] border transition-colors ${
                           search.trim() && tag.name.toLowerCase().includes(search.toLowerCase())
                             ? 'bg-badge-caution-bg/80 text-badge-caution-fg border-badge-caution-bd ring-1 ring-badge-caution-fg/50'
                             : 'bg-badge-caution-bg text-badge-caution-fg border-badge-caution-bd'
@@ -289,16 +318,24 @@ export default function TagsPage() {
                     )}
                   </td>
                   <td className="py-1.5 px-4 text-xs text-foreground-faint">{tag.generated_by}</td>
-                  <td className="py-1.5 px-4 text-xs text-foreground-subtle">
-                    {formatDistanceToNow(new Date(tag.created_at), { addSuffix: true })}
-                  </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>
         </div>
       </div>
+        </TabsContent>
+
+        <TabsContent value="taxonomy" className="flex flex-col flex-1 min-h-0 mt-2">
+          <TaxonomyTab nodes={taxonomy} loading={metaLoading} onRefresh={fetchMeta} />
+        </TabsContent>
+
+        <TabsContent value="scopes" className="flex flex-col flex-1 min-h-0 mt-2">
+          <ScopesTab scopes={scopes} loading={metaLoading} onRefresh={fetchMeta} />
+        </TabsContent>
+      </Tabs>
 
       <ConfirmDialog
         open={confirmOpen}

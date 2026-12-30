@@ -51,8 +51,8 @@ export function ManageContextDialog({
         );
         setDocs(documents);
 
-        // Fetch all available contexts
-        const allContexts = await contextsApi.list();
+        // Fetch all available contexts (system contexts are not user-assignable)
+        const allContexts = (await contextsApi.list()).filter((c) => c.generated_by !== 'system');
 
         // Build context states based on current database state
         const contextStates: ContextState[] = allContexts.map((ctx) => {

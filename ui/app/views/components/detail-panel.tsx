@@ -592,19 +592,29 @@ export function DetailPanel({
   }, [selectedNodes, selectedEdges, selectedEdgeIds, nodeByViewId, activeView, edgeMergeMode]);
   const selectionKey = selectionKeys.map((k) => k.key).join('');
   const [lastSelectionKey, setLastSelectionKey] = useState('');
-  if (selectionKeys.length > 0 && selectionKey !== lastSelectionKey) {
+  if (selectionKey !== lastSelectionKey) {
     setLastSelectionKey(selectionKey);
-    const newKinds = new Set(selectionKeys.map((k) => k.kind));
-    setDetailTabs((prev) => {
-      const next = prev.filter((t) => t.pinned || !newKinds.has(t.kind) || selectionKeys.some((k) => k.key === t.key));
-      for (const k of selectionKeys) {
-        if (!next.some((t) => t.key === k.key)) {
-          next.push({ key: k.key, kind: k.kind, label: k.label, pinned: false });
+    if (selectionKeys.length === 0) {
+      // Deselection: drop all unpinned tabs (pinned tabs always stay).
+      setDetailTabs((prev) => prev.filter((t) => t.pinned));
+    } else {
+      const newKinds = new Set(selectionKeys.map((k) => k.kind));
+      setDetailTabs((prev) => {
+        const next = prev.filter((t) => t.pinned || !newKinds.has(t.kind) || selectionKeys.some((k) => k.key === t.key));
+        for (const k of selectionKeys) {
+          if (!next.some((t) => t.key === k.key)) {
+            next.push({ key: k.key, kind: k.kind, label: k.label, pinned: false });
+          }
         }
-      }
-      return next;
-    });
-    setActiveTabKey(selectionKeys[0].key);
+        return next;
+      });
+      setActiveTabKey(selectionKeys[0].key);
+    }
+  }
+  // Keep the focused tab valid: if the active tab no longer exists (e.g. it
+  // was an unpinned tab dropped on deselection), focus the last pinned tab.
+  if (activeTabKey && !detailTabs.some((t) => t.key === activeTabKey)) {
+    setActiveTabKey(detailTabs.length > 0 ? detailTabs[detailTabs.length - 1].key : null);
   }
 
   const togglePin = useCallback((key: string) => {

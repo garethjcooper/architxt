@@ -80,9 +80,9 @@ export function getExtractTracePipelineDefinition(_doc = {}) {
 /**
  * Get pipeline definition for repository extract workflow
  *
- * Repository documents are analyzed by gitdiagram-serve (external service):
- * the repo path is sent over HTTP and the service returns a Mermaid diagram
- * plus an explanation, which becomes the document content.
+ * Repository documents are analyzed by architxt-repo (external service):
+ * the repo path is sent over HTTP and the service returns the architecture
+ * report tables plus an optional explanation, which becomes the document.
  *
  * @param {Object} doc - Document row (must include doc_source_path = repo path)
  * @returns {Object} Pipeline definition with stages array
@@ -93,10 +93,10 @@ export function getExtractRepositoryPipelineDefinition(_doc = {}) {
     stages: [
       {
         stage: 'extract-repository',
-        config: { gitdiagram: config.gitdiagram, storage_path: config.storage_path },
+        config: { architxtRepo: config.architxtRepo, storage_path: config.storage_path },
         data: {},
         services: {},
-        timeoutMs: config.gitdiagram?.timeoutMs || null,
+        timeoutMs: config.architxtRepo?.timeoutMs || null,
       }
     ]
   };

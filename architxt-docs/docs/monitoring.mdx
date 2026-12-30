@@ -32,7 +32,7 @@ The **Services** table lists every external dependency architxt checks, plus the
 
 | Column | What it means |
 |---|---|
-| **Service** | Name of the service — `docling-serve`, `gotenberg`, `gitdiagram-serve`, or one row per registered Hindsight server. A status icon shows health at a glance. |
+| **Service** | Name of the service — `docling-serve`, `gotenberg`, `architxt-repo`, or one row per registered Hindsight server. A status icon shows health at a glance. |
 | **URL** | The configured endpoint for the service (blank for Hindsight servers, which are managed on the [Servers](./getting-started/servers) page). |
 | **Status** | A **healthy** / **down** badge. Each check runs with a 5-second timeout, so one unreachable service only marks its own row as down. |
 | **Detail** | Extra information — `ok` or `unreachable` for external services, the Hindsight version for healthy Hindsight servers, and the protocol plus response time for the self-check row. |
@@ -59,6 +59,7 @@ The live **MCP call trace** has its own page now — open **Monitoring → MCP C
 |---|---|
 | **When** | Timestamp with milliseconds; hover for a relative time ("3 minutes ago"). |
 | **Client** | The caller, taken from the `x-architxt-client` header. Calls without the header show `—` (hover explains "unattributed caller"). |
+| **Session** | The conversation label, if the caller sent the `x-session-id` header or `params._meta["architxt/session"]`. |
 | **Tool** | The MCP tool or method name. Repeated `get_operation` polls for the same operation are collapsed into one row with a ×N badge. |
 | **Question** | A short preview of the request (for example the Reflect question). |
 | **Params** | The call's parameters, excluding `question`/`query`, rendered as `key=value` pairs. |
@@ -71,6 +72,7 @@ Click the chevron at the end of a row to expand it and see the full JSON record 
 ### Filtering and collapsing
 
 - **Client filter** — a dropdown (shown when at least one caller has identified itself) narrows the trace to a single client; **all clients** clears the filter.
+- **Session filter** — `GET /api/v1/mcp/trace?session=<label>` narrows the trace to one conversation label.
 - **collapse polls** — a slider, enabled by default; turn it off to see every `get_operation` poll as its own row.
 
 The footer line summarizes the view: how many rows are shown versus raw calls, the number of calls in the last 24 hours, and the error count.
@@ -79,10 +81,27 @@ The footer line summarizes the view: how many rows are shown versus raw calls, t
 
 Click **Clear trace** (disabled when the trace is empty) to delete all recorded MCP call rows. A confirmation dialog shows how many rows will be deleted; the action cannot be undone. Clearing the trace removes history only — it does not affect servers, daemons, or queued work.
 
+## Change log
+
+Below the call trace, the **Change log** panel shows the append-only row-level history (`change_log` table) behind every write architxt accepts — whether it came from the UI, an MCP client, or the sync daemon. Every `save_*`/`update_*`/`delete_*` call on entities, entity relations, views, view groups, documents, and contexts appends one row with the op (`insert`/`update`/`delete`/`undo`), the full before/after row JSON, the actor (`ui`, `mcp`, `sync`, `system`), and for MCP writes the `mcp_tool_calls` id that caused it. Batch document operations (e.g. attaching a context to several documents via `set_document_context`) append one row per affected document. The log is capped (20k rows, oldest pruned first) and is never rewritten.
+
+| Column | What it means |
+|---|---|
+| **When** | Timestamp of the change. |
+| **Op** | `insert` / `update` / `delete` / `undo`, colour-coded. Rows already undone are dimmed and badged `undone`. |
+| **Table** | Source table — `entities`, `entity_relations`, `views`, `view_groups`, `documents`, `contexts`. |
+| **Row** | Primary key of the changed row. |
+| **Actor** | Who made the change; MCP rows show `#mtc_id` linking back to the call trace. |
+| **Batch** | Batch id for multi-row operations, `—` for single writes. |
+
+Click the chevron on a row to expand a **before → after field diff** (changed fields highlighted red→green). Click **Undo** on an undoable row to restore the before-state; a confirmation dialog explains what will be reverted, and the undo itself is appended to the log as an `op="undo"` row — the original stays, marked `undone by #id`.
+
+The same data is available over REST (`GET /api/v1/changes`, `GET /api/v1/changes/:id`, `POST /api/v1/changes/:id/undo`) and to MCP agents via the `list_changes` / `undo_change` manage tools.
+
 ## Where monitoring fits into architxt
 
 ```text
-   Monitoring  ──►  services (Hindsight, docling-serve, Gotenberg, gitdiagram-serve)
+   Monitoring  ──►  services (Hindsight, docling-serve, Gotenberg, architxt-repo)
       │
       ├──►  daemons (extract / Hindsight poll / graph sync)
       ├──►  queues (documents processing, pending MCP operations, Hindsight consolidation)

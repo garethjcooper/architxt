@@ -187,6 +187,18 @@ export async function deriveContextualModelSpec(db, template, scopeType, values)
         ? { seed_id: values['{seed-id}'] }
         : { node_id: values['{node-id}'] };
 
+  // Template rows arrive from two loaders with different tag shapes:
+  // getTemplateByExtId/normalizeTemplateRow expose `tags` (string[]), while
+  // listMentalModels/getMentalModelRowByExtId expose `mm_tags` (object[]) or
+  // `mm_tag_names` (string[]). Resolve whatever is present.
+  const templateTags = Array.isArray(template.tags)
+    ? template.tags
+    : Array.isArray(template.mm_tag_names)
+      ? template.mm_tag_names
+      : Array.isArray(template.mm_tags)
+        ? template.mm_tags.map((t) => (typeof t === 'string' ? t : t.tag_name ?? t.name)).filter(Boolean)
+        : [];
+
   return {
     model_ext_id: template.mm_ext_id,
     scope,
@@ -202,6 +214,7 @@ export async function deriveContextualModelSpec(db, template, scopeType, values)
     exclude_all_mental_models: template.mm_exclude_all_mental_models === 'true',
     exclude_mental_model_list: template.mm_exclude_mental_model_list,
     tags_match_mode: template.mm_tags_match_mode,
+    tags: templateTags,
     neighbor_ids: scopeType === 'seed' ? (values.neighbor_ids || []).map((n) => (typeof n === 'string' ? n : n.id)) : undefined,
   };
 }

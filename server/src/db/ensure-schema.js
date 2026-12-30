@@ -5,10 +5,12 @@ import { fileURLToPath } from 'url';
 import { createLogger } from '../utils/logger.js';
 import { createFtsIndex } from '../services/search/full-text.js';
 import { resetSeedData } from './ensure-seed.js';
-import { getTagByName, createTag } from './crud/tags.js';
+import { getTagByName } from './crud/tags.js';
+import { SYSTEM_SOURCE_TAGS } from '../utils/system-tags.js';
 import { ensureStandardEdgeTypes } from './crud/edge-types.js';
 import { ensureStandardEntityTypes } from './crud/entity-types.js';
-import { SYSTEM_SOURCE_TAGS } from '../utils/system-tags.js';
+import { TAXONOMY_BASE_TYPES, SYSTEM_SCOPES } from '../utils/taxonomy-seed.js';
+import { SYSTEM_CONTEXT_BY_SOURCE_TYPE } from '../services/trace/system-context.js';
 
 const logger = createLogger('schema');
 
@@ -47,7 +49,7 @@ function ensureMissingTables(db) {
       mm_refresh_mode TEXT DEFAULT 'full',
       mm_exclude_all_mental_models TEXT DEFAULT 'false',
       mm_exclude_mental_model_list TEXT,
-      mm_tags_match_mode TEXT DEFAULT 'all_strict',
+      mm_tags_match_mode TEXT DEFAULT 'any_strict',
       mm_is_template TEXT DEFAULT 'false',
       mm_derivation_scope TEXT DEFAULT 'none' CHECK (mm_derivation_scope IN ('node', 'edge', 'none')),
       mm_max_tokens INTEGER DEFAULT 2048,
@@ -132,6 +134,7 @@ function ensureMissingTables(db) {
         rstep_description TEXT,
         rstep_visible_to_user INTEGER DEFAULT 1,
         rstep_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+        rstep_updated_at TIMESTAMP,
         FOREIGN KEY (rs_id) REFERENCES research_sessions(rs_id) ON DELETE CASCADE,
         FOREIGN KEY (rstep_parent_step_id) REFERENCES research_steps(rstep_id) ON DELETE SET NULL
       )`
@@ -274,7 +277,7 @@ function ensureMissingTables(db) {
         retain_extraction_mode TEXT NOT NULL DEFAULT 'verbose',
         retain_chunk_size INTEGER NOT NULL DEFAULT 2000 CHECK (retain_chunk_size > 0),
         entities_allow_free_form INTEGER NOT NULL DEFAULT 0 CHECK (entities_allow_free_form IN (0, 1)),
-        default_observation_scopes TEXT NOT NULL DEFAULT 'per_tag' CHECK (default_observation_scopes IN ('per_tag', 'combined', 'all_combinations', 'shared')),
+        default_observation_scopes TEXT NOT NULL DEFAULT 'combined' CHECK (default_observation_scopes IN ('per_tag', 'combined', 'all_combinations', 'shared')),
         bs_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
         bs_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
       )`
@@ -339,6 +342,30 @@ function ensureMissingTables(db) {
       )`
     },
     {
+      name: 'entity_type_relations',
+      ddl: `CREATE TABLE IF NOT EXISTS entity_type_relations (
+        etr_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        etr_from_type_id INTEGER NOT NULL REFERENCES entity_types(et_id) ON DELETE CASCADE,
+        etr_to_type_id INTEGER NOT NULL REFERENCES entity_types(et_id) ON DELETE CASCADE,
+        etr_edge_type_id INTEGER NOT NULL REFERENCES edge_types(edt_id) ON DELETE CASCADE,
+        etr_cardinality TEXT NOT NULL DEFAULT 'many',
+        etr_required INTEGER NOT NULL DEFAULT 0,
+        etr_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+        UNIQUE (etr_from_type_id, etr_to_type_id, etr_edge_type_id)
+      )`
+    },
+    {
+      name: 'entity_relations',
+      ddl: `CREATE TABLE IF NOT EXISTS entity_relations (
+        erel_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        erel_from_ent_id INTEGER NOT NULL REFERENCES entities(ent_id) ON DELETE CASCADE,
+        erel_to_ent_id INTEGER NOT NULL REFERENCES entities(ent_id) ON DELETE CASCADE,
+        erel_edge_type_id INTEGER NOT NULL REFERENCES edge_types(edt_id) ON DELETE CASCADE,
+        erel_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+        UNIQUE (erel_from_ent_id, erel_to_ent_id, erel_edge_type_id)
+      )`
+    },
+    {
       name: 'trace_profiles',
       ddl: `CREATE TABLE IF NOT EXISTS trace_profiles (
         tfp_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -370,7 +397,24 @@ function ensureMissingTables(db) {
         mtc_result_bytes INTEGER,
         mtc_result_preview TEXT,
         mtc_operation_id TEXT,
-        mtc_client TEXT
+        mtc_client TEXT,
+        mtc_session TEXT
+      )`
+    },
+    {
+      name: 'change_log',
+      ddl: `CREATE TABLE IF NOT EXISTS change_log (
+        ch_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ch_ts TEXT NOT NULL,
+        ch_table TEXT NOT NULL,
+        ch_row_id TEXT NOT NULL,
+        ch_op TEXT NOT NULL CHECK (ch_op IN ('insert','update','delete','undo')),
+        ch_before TEXT,
+        ch_after TEXT,
+        ch_actor TEXT NOT NULL DEFAULT 'system',
+        ch_actor_ref TEXT,
+        ch_batch TEXT,
+        ch_undone_by INTEGER REFERENCES change_log(ch_id)
       )`
     }
   ];
@@ -633,7 +677,7 @@ function ensureBankSettingsDefaults(db) {
     try {
       db.prepare(`
         ALTER TABLE bank_settings
-        ADD COLUMN default_observation_scopes TEXT NOT NULL DEFAULT 'per_tag' CHECK (default_observation_scopes IN ('per_tag', 'combined', 'all_combinations', 'shared'))
+        ADD COLUMN default_observation_scopes TEXT NOT NULL DEFAULT 'combined' CHECK (default_observation_scopes IN ('per_tag', 'combined', 'all_combinations', 'shared'))
       `).run();
       logger.info('Added default_observation_scopes column to bank_settings');
     } catch (err) {
@@ -812,7 +856,7 @@ function dropLegacyTemplateRoleArtifacts(db) {
         mm_refresh_mode TEXT DEFAULT 'full',
         mm_exclude_all_mental_models TEXT DEFAULT 'false',
         mm_exclude_mental_model_list TEXT,
-        mm_tags_match_mode TEXT DEFAULT 'all_strict',
+        mm_tags_match_mode TEXT DEFAULT 'any_strict',
         mm_is_template TEXT DEFAULT 'false',
         mm_derivation_scope TEXT DEFAULT 'none' CHECK (mm_derivation_scope IN ('node', 'edge', 'none')),
         mm_max_tokens INTEGER DEFAULT 2048,
@@ -1011,9 +1055,9 @@ Limit to maximum of 12 sentences overall, concentrating on the most prominent as
 #end`,
     maxTokens: 8192,
     refreshMode: 'delta',
-    refreshAfterConsolidation: 'false',
+    refreshAfterConsolidation: 'true',
     excludeAllMentalModels: 'true',
-    tagsMatchMode: 'any',
+    tagsMatchMode: 'any_strict',
   },
   {
     extId: 'entity-capabilities-{entity-id}',
@@ -1034,9 +1078,9 @@ List its major capabilities, each with its purpose, responsibility, business cap
 #end`,
     maxTokens: 8192,
     refreshMode: 'delta',
-    refreshAfterConsolidation: 'false',
+    refreshAfterConsolidation: 'true',
     excludeAllMentalModels: 'true',
-    tagsMatchMode: 'any',
+    tagsMatchMode: 'any_strict',
   },
   {
     extId: 'edge-ctx-{source-id}|{target-id}',
@@ -1073,9 +1117,9 @@ List every distinct relationship and interaction between {source-id} and {target
 #end`,
     maxTokens: 8192,
     refreshMode: 'delta',
-    refreshAfterConsolidation: 'false',
+    refreshAfterConsolidation: 'true',
     excludeAllMentalModels: 'true',
-    tagsMatchMode: 'any',
+    tagsMatchMode: 'any_strict',
   },
 ];
 
@@ -1209,6 +1253,109 @@ function ensureContextualGraphTemplates(db) {
   return seeded + patched;
 }
 
+/**
+ * Attach all ARCHITXT-MODEL taxonomy CHILDREN (not the root) to every
+ * contextual-graph system template (entity-summary, entity-capabilities,
+ * edge-ctx). Documents and models carry only children — roots are rejected
+ * by the taxonomy guard — so seeding the root would create rows no UI can
+ * produce. Tagging children explicitly means a doc tagged with a leaf child
+ * (e.g. Repository) still matches these models in Hindsight's exact tag
+ * matching. Idempotent via INSERT OR IGNORE; no-op when the taxonomy tag is
+ * absent. Must run AFTER ensureTaxonomyAndScopeTags so the tag exists on
+ * fresh DBs. Fresh installs only — called solely from the fresh-database
+ * branch of ensureSchema. Never run as an additive migration: templates
+ * tagged (or deliberately untagged) by an existing user are left untouched.
+ */
+function tagContextualGraphTemplatesWithModelTag(db) {
+  const mmTable = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='mental_models'").get();
+  const tagTable = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='tags'").get();
+  if (!mmTable || !tagTable) return 0;
+  // Direct prepare on this db (not getTagByName) so the statement is bound to
+  // the correct connection — the shared stmt() cache can mis-bind when more
+  // than one Database exists (e.g. tests with a temp db alongside the singleton).
+  const modelTag = db.prepare(`SELECT tag_id FROM tags WHERE tag_name = 'ARCHITXT-MODEL'`).get();
+  if (!modelTag) return 0;
+  const childTags = db.prepare(`SELECT tag_id FROM tags WHERE tag_parent_id = ?`).all(modelTag.tag_id);
+  const tagIds = childTags.map((c) => c.tag_id);
+  const linkStmt = db.prepare(`INSERT OR IGNORE INTO mental_model_tags (mm_id, tag_id) VALUES (?, ?)`);
+  const templateIds = db.prepare(`SELECT mm_id FROM mental_models WHERE mm_is_template = 'true'`).all();
+  let tagged = 0;
+  for (const row of templateIds) {
+    for (const tagId of tagIds) {
+      const res = linkStmt.run(row.mm_id, tagId);
+      if (res.changes > 0) tagged++;
+    }
+  }
+  if (tagged > 0) logger.info('Tagged contextual-graph system templates with ARCHITXT-MODEL children', { tagged, children: childTags.length });
+  return tagged;
+}
+
+/**
+ * One-off data repair: remove taxonomy ROOT tags from mental models. Roots
+ * (ARCHITXT-MODEL/REFERENCE/CHANGE) are no longer allowed on models — only
+ * their children are (same rule as documents). Idempotent (pure DELETE).
+ * Runs on both fresh and existing databases.
+ */
+function pruneModelTaxonomyRootTags(db) {
+  const tagsTable = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='tags'").get();
+  const mmtTable = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='mental_model_tags'").get();
+  if (!tagsTable || !mmtTable) return 0;
+  const res = db.prepare(`
+    DELETE FROM mental_model_tags
+    WHERE tag_id IN (
+      SELECT tag_id FROM tags
+      WHERE tag_kind = 'taxonomy' AND tag_parent_id IS NULL
+    )
+  `).run();
+  if (res.changes > 0) logger.info('Pruned taxonomy root tags from mental models (children retained)', { removed: res.changes });
+  return res.changes;
+}
+
+function dropEntitiesNameUnique(db) {
+  const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'entities'").get();
+  if (!tableExists) return 0;
+  const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name = 'entities'").get()?.sql || '';
+  if (!/ent_name\s+TEXT\s+NOT NULL\s+UNIQUE/i.test(sql)) return 0;
+
+  logger.warn('Recreating entities without UNIQUE on ent_name (parent-scoped name uniqueness is enforced in CRUD)');
+
+  const existing = new Set(db.pragma('table_info(entities)').map((c) => c.name));
+  const columns = [
+    'ent_id', 'ent_type_id', 'ent_entity_id', 'ent_name', 'ent_description', 'ent_aliases',
+    'ent_case_match', 'ent_word_boundary_match', 'ent_generated_by', 'ent_created_at', 'ent_updated_at',
+  ].filter((c) => existing.has(c));
+  const colList = columns.join(', ');
+
+  try {
+    db.pragma('foreign_keys = OFF');
+    db.exec('DROP TABLE IF EXISTS _entities_new');
+    db.exec(`CREATE TABLE _entities_new (
+      ent_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ent_type_id INTEGER NOT NULL REFERENCES entity_types(et_id) ON DELETE RESTRICT,
+      ent_entity_id TEXT NOT NULL UNIQUE,
+      ent_name TEXT NOT NULL,
+      ent_description TEXT,
+      ent_aliases JSON,
+      ent_case_match TEXT DEFAULT 'insensitive' CHECK (ent_case_match IN ('insensitive', 'sensitive')),
+      ent_word_boundary_match TEXT DEFAULT 'boundaries' CHECK (ent_word_boundary_match IN ('boundaries', 'no-boundaries')),
+      ent_generated_by TEXT CHECK(ent_generated_by IN ('user', 'import')),
+      ent_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+      ent_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+    )`);
+    db.exec(`INSERT INTO _entities_new (${colList}) SELECT ${colList} FROM entities`);
+    db.exec('DROP TABLE entities');
+    db.exec('ALTER TABLE _entities_new RENAME TO entities');
+    const fkCheck = db.pragma('foreign_key_check');
+    if (fkCheck && fkCheck.length > 0) {
+      logger.warn('Foreign key check found issues after entities recreate', { issues: fkCheck });
+    }
+    logger.info('Recreated entities without UNIQUE(ent_name)');
+    return 1;
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
+}
+
 function relaxResearchStepsParentCascade(db) {
   const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'research_steps'").get();
   if (!tableExists) {
@@ -1312,7 +1459,7 @@ function removeMentalModelCheckConstraints(db) {
       mm_refresh_mode TEXT DEFAULT 'full',
       mm_exclude_all_mental_models TEXT DEFAULT 'false',
       mm_exclude_mental_model_list TEXT,
-      mm_tags_match_mode TEXT DEFAULT 'all_strict',
+      mm_tags_match_mode TEXT DEFAULT 'any_strict',
       mm_is_template TEXT DEFAULT 'false',
       mm_derivation_scope TEXT DEFAULT 'none' CHECK (mm_derivation_scope IN ('node', 'edge', 'none')),
       mm_max_tokens INTEGER DEFAULT 2048,
@@ -1481,7 +1628,7 @@ function removeMentalModelTemplateRoleUnique(db) {
       mm_refresh_mode TEXT DEFAULT 'full',
       mm_exclude_all_mental_models TEXT DEFAULT 'false',
       mm_exclude_mental_model_list TEXT,
-      mm_tags_match_mode TEXT DEFAULT 'all_strict',
+      mm_tags_match_mode TEXT DEFAULT 'any_strict',
       mm_is_template TEXT DEFAULT 'false',
       mm_template_role TEXT,
       mm_derivation_scope TEXT DEFAULT 'none',
@@ -1661,8 +1808,12 @@ function extendTagsGeneratedByCheck(db) {
       tag_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
       tag_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
     )`);
+    // Dedupe by tag_name (old tables allowed duplicate names) keeping the
+    // lowest tag_id so junction references stay valid; then the UNIQUE
+    // constraint on tags_new.tag_name cannot fire.
     db.exec(`INSERT INTO tags_new (tag_id, tag_name, tag_generated_by, tag_created_at, tag_updated_at)
-             SELECT tag_id, tag_name, tag_generated_by, tag_created_at, tag_updated_at FROM tags`);
+             SELECT MIN(tag_id), tag_name, tag_generated_by, MIN(tag_created_at), MAX(tag_updated_at)
+             FROM tags GROUP BY tag_name`);
     // Preserve junction rows across the parent drop (CASCADE would delete them).
     const dtExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='document_tags'").get();
     if (dtExists) {
@@ -1684,20 +1835,269 @@ function extendTagsGeneratedByCheck(db) {
 }
 
 /**
- * Seed the system source-type tags (ARCHITXT-DOC / ARCHITXT-TRACE / ARCHITXT-REPO).
- * Idempotent via get-or-create on unique tag_name.
+ * Migrate the legacy generic system document tag (ARCHITXT-DOC) onto the
+ * ARCHITXT-COMPONENT-DESIGN taxonomy child. Idempotent: rows are moved, then
+ * the old tag is deleted (document_tags rows are removed beforehand so the
+ * system-tag delete guard does not reject on linked rows).
  */
-function ensureSystemSourceTags(db) {
+function migrateLegacyDocSourceTag(db) {
   const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='tags'").get();
   if (!tableExists) return 0;
-  let seeded = 0;
-  for (const name of Object.values(SYSTEM_SOURCE_TAGS)) {
-    const existing = getTagByName(db, name);
-    if (existing?.data) continue;
-    createTag(db, { tag_name: name, tag_generated_by: 'system' });
-    seeded++;
+  const legacy = getTagByName(db, 'ARCHITXT-DOC').data;
+  const modern = getTagByName(db, 'ARCHITXT-COMPONENT-DESIGN').data;
+  if (!legacy || !modern) return 0;
+  db.prepare(`UPDATE OR IGNORE document_tags SET tag_id = ? WHERE tag_id = ?`).run(modern.tag_id, legacy.tag_id);
+  db.prepare(`DELETE FROM document_tags WHERE tag_id = ?`).run(legacy.tag_id);
+  db.prepare(`DELETE FROM tags WHERE tag_id = ?`).run(legacy.tag_id);
+  return 1;
+}
+
+/**
+ * Remove all system ARCHITXT-SCOPE-* tags (feat/v057, unreleased). MODEL/
+ * REFERENCE/CHANGE are 1:1 with their scope, so system scope tags carry no
+ * extra information — scopes are now user-defined only. document_tags rows
+ * pointing at them are deleted first so the system-tag delete guard passes.
+ * User-defined scopes (tag_generated_by != 'system') are kept. Idempotent.
+ */
+const LEGACY_SCOPE_NAMES = [
+  'ARCHITXT-SCOPE-GLOBAL',
+  'ARCHITXT-SCOPE-DEFAULT',
+  'ARCHITXT-SCOPE-MODEL',
+  'ARCHITXT-SCOPE-REFERENCE',
+  'ARCHITXT-SCOPE-CHANGE',
+];
+function migrateLegacyScopeTags(db) {
+  const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='tags'").get();
+  if (!tableExists) return 0;
+  let touched = 0;
+  for (const name of LEGACY_SCOPE_NAMES) {
+    const row = getTagByName(db, name).data;
+    if (!row) continue;
+    db.prepare(`DELETE FROM document_tags WHERE tag_id = ?`).run(row.tag_id);
+    db.prepare(`DELETE FROM tags WHERE tag_id = ?`).run(row.tag_id);
+    touched++;
   }
-  return seeded;
+  return touched;
+}
+
+/**
+ * One-off data repair (feat/v057): align document taxonomy tags with the new
+ * root/child mutual-exclusion rule. Legacy installs carry root+child pairs
+ * (e.g. ARCHITXT-MODEL + ARCHITXT-COMPONENT-DESIGN). Under the new rule the
+ * child is the fine-grained scope (matching fresh seeds, which stamp only the
+ * child), so the redundant root link is removed and the child is kept.
+ * Idempotent (pure DELETE). Runs on both fresh and existing databases.
+ */
+function pruneRedundantTaxonomyChildren(db) {
+  const tagsTable = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='tags'").get();
+  const dtTable = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='document_tags'").get();
+  if (!tagsTable || !dtTable) return 0;
+  const res = db.prepare(`
+    DELETE FROM document_tags
+    WHERE tag_id IN (
+      SELECT r.tag_id
+      FROM document_tags dtr
+      JOIN tags r ON r.tag_id = dtr.tag_id
+      JOIN document_tags dtc ON dtc.doc_id = dtr.doc_id
+      JOIN tags c ON c.tag_id = dtc.tag_id
+      WHERE r.tag_kind = 'taxonomy'
+        AND c.tag_kind = 'taxonomy'
+        AND r.tag_parent_id IS NULL
+        AND c.tag_parent_id = r.tag_id
+    )
+  `).run();
+  if (res.changes > 0) logger.info('Pruned redundant taxonomy root tags from documents (child retained)', { removed: res.changes });
+  return res.changes;
+}
+
+/**
+ * Backfill taxonomy tags for documents created before the taxonomy meta
+ * layer: every document gets its child tag matching its legacy
+ * doc_source_type (e.g. document -> ARCHITXT-COMPONENT-DESIGN). The root is
+ * deliberately NOT attached — root and child are mutually exclusive, and the
+ * child alone preserves the precise scope grain. No scope tags — scopes are
+ * user-defined only. Idempotent via INSERT OR IGNORE.
+ */
+function backfillDocTaxonomyScopeTags(db) {
+  const tagsTable = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='tags'").get();
+  const docsTable = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='documents'").get();
+  const dtTable = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='document_tags'").get();
+  if (!tagsTable || !docsTable || !dtTable) return 0;
+  const childBySource = Object.fromEntries(
+    Object.entries(SYSTEM_SOURCE_TAGS).map(([k, name]) => [k, getTagByName(db, name)?.data ?? null])
+  );
+  const addTag = db.prepare(`INSERT OR IGNORE INTO document_tags (tag_id, doc_id) VALUES (?, ?)`);
+  let linked = 0;
+  // Only backfill documents that have NO taxonomy tags at all — never touch
+  // docs whose taxonomy was set (or corrected) through the UI/API, otherwise
+  // a restart would re-add e.g. MODEL/Component Design onto a CHANGE doc.
+  const docsWithoutTax = db.prepare(`
+    SELECT d.doc_id, d.doc_source_type FROM documents d
+    WHERE NOT EXISTS (
+      SELECT 1 FROM document_tags dt
+      JOIN tags t ON t.tag_id = dt.tag_id
+      WHERE dt.doc_id = d.doc_id AND t.tag_kind = 'taxonomy'
+    )
+  `).all();
+  for (const row of docsWithoutTax) {
+    const child = childBySource[row.doc_source_type] ?? childBySource.document;
+    if (child?.tag_id) addTag.run(child.tag_id, row.doc_id);
+    linked++;
+  }
+  return linked > 0 ? 1 : 0;
+}
+
+/**
+ * Widen the contexts.ctxt_generated_by CHECK to allow 'system' (system context
+ * rows). SQLite cannot alter a CHECK, so the table is recreated and all rows
+ * copied across, mirroring extendTagsGeneratedByCheck. Idempotent.
+ */
+function extendContextsGeneratedByCheck(db) {
+  const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='contexts'").get();
+  if (!tableExists) return 0;
+
+  const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='contexts'").pluck().get();
+  if (typeof sql !== 'string') return 0;
+  // Already migrated (fresh DDL or previous run) — nothing to do.
+  if (sql.includes("'system'")) return 0;
+  if (!sql.includes('ctxt_generated_by')) return 0;
+
+  logger.warn('Recreating contexts to widen ctxt_generated_by CHECK with system');
+
+  db.pragma('foreign_keys = OFF');
+  try {
+    db.exec(`DROP TABLE IF EXISTS contexts_new`);
+    db.exec(`CREATE TABLE contexts_new (
+      ctxt_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ctxt_desc TEXT,
+      ctxt_generated_by TEXT CHECK(ctxt_generated_by IN ('user', 'import', 'system')),
+      ctxt_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+      ctxt_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+    )`);
+    db.exec(`INSERT INTO contexts_new (ctxt_id, ctxt_desc, ctxt_generated_by, ctxt_created_at, ctxt_updated_at)
+             SELECT ctxt_id, ctxt_desc, ctxt_generated_by, ctxt_created_at, ctxt_updated_at FROM contexts`);
+    db.exec(`DROP TABLE contexts`);
+    db.exec(`ALTER TABLE contexts_new RENAME TO contexts`);
+    // documents.ctxt_id / doc_system_ctxt_id FK references are re-attached by the
+    // documents recreate in extendDocumentsSourceTypeCheck (or already match).
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
+  logger.info('contexts recreated with ctxt_generated_by CHECK including system');
+  return 1;
+}
+
+/**
+ * Seed the system context rows (system-trace, system-repository) from the code
+ * constants and assign each existing document its immutable system context via
+ * doc_system_ctxt_id, derived from its effective source type. Idempotent upsert
+ * on every boot — never touches user rows. Runs in BOTH the fresh-install and
+ * additive-migration branches.
+ */
+function ensureSystemContextRows(db) {
+  const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='contexts'").get();
+  if (!tableExists) return 0;
+  const colExists = db.prepare("PRAGMA table_info(documents)").all().some((c) => c.name === 'doc_system_ctxt_id');
+  const nameToId = new Map();
+  let touched = 0;
+  for (const sys of Object.values(SYSTEM_CONTEXT_BY_SOURCE_TYPE)) {
+    // The seed-owned system rows are looked up by name marker, not by exact
+    // text, so a changed code constant still finds (and heals) the existing row.
+    const existing = db.prepare(
+      `SELECT ctxt_id, ctxt_desc FROM contexts WHERE ctxt_generated_by = 'system' AND ctxt_desc LIKE ? ORDER BY ctxt_id LIMIT 1`
+    ).get(`%(${sys.name}):%`);
+    if (existing) {
+      // Backfill generated_by if an old row lacks 'system' (shouldn't happen, be safe).
+      const row = db.prepare(`SELECT ctxt_generated_by FROM contexts WHERE ctxt_id = ?`).get(existing.ctxt_id);
+      if (row && row.ctxt_generated_by !== 'system') {
+        db.prepare(`UPDATE contexts SET ctxt_generated_by = 'system' WHERE ctxt_id = ?`).run(existing.ctxt_id);
+        touched++;
+      }
+      nameToId.set(sys.name, existing.ctxt_id);
+      // Keep the seeded system text in sync with the code constant — these rows
+      // are seed-owned (PUT on them is 403), never user-edited, so the upsert
+      // also heals rows seeded by an older version with different text.
+      db.prepare(`UPDATE contexts SET ctxt_desc = ?, ctxt_updated_at = CURRENT_TIMESTAMP WHERE ctxt_id = ? AND ctxt_desc <> ?`)
+        .run(sys.text, existing.ctxt_id, sys.text);
+    } else {
+      const id = db.prepare(
+        `INSERT INTO contexts (ctxt_desc, ctxt_generated_by) VALUES (?, 'system')`
+      ).run(sys.text).lastInsertRowid;
+      nameToId.set(sys.name, id);
+      touched++;
+    }
+  }
+  if (colExists) {
+    // Backfill doc_system_ctxt_id from the effective source type (taxonomy child
+    // tag wins over the legacy column, same rule as effectiveDocSourceType).
+    const rows = db.prepare(`
+      SELECT d.doc_id, COALESCE(
+        (SELECT t.tag_source_type FROM document_tags dt
+         JOIN tags t ON dt.tag_id = t.tag_id
+         WHERE dt.doc_id = d.doc_id AND t.tag_kind = 'taxonomy' AND t.tag_parent_id IS NOT NULL
+           AND t.tag_source_type IN ('document','trace','repository')
+         ORDER BY t.tag_source_type = 'trace' DESC, t.tag_source_type = 'repository' DESC LIMIT 1),
+        d.doc_source_type, 'document') AS eff
+      FROM documents d WHERE d.doc_system_ctxt_id IS NULL
+    `).all();
+    const upd = db.prepare(`UPDATE documents SET doc_system_ctxt_id = ? WHERE doc_id = ?`);
+    for (const r of rows) {
+      const sys = SYSTEM_CONTEXT_BY_SOURCE_TYPE[r.eff];
+      if (sys && nameToId.has(sys.name)) {
+        upd.run(nameToId.get(sys.name), r.doc_id);
+        touched++;
+      }
+    }
+  }
+  return touched;
+}
+
+/**
+ * Seed the taxonomy base types, their built-in children, and the standard
+ * scopes as system tags. Idempotent: existing rows are backfilled with
+ * kind/parent/display metadata when missing.
+ */
+function ensureTaxonomyAndScopeTags(db) {
+  const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='tags'").get();
+  if (!tableExists) return 0;
+  let touched = 0;
+  const upsert = (name, kind, parentId, displayName, description, sourceType = null) => {
+    const existing = getTagByName(db, name);
+    if (existing?.data) {
+      const row = existing.data;
+      const needs =
+        row.tag_kind !== kind ||
+        (row.tag_parent_id ?? null) !== (parentId ?? null) ||
+        !row.tag_display_name ||
+        !row.tag_description ||
+        (row.tag_source_type ?? null) !== sourceType;
+      if (needs) {
+        db.prepare(
+          `UPDATE tags SET tag_kind = ?, tag_parent_id = ?, tag_display_name = COALESCE(tag_display_name, ?),
+             tag_description = COALESCE(tag_description, ?), tag_source_type = ?,
+             tag_updated_at = CURRENT_TIMESTAMP WHERE tag_id = ?`
+        ).run(kind, parentId ?? null, displayName, description, sourceType, row.tag_id);
+        touched++;
+      }
+      return row.tag_id;
+    }
+    const id = db.prepare(
+      `INSERT INTO tags (tag_name, tag_generated_by, tag_display_name, tag_description, tag_kind, tag_parent_id, tag_source_type)
+       VALUES (?, 'system', ?, ?, ?, ?, ?)`
+    ).run(name, displayName, description, kind, parentId ?? null, sourceType).lastInsertRowid;
+    touched++;
+    return id;
+  };
+  for (const base of TAXONOMY_BASE_TYPES) {
+    const baseId = upsert(base.name, 'taxonomy', null, base.display_name, base.description);
+    for (const child of base.children) {
+      upsert(child.name, 'taxonomy', baseId, child.display_name, child.description, child.source_type ?? null);
+    }
+  }
+  for (const scope of SYSTEM_SCOPES) {
+    upsert(scope.name, 'scope', null, scope.display_name, scope.description);
+  }
+  return touched;
 }
 
 /**
@@ -1725,6 +2125,7 @@ function extendDocumentsSourceTypeCheck(db) {
       doc_id INTEGER PRIMARY KEY AUTOINCREMENT,
       doc_ext_id TEXT UNIQUE,
       ctxt_id INTEGER,
+      doc_system_ctxt_id INTEGER,
       doc_status TEXT,
       doc_source_type TEXT DEFAULT 'document' CHECK(doc_source_type IN ('document', 'trace', 'repository')),
       doc_content TEXT,
@@ -1741,7 +2142,8 @@ function extendDocumentsSourceTypeCheck(db) {
       doc_timestamp TEXT,
       doc_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
       doc_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
-      FOREIGN KEY (ctxt_id) REFERENCES contexts(ctxt_id) ON DELETE SET NULL
+      FOREIGN KEY (ctxt_id) REFERENCES contexts(ctxt_id) ON DELETE SET NULL,
+      FOREIGN KEY (doc_system_ctxt_id) REFERENCES contexts(ctxt_id) ON DELETE SET NULL
     )`);
 
     const columns = db.prepare("PRAGMA table_info(documents)").all().map((r) => r.name);
@@ -1775,6 +2177,19 @@ function ensureMissingColumns(db) {
         {
           name: 'doc_source_type',
           ddl: "ALTER TABLE documents ADD COLUMN doc_source_type TEXT DEFAULT 'document' CHECK(doc_source_type IN ('document', 'trace'))"
+        },
+        {
+          name: 'doc_system_ctxt_id',
+          ddl: 'ALTER TABLE documents ADD COLUMN doc_system_ctxt_id INTEGER REFERENCES contexts(ctxt_id) ON DELETE SET NULL'
+        }
+      ]
+    },
+    {
+      table: 'mcp_tool_calls',
+      columns: [
+        {
+          name: 'mtc_session',
+          ddl: 'ALTER TABLE mcp_tool_calls ADD COLUMN mtc_session TEXT'
         }
       ]
     },
@@ -1874,6 +2289,10 @@ function ensureMissingColumns(db) {
         {
           name: 'rstep_description',
           ddl: 'ALTER TABLE research_steps ADD COLUMN rstep_description TEXT'
+        },
+        {
+          name: 'rstep_updated_at',
+          ddl: 'ALTER TABLE research_steps ADD COLUMN rstep_updated_at TIMESTAMP'
         }
       ]
     },
@@ -1919,7 +2338,7 @@ function ensureMissingColumns(db) {
       columns: [
         {
           name: 'mm_tags_match_mode',
-          ddl: "ALTER TABLE mental_models ADD COLUMN mm_tags_match_mode TEXT DEFAULT 'all_strict'"
+          ddl: "ALTER TABLE mental_models ADD COLUMN mm_tags_match_mode TEXT DEFAULT 'any_strict'"
         },
         {
           name: 'mm_max_tokens',
@@ -2078,6 +2497,31 @@ function ensureMissingColumns(db) {
         {
           name: 'mtc_client',
           ddl: 'ALTER TABLE mcp_tool_calls ADD COLUMN mtc_client TEXT'
+        }
+      ]
+    },
+    {
+      table: 'tags',
+      columns: [
+        {
+          name: 'tag_display_name',
+          ddl: 'ALTER TABLE tags ADD COLUMN tag_display_name TEXT'
+        },
+        {
+          name: 'tag_description',
+          ddl: 'ALTER TABLE tags ADD COLUMN tag_description TEXT'
+        },
+        {
+          name: 'tag_kind',
+          ddl: 'ALTER TABLE tags ADD COLUMN tag_kind TEXT'
+        },
+        {
+          name: 'tag_parent_id',
+          ddl: 'ALTER TABLE tags ADD COLUMN tag_parent_id INTEGER REFERENCES tags(tag_id) ON DELETE SET NULL'
+        },
+        {
+          name: 'tag_source_type',
+          ddl: 'ALTER TABLE tags ADD COLUMN tag_source_type TEXT'
         }
       ]
     }
@@ -2429,6 +2873,19 @@ function ensureContextualGraphSchema(db) {
 }
 
 /**
+ * Create the change_log indexes on existing databases (fresh DBs get them
+ * from the DDL file). Indexes live outside tablesToCreate because the DDL
+ * source-of-truth test expects only tables there.
+ */
+function ensureChangeLogIndexes(db) {
+  const tableExists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = 'change_log'").get();
+  if (!tableExists) return 0;
+  db.exec('CREATE INDEX IF NOT EXISTS idx_change_log_row ON change_log(ch_table, ch_row_id, ch_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_change_log_batch ON change_log(ch_batch)');
+  return 2;
+}
+
+/**
  * Ensure contextual graph edge indexes exist. Runs during additive migration
  * in case the table was created before the indexes were added.
  */
@@ -2534,10 +2991,20 @@ function removeDiscoverySeedArtifacts(db) {
 export function ensureSchema(db) {
   const hadSchema = hasSchema(db);
 
+  // Prune taxonomy root tags from mental models first, in both branches —
+  // roots are no longer allowed on models, and later steps in the additive
+  // branch may throw (known pre-existing tag-seeding issue in some harnesses)
+  // before reaching the later call site.
+  pruneModelTaxonomyRootTags(db);
+
   if (hadSchema) {
     const cgSchemaFixed = ensureContextualGraphSchema(db);
     const created = ensureMissingTables(db);
     const templatesSeeded = ensureBuiltinPromptTemplates(db);
+    // extendTagsGeneratedByCheck recreates the tags table — it must run BEFORE
+    // ensureMissingColumns so the new tag_* columns are added after the recreate.
+    extendTagsGeneratedByCheck(db);
+    extendContextsGeneratedByCheck(db);
     const added = ensureMissingColumns(db);
     const defaultViewGroupsSeeded = ensureDefaultViewGroups(db);
     const removed = removeMentalModelCheckConstraints(db);
@@ -2549,11 +3016,17 @@ export function ensureSchema(db) {
     const nullableDocId = ensurePendingOpsNullableDocId(db);
     const researchFkFixed = ensureResearchSessionsServerFk(db);
     const sourceTypeExtended = extendDocumentsSourceTypeCheck(db);
-    extendTagsGeneratedByCheck(db);
-    ensureSystemSourceTags(db);
+    migrateLegacyDocSourceTag(db);
+    ensureTaxonomyAndScopeTags(db);
+    ensureSystemContextRows(db);
+    migrateLegacyScopeTags(db);
+    backfillDocTaxonomyScopeTags(db);
+    pruneRedundantTaxonomyChildren(db);
     const ftsCreated = ensureDocumentsFts(db);
     const normalized = normalizeEntityMatchInheritance(db);
+    const nameUniqueDropped = dropEntitiesNameUnique(db);
     const cgIndexes = ensureContextualGraphIndexes(db);
+    const chIndexes = ensureChangeLogIndexes(db);
     const cgTemplates = ensureContextualGraphTemplates(db);
     const scopeBackfilled = backfillMentalModelDerivationScope(db);
     void scopeBackfilled; // counted implicitly via the migration log line below
@@ -2593,11 +3066,18 @@ export function ensureSchema(db) {
   db.exec(cleaned);
   logger.info('Schema applied successfully');
   ensureBuiltinPromptTemplates(db);
-  ensureContextualGraphTemplates(db);
   ensureStandardEdgeTypes(db);
   ensureStandardEntityTypes(db);
   extendTagsGeneratedByCheck(db);
-  ensureSystemSourceTags(db);
+  extendContextsGeneratedByCheck(db);
+  migrateLegacyDocSourceTag(db);
+  ensureTaxonomyAndScopeTags(db);
+  ensureSystemContextRows(db);
+  migrateLegacyScopeTags(db);
+  backfillDocTaxonomyScopeTags(db);
+  pruneRedundantTaxonomyChildren(db);
+  ensureContextualGraphTemplates(db);
+  tagContextualGraphTemplatesWithModelTag(db);
   return true;
 }
 

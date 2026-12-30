@@ -690,9 +690,6 @@ export function AddToViewModal({ open, onOpenChange, event, serverId, bankId }: 
         },
         style: {},
         canonicalOnly: false,
-        parallelIndex: 1,
-        parallelTotal: 1,
-        parallelDirection: 'horizontal',
       };
     });
 

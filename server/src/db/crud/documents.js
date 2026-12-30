@@ -3,40 +3,68 @@ import { stmt } from '../../cache.js';
 import { fromJson, toJson, requireInt, requireField, requireNonEmpty, dbExec } from '../../utils/db-helpers.js';
 import { getSqlPresenceExpression } from '../../entity-tag-format.js';
 import { upsertFtsDocument, deleteFtsDocument } from '../../services/search/full-text.js';
-import { applySystemTraceContext } from '../../services/trace/system-context.js';
+import { withChangeHistory, getActorContext } from './with-change-history.js';
+import { recordChange } from './change-log.js';
 
 const TABLE = 'documents';
 const PK = 'doc_id';
-const JSON_FIELDS = ['doc_processing_history', 'doc_processing_progress', 'doc_tags', 'doc_metadata', 'doc_context', 'doc_content_blocks', 'doc_processing_options'];
+const JSON_FIELDS = ['doc_processing_history', 'doc_processing_progress', 'doc_tags', 'doc_metadata', 'doc_context', 'doc_system_context', 'doc_content_blocks', 'doc_processing_options'];
 
 /**
- * Apply the system document-type context to a document's { id, description }
- * context object when the document has one (trace, repository). Others pass
- * through unchanged.
+ * Present a document's { id, description } context object as stored: the raw
+ * user-set context row. The system document-type half is exposed separately
+ * via doc_system_context — and consumers that need the compiled system+user
+ * text (Hindsight push, compare) build it themselves with
+ * applySystemTraceContext.
  */
-function applyDocumentContext(docContext, docSourceType) {
-  if (!docContext || (docSourceType !== 'trace' && docSourceType !== 'repository')) return docContext;
-  return {
-    ...docContext,
-    description: applySystemTraceContext(docContext.description, docSourceType),
-  };
+function applyDocumentContext(docContext, _docSourceType) {
+  return docContext;
 }
 
 const base = createBaseCrud(TABLE, PK, JSON_FIELDS);
 
 // Use base for generic delete
-export const deleteDocument = (db, id) => dbExec(() => {
-  const result = base.del(db, id);
-  deleteFtsDocument(db, id);
-  return result;
-}, 'documents.delete');
+export const deleteDocument = (db, id, ctx) => withChangeHistory(db, {
+  table: TABLE,
+  rowId: id,
+  op: 'delete',
+  write: () => dbExec(() => {
+    const result = base.del(db, id);
+    deleteFtsDocument(db, id);
+    return result;
+  }, 'documents.delete'),
+}, ctx);
 
 // Tag/metadata subqueries for list/get
 const DOC_TAGS_SQL = `
-  (SELECT json_group_array(json_object('id', t.tag_id, 'name', t.tag_name))
+  (SELECT json_group_array(json_object('id', t.tag_id, 'name', t.tag_name, 'kind', t.tag_kind, 'display_name', t.tag_display_name, 'parent_id', t.tag_parent_id, 'parent_name', p.tag_name, 'source_type', t.tag_source_type))
    FROM document_tags dt
    JOIN tags t ON dt.tag_id = t.tag_id
+   LEFT JOIN tags p ON p.tag_id = t.tag_parent_id
    WHERE dt.doc_id = d.doc_id)`;
+
+/**
+ * Derive a document's effective source type from its taxonomy child tag
+ * (tags.tag_source_type), falling back to the legacy documents.doc_source_type
+ * column. Returns 'document' when neither is set.
+ */
+export function effectiveDocSourceType(db, docId, fallbackSourceType) {
+  const fallback = fallbackSourceType || 'document';
+  try {
+    const row = stmt(db, `
+      SELECT t.tag_source_type
+      FROM document_tags dt
+      JOIN tags t ON dt.tag_id = t.tag_id
+      WHERE dt.doc_id = ? AND t.tag_kind = 'taxonomy' AND t.tag_parent_id IS NOT NULL
+        AND t.tag_source_type IN ('document', 'trace', 'repository')
+      ORDER BY t.tag_source_type = 'trace' DESC, t.tag_source_type = 'repository' DESC
+      LIMIT 1
+    `).get(requireInt('doc_id', docId));
+    return row?.tag_source_type || fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 const DOC_METADATA_SQL = `
   (SELECT json_group_array(json_object('id', m.meta_id, 'key', m.meta_key, 'value', m.meta_value))
@@ -49,13 +77,20 @@ const DOC_CONTEXT_SQL = `
    FROM contexts c
    WHERE c.ctxt_id = d.ctxt_id)`;
 
+// Raw system context row (trace/repository docs) — never prepended/modified here
+const DOC_SYSTEM_CONTEXT_SQL = `
+  (SELECT json_object('id', c.ctxt_id, 'description', c.ctxt_desc, 'generated_by', c.ctxt_generated_by)
+   FROM contexts c
+   WHERE c.ctxt_id = d.doc_system_ctxt_id)`;
+
 // Override get - include tags/metadata/content
 export const getDocument = (db, id) => dbExec(() => {
   const sql = `
     SELECT d.*,
       ${DOC_TAGS_SQL} AS doc_tags,
       ${DOC_METADATA_SQL} AS doc_metadata,
-      ${DOC_CONTEXT_SQL} AS doc_context
+      ${DOC_CONTEXT_SQL} AS doc_context,
+      ${DOC_SYSTEM_CONTEXT_SQL} AS doc_system_context
     FROM documents d
     WHERE d.doc_id = ?
   `;
@@ -116,6 +151,8 @@ export const listDocuments = (db, options = {}) => dbExec(() => {
   const sql = `
     SELECT d.doc_id, d.doc_ext_id, d.doc_status, d.doc_content_hash,
       d.doc_source_path, d.doc_source_type, d.doc_filename, d.doc_authors, d.doc_generated_by, d.ctxt_id,
+      d.doc_system_ctxt_id,
+      d.doc_full_path,
       d.doc_processing_progress, d.doc_processing_history,
       d.doc_processing_options,
       d.doc_timestamp, d.doc_created_at, d.doc_updated_at,
@@ -123,7 +160,8 @@ export const listDocuments = (db, options = {}) => dbExec(() => {
       CASE WHEN ${getSqlPresenceExpression('d.doc_content')} THEN 1 ELSE 0 END AS doc_has_entities,
       ${DOC_TAGS_SQL} AS doc_tags,
       ${DOC_METADATA_SQL} AS doc_metadata,
-      ${DOC_CONTEXT_SQL} AS doc_context
+      ${DOC_CONTEXT_SQL} AS doc_context,
+      ${DOC_SYSTEM_CONTEXT_SQL} AS doc_system_context
     FROM documents d
     ${whereClause}
     ORDER BY doc_created_at DESC
@@ -140,9 +178,9 @@ export const listDocuments = (db, options = {}) => dbExec(() => {
 }, 'documents.list');
 
 // Explicit - needs JSON handling
-export const createDocument = (db, data) => dbExec(() => {
+export const createDocument = (db, data, ctx) => withChangeHistory(db, { table: TABLE, op: 'insert', write: () => dbExec(() => {
   requireField(data, 'doc_source_path');
-  
+
   const jsonData = toJson(data, JSON_FIELDS);
   const cols = Object.keys(jsonData);
   const placeholders = cols.map(() => '?').join(',');
@@ -157,10 +195,10 @@ export const createDocument = (db, data) => dbExec(() => {
   upsertFtsDocument(db, docId, jsonData.doc_content);
 
   return docId;
-}, 'documents.create');
+}, 'documents.create') }, ctx);
 
 // Explicit - needs partial update logic
-export const updateDocument = (db, id, data) => dbExec(() => {
+export const updateDocument = (db, id, data, ctx) => withChangeHistory(db, { table: TABLE, rowId: id, op: 'update', write: () => dbExec(() => {
   const cols = requireNonEmpty(data, 'fields');
   const jsonData = toJson(data, JSON_FIELDS);
 
@@ -176,7 +214,7 @@ export const updateDocument = (db, id, data) => dbExec(() => {
   }
 
   return result.changes > 0;
-}, 'documents.update');
+}, 'documents.update') }, ctx);
 
 // Custom - find next document ready for extraction (no state change)
 export const getNextReadyToExtractDocument = (db) => dbExec(() => {
@@ -227,8 +265,20 @@ export const getDocumentProcessing = (db) => dbExec(() => {
 export const batchUpdateDocumentContext = (db, docIds, contextId) => dbExec(() => {
   const ids = docIds.map((id) => requireInt('doc_id', id));
   const ctxId = contextId === null ? null : requireInt('context_id', contextId);
+  // Record before-images per doc so the change log (and UI glow) sees each row.
+  const beforeRows = stmt(db, `SELECT ${PK} AS doc_id, ctxt_id FROM ${TABLE} WHERE ${PK} IN (${ids.map(() => '?').join(',')})`).all(...ids);
   const sql = `UPDATE ${TABLE} SET ctxt_id = ?, doc_updated_at = CURRENT_TIMESTAMP WHERE ${PK} IN (${ids.map(() => '?').join(',')})`;
   const result = stmt(db, sql).run(ctxId, ...ids);
+  const ctx = getActorContext() ?? {};
+  for (const row of beforeRows) {
+    if (row.ctxt_id === ctxId) continue; // no actual change
+    const after = stmt(db, `SELECT * FROM ${TABLE} WHERE ${PK} = ?`).get(row.doc_id) ?? null;
+    recordChange(db, {
+      table: TABLE, rowId: row.doc_id, op: 'update',
+      before: { doc_id: row.doc_id, ctxt_id: row.ctxt_id },
+      after,
+    }, ctx);
+  }
   return { docsUpdated: result.changes };
 }, 'documents.batchUpdateContext');
 

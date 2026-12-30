@@ -9,11 +9,12 @@ import { Switch } from '@/components/ui/switch';
 import { Loader2 } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { entityTypesApi } from '@/lib/api/client';
-import type { EntityType } from '@/lib/types';
+import type { EntityType, EntityTypeRelation } from '@/lib/types';
 import { toast } from 'sonner';
 import { CaseMatchToggle } from './case-match-toggle';
 import { EntityTypeIdSeparatorSelect } from './entity-type-id-separator-select';
 import { C4ElementSelect, ArchiMateElementSelect, LikeC4ShapeSelect } from './architecture-element-select';
+import { EntityTypeRelationsEditor, type DraftRelation } from './entity-type-relations-editor';
 import type { C4Element, ArchiMateElement, LikeC4Shape } from '@/lib/types';
 
 interface ViewEntityTypeDialogProps {
@@ -21,6 +22,8 @@ interface ViewEntityTypeDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onEntityTypeUpdated?: () => void;
+  allTypes?: EntityType[];
+  allRelations?: EntityTypeRelation[];
 }
 
 const MIN_DIGITS = 1;
@@ -33,6 +36,8 @@ export function ViewEntityTypeDialog({
   open,
   onOpenChange,
   onEntityTypeUpdated,
+  allTypes = [],
+  allRelations = [],
 }: ViewEntityTypeDialogProps) {
   const [isSaving, setIsSaving] = useState(false);
   const [typeName, setTypeName] = useState('');
@@ -46,9 +51,13 @@ export function ViewEntityTypeDialog({
   const [c4Element, setC4Element] = useState<C4Element | null>(null);
   const [archimateElement, setArchimateElement] = useState<ArchiMateElement | null>(null);
   const [likec4Shape, setLikec4Shape] = useState<LikeC4Shape | null>(null);
+  const [draftRelations, setDraftRelations] = useState<DraftRelation[]>([]);
 
   useEffect(() => {
     if (entityType) {
+      setDraftRelations(
+        allRelations.filter((r) => r.from_type_id === entityType.id || r.to_type_id === entityType.id),
+      );
       setTypeName(entityType.type_name || '');
       setDescription(entityType.description || '');
       setCaseSensitive(entityType.case_match === 'sensitive');
@@ -61,9 +70,15 @@ export function ViewEntityTypeDialog({
       setArchimateElement((entityType.archimate_element as ArchiMateElement | null) || null);
       setLikec4Shape((entityType.likec4_shape as LikeC4Shape | null) || null);
     }
-  }, [entityType, open]);
+  }, [entityType, open, allRelations]);
 
   if (!entityType) return null;
+
+  const relationsKey = (r: DraftRelation) => `${r.id ?? 'new'}:${r.from_type_id}-${r.edge_type_id}-${r.to_type_id}:${r.cardinality}:${r.required ? 1 : 0}`;
+  const baseRelations = allRelations.filter((r) => r.from_type_id === entityType.id || r.to_type_id === entityType.id);
+  const relationsChanged =
+    draftRelations.length !== baseRelations.length ||
+    draftRelations.some((r, i) => relationsKey(r) !== relationsKey(baseRelations[i]));
 
   const hasChanges =
     typeName !== (entityType.type_name || '') ||
@@ -76,7 +91,8 @@ export function ViewEntityTypeDialog({
     idSeparator !== (entityType.id_separator ?? 'none') ||
     c4Element !== (entityType.c4_element ?? null) ||
     archimateElement !== (entityType.archimate_element ?? null) ||
-    likec4Shape !== (entityType.likec4_shape ?? null);
+    likec4Shape !== (entityType.likec4_shape ?? null) ||
+    relationsChanged;
 
   const handlePrefixChange = (value: string) => {
     setIdFormatPrefix(value.replace(/[^a-zA-Z0-9]/g, ''));
@@ -147,6 +163,16 @@ export function ViewEntityTypeDialog({
       if (likec4Shape !== (entityType.likec4_shape ?? null)) {
         updates.likec4_shape = likec4Shape;
       }
+      if (relationsChanged) {
+        updates.relations = draftRelations.map((r) => ({
+          ...(r.id !== undefined ? { id: r.id } : {}),
+          from_type_id: r.from_type_id,
+          to_type_id: r.to_type_id,
+          edge_type_id: r.edge_type_id,
+          cardinality: r.cardinality,
+          required: r.required,
+        }));
+      }
 
       if (Object.keys(updates).length > 0) {
         await entityTypesApi.update(entityType.id, updates);
@@ -166,7 +192,7 @@ export function ViewEntityTypeDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-[737px]">
         <DialogHeader>
           <DialogTitle className="text-xl font-semibold text-foreground-default">
             Entity Type Details
@@ -204,21 +230,18 @@ export function ViewEntityTypeDialog({
               />
             </div>
 
-            {/* Entity Id Pattern Toggle */}
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
-                <Label className="text-xs uppercase text-foreground-subtle font-medium">Use Entity Id Pattern</Label>
-                <p className="text-[10px] text-foreground-subtle">Generate formatted ids like PREFIX-001</p>
-              </div>
-              <Switch checked={usesPattern} onCheckedChange={(v) => setUsesPattern(v)} />
-            </div>
-
             {/* Pattern Fields */}
             <div className={`space-y-3 transition-opacity ${!usesPattern ? disabledClass : ''}`}>
-              <div className="flex gap-3 items-start">
+              <div className="flex gap-3 items-end">
+                <div className="space-y-2 shrink-0">
+                  <Label className="text-xs uppercase text-foreground-subtle font-medium">Use Pattern</Label>
+                  <div className="flex items-center h-8">
+                    <Switch checked={usesPattern} onCheckedChange={(v) => setUsesPattern(v)} />
+                  </div>
+                </div>
                 <div className="flex-1 space-y-2 min-w-0">
                   <Label htmlFor="et-prefix" className="text-xs uppercase text-foreground-subtle font-medium">
-                    Id Format Prefix
+                    Id Prefix
                   </Label>
                   <Input
                     id="et-prefix"
@@ -226,7 +249,6 @@ export function ViewEntityTypeDialog({
                     onChange={(e) => handlePrefixChange(e.target.value)}
                     placeholder="e.g. APP"
                     className={inputClass}
-                    
                     disabled={!usesPattern}
                   />
                 </div>
@@ -254,7 +276,6 @@ export function ViewEntityTypeDialog({
                     onChange={(e) => handleDigitsChange(e.target.value)}
                     placeholder="3"
                     className={inputClass}
-                    
                     disabled={!usesPattern}
                   />
                 </div>
@@ -285,6 +306,13 @@ export function ViewEntityTypeDialog({
                 onChange={setWordBoundaries}
               />
             </div>
+
+            {/* Relations editor — declare/edit type-level relations for this type */}
+            <EntityTypeRelationsEditor
+              typeId={entityType.id}
+              relations={draftRelations}
+              onRelationsChange={setDraftRelations}
+            />
 
             {/* Architecture mapping */}
             <div className="grid grid-cols-3 gap-3 pt-2">

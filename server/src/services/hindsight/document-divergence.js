@@ -4,7 +4,15 @@
  * Used by both the list diff / compare endpoints (routes/hindsight.js) and
  * the push decision (services/hindsight/push.js), so "what counts as a
  * difference" is defined in exactly one place.
+ *
+ * Context is compared as the USER context only: the system document-type
+ * context (system-trace / system-repository) is derived from doc_source_type
+ * and prepended at push time, so the Hindsight bank stores the combined string.
+ * We strip the system preamble off the Hindsight side before comparing — the
+ * system part is identical by construction and must never flag a divergence
+ * (this also heals docs pushed before the prepend existed).
  */
+import { stripSystemContextPreamble } from '../trace/system-context.js';
 
 export function deepEqual(a, b) {
   if (a === b) return true;
@@ -97,16 +105,23 @@ export function tagsEqual(archTags, hindTags) {
  *   archSide: { contentHash, tags: string[], metadata: obj, context: string|null, date: ts|null }
  *   hind:     the Hindsight document object (uses content_hash, tags,
  *             document_metadata, retain_params.context, retain_params.event_date)
+ *
+ * `archSide.context` may be either the raw user context or the combined
+ * (system-prefixed) effective context — both are accepted; the system preamble
+ * is stripped from both sides before comparing.
  */
 export function computeDocumentDivergence(archSide, hind) {
   const hindHash = hind.content_hash || null;
   const hindMeta = hind.document_metadata || {};
-  const hindCtx = hind.retain_params?.context || null;
+  const hindCtxRaw = hind.retain_params?.context || null;
   const hindDate = hind.retain_params?.event_date || null;
 
   const archHash = archSide.contentHash || null;
   const archDate = archSide.date || null;
-  const archCtx = archSide.context || null;
+  const archCtxRaw = archSide.context || null;
+
+  const archCtx = stripSystemContextPreamble(archCtxRaw).user;
+  const hindCtx = stripSystemContextPreamble(hindCtxRaw).user;
 
   return {
     content_differs: !(archHash && hindHash && archHash === hindHash),

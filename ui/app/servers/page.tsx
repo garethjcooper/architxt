@@ -232,7 +232,7 @@ export default function ServersPage() {
                   <td className="py-1.5 px-4 text-xs text-foreground-subtle font-mono">{server.id}</td>
                   <td className="py-1.5 px-4 text-xs">
                     {server.name ? (
-                      <span className="inline-flex px-2.5 py-1 rounded-full text-[10px] bg-accent-secondary-bg text-accent-secondary-fg border border-accent-secondary-bd">
+                      <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] bg-accent-secondary-bg text-accent-secondary-fg border border-accent-secondary-bd">
                         {server.name}
                       </span>
                     ) : (

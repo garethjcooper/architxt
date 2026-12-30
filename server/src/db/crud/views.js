@@ -13,6 +13,7 @@ import {
   fromJson,
   toJson,
 } from '../../utils/db-helpers.js';
+import { withChangeHistory } from './with-change-history.js';
 
 const logger = createLogger('views-crud');
 
@@ -281,7 +282,7 @@ function diffGraphs(prev, next) {
   };
 }
 
-export const deleteView = base.del;
+export const deleteView = (db, id, ctx) => withChangeHistory(db, { table: TABLE, rowId: id, op: 'delete', write: () => base.del(db, id) }, ctx);
 
 /**
  * Delete every view for a server/bank scope.
@@ -331,7 +332,7 @@ export const listViewsByBank = (db, { server_id, bank_id }) => dbExec(() => {
  * @param {Object} [data.style_defaults]
  * @param {Array} [data.timeline]
  */
-export const createView = (db, data) => dbExec(() => {
+export const createView = (db, data, ctx) => withChangeHistory(db, { table: TABLE, op: 'insert', write: () => dbExec(() => {
   requireInt('server_id', data.server_id);
   requireString('bank_id', data.bank_id);
   requireString('name', data.name);
@@ -379,7 +380,7 @@ export const createView = (db, data) => dbExec(() => {
   );
 
   return viewId;
-}, `${TABLE}.createView`);
+}, `${TABLE}.createView`) }, ctx);
 
 /**
  * Update a view. Layout-only updates do not touch graph; graph-only updates do
@@ -388,7 +389,7 @@ export const createView = (db, data) => dbExec(() => {
  * @param {string} viewId
  * @param {Object} data
  */
-export const updateView = (db, viewId, data) => dbExec(() => {
+export const updateView = (db, viewId, data, ctx) => withChangeHistory(db, { table: TABLE, rowId: viewId, op: 'update', write: () => dbExec(() => {
   const id = requireString('viewId', viewId);
   const allowedFields = new Set([
     'view_name',
@@ -414,7 +415,7 @@ export const updateView = (db, viewId, data) => dbExec(() => {
   const sql = `UPDATE ${TABLE} SET ${columns}, view_updated_at = CURRENT_TIMESTAMP WHERE ${PK} = ?`;
   const result = stmt(db, sql).run(...values, id);
   return result.changes > 0 ? true : null;
-}, `${TABLE}.updateView`);
+}, `${TABLE}.updateView`) }, ctx);
 
 /**
  * Create an immutable snapshot of a view. Copies graph, layout, and diagram

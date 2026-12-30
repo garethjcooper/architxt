@@ -13,7 +13,7 @@ CREATE TABLE bank_settings (
   retain_extraction_mode TEXT NOT NULL DEFAULT 'verbose',
   retain_chunk_size INTEGER NOT NULL DEFAULT 2000 CHECK (retain_chunk_size > 0),
   entities_allow_free_form INTEGER NOT NULL DEFAULT 0 CHECK (entities_allow_free_form IN (0, 1)),
-  default_observation_scopes TEXT NOT NULL DEFAULT 'per_tag' CHECK (default_observation_scopes IN ('per_tag', 'combined', 'all_combinations', 'shared')),
+  default_observation_scopes TEXT NOT NULL DEFAULT 'combined' CHECK (default_observation_scopes IN ('per_tag', 'combined', 'all_combinations', 'shared')),
   bs_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
   bs_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
@@ -28,6 +28,7 @@ CREATE TABLE documents (
   doc_id INTEGER PRIMARY KEY AUTOINCREMENT,
   doc_ext_id TEXT UNIQUE,
   ctxt_id INTEGER,
+  doc_system_ctxt_id INTEGER,
   doc_status TEXT,
   doc_source_type TEXT DEFAULT 'document' CHECK(doc_source_type IN ('document', 'trace', 'repository')),
   doc_content TEXT,
@@ -44,13 +45,14 @@ CREATE TABLE documents (
   doc_timestamp TEXT,
   doc_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
   doc_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
-  FOREIGN KEY (ctxt_id) REFERENCES contexts(ctxt_id) ON DELETE CASCADE
+  FOREIGN KEY (ctxt_id) REFERENCES contexts(ctxt_id) ON DELETE CASCADE,
+  FOREIGN KEY (doc_system_ctxt_id) REFERENCES contexts(ctxt_id) ON DELETE SET NULL
 );
 
 CREATE TABLE contexts (
   ctxt_id INTEGER PRIMARY KEY AUTOINCREMENT,
   ctxt_desc TEXT ,
-  ctxt_generated_by TEXT CHECK(ctxt_generated_by IN ('user', 'import')),
+  ctxt_generated_by TEXT CHECK(ctxt_generated_by IN ('user', 'import', 'system')),
   ctxt_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
   ctxt_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
@@ -59,6 +61,11 @@ CREATE TABLE tags (
   tag_id INTEGER PRIMARY KEY AUTOINCREMENT,
   tag_name TEXT UNIQUE,
   tag_generated_by TEXT CHECK(tag_generated_by IN ('user', 'import', 'system')),
+  tag_display_name TEXT,
+  tag_description TEXT,
+  tag_kind TEXT,
+  tag_parent_id INTEGER REFERENCES tags(tag_id) ON DELETE SET NULL,
+  tag_source_type TEXT,
   tag_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
   tag_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
@@ -280,7 +287,7 @@ CREATE TABLE entities (
   ent_id INTEGER PRIMARY KEY AUTOINCREMENT,
   ent_type_id INTEGER NOT NULL REFERENCES entity_types(et_id) ON DELETE RESTRICT,
   ent_entity_id TEXT NOT NULL UNIQUE,
-  ent_name TEXT NOT NULL UNIQUE,
+  ent_name TEXT NOT NULL,
     ent_description TEXT,
   ent_aliases JSON,           -- array of strings
   ent_case_match TEXT DEFAULT 'insensitive' CHECK (ent_case_match IN ('insensitive', 'sensitive')),
@@ -302,6 +309,40 @@ CREATE TABLE edge_types (
   edt_archimate_relationship TEXT,
   edt_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
   edt_updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+-- ============================================================================
+-- ENTITY TYPE RELATIONS — declarative typed relationships between entity
+-- types (e.g. a-sys -[exposes]-> a-int). Replaces the old single
+-- et_related_type_id / et_related_edge_type_id column pair. Free-text
+-- cardinality, no CHECK constraints, so the vocabulary can evolve.
+-- ============================================================================
+
+CREATE TABLE entity_type_relations (
+  etr_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  etr_from_type_id INTEGER NOT NULL REFERENCES entity_types(et_id) ON DELETE CASCADE,
+  etr_to_type_id INTEGER NOT NULL REFERENCES entity_types(et_id) ON DELETE CASCADE,
+  etr_edge_type_id INTEGER NOT NULL REFERENCES edge_types(edt_id) ON DELETE CASCADE,
+  etr_cardinality TEXT NOT NULL DEFAULT 'many',
+  etr_required INTEGER NOT NULL DEFAULT 0,
+  etr_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  UNIQUE (etr_from_type_id, etr_to_type_id, etr_edge_type_id)
+);
+
+-- ============================================================================
+-- ENTITY RELATIONS — instance-level links between two entities (e.g.
+-- SYS-001 -[exposes]-> INT-003). Each row must be backed by a matching
+-- entity_type_relations declaration (enforced in CRUD, not by FK). Separate
+-- from contextual_graph_edges, which are owned by the Hindsight-built graph.
+-- ============================================================================
+
+CREATE TABLE entity_relations (
+  erel_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  erel_from_ent_id INTEGER NOT NULL REFERENCES entities(ent_id) ON DELETE CASCADE,
+  erel_to_ent_id INTEGER NOT NULL REFERENCES entities(ent_id) ON DELETE CASCADE,
+  erel_edge_type_id INTEGER NOT NULL REFERENCES edge_types(edt_id) ON DELETE CASCADE,
+  erel_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  UNIQUE (erel_from_ent_id, erel_to_ent_id, erel_edge_type_id)
 );
 
 -- ============================================================================
@@ -350,7 +391,7 @@ CREATE TABLE mental_models (
   mm_refresh_mode TEXT DEFAULT 'full',
   mm_exclude_all_mental_models TEXT DEFAULT 'false',
   mm_exclude_mental_model_list TEXT,
-  mm_tags_match_mode TEXT DEFAULT 'all_strict',
+  mm_tags_match_mode TEXT DEFAULT 'any_strict',
   mm_is_template TEXT DEFAULT 'false',
   mm_derivation_scope TEXT DEFAULT 'none' CHECK (mm_derivation_scope IN ('node', 'edge', 'none')),
   mm_max_tokens INTEGER DEFAULT 2048,
@@ -632,9 +673,31 @@ CREATE TABLE mcp_tool_calls (
   mtc_result_bytes INTEGER,
   mtc_result_preview TEXT,
   mtc_operation_id TEXT,
-  mtc_client TEXT
+  mtc_client TEXT,
+  mtc_session TEXT
 );
 
 CREATE INDEX idx_mcp_tool_calls_tool ON mcp_tool_calls(mtc_tool);
 CREATE INDEX idx_mcp_tool_calls_operation ON mcp_tool_calls(mtc_operation_id);
 CREATE INDEX idx_mcp_tool_calls_client ON mcp_tool_calls(mtc_client);
+
+-- Append-only history of row-level changes made by any actor (ui, mcp,
+-- sync, system). Written by db/crud/change-log.js at the CRUD layer so REST
+-- routes and MCP tools record identical history. Undo restores ch_before via
+-- the same CRUD path and appends a new row (ops stay append-only).
+CREATE TABLE change_log (
+  ch_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ch_ts TEXT NOT NULL,
+  ch_table TEXT NOT NULL,
+  ch_row_id TEXT NOT NULL,
+  ch_op TEXT NOT NULL CHECK (ch_op IN ('insert','update','delete','undo')),
+  ch_before TEXT,
+  ch_after TEXT,
+  ch_actor TEXT NOT NULL DEFAULT 'system',
+  ch_actor_ref TEXT,
+  ch_batch TEXT,
+  ch_undone_by INTEGER REFERENCES change_log(ch_id)
+);
+
+CREATE INDEX idx_change_log_row ON change_log(ch_table, ch_row_id, ch_id);
+CREATE INDEX idx_change_log_batch ON change_log(ch_batch);

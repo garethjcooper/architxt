@@ -5,7 +5,8 @@ import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { Send, Eye } from 'lucide-react';
 import { colorForType } from '@/lib/graph/render-utils';
-import { type ResearchQueryOptions } from './use-research-session';
+import { type ResearchQueryOptions, type TagsMatchMode } from './use-research-session';
+import { TAGS_MATCH_OPTIONS } from '@/components/reflect-tag-filter-dialog';
 import { researchApi } from '@/lib/api/client';
 import { AqlEditor } from '@/components/aql-editor';
 import {
@@ -687,6 +688,7 @@ function ReflectOptions({
 }) {
   const opts = options || {};
   const factTypes = opts.factTypes || [];
+  const tagsMatch = opts.tagsMatch ?? 'any';
   return (
     <div className="space-y-2">
       <div className="flex flex-col gap-1">
@@ -710,6 +712,21 @@ function ReflectOptions({
       <div className="grid grid-cols-2 gap-2">
         <BudgetSelect value={opts.budget} onChange={(budget) => onChange({ ...opts, budget })} disabled={disabled} />
         <MaxTokensInput value={opts.maxTokens} onChange={(maxTokens) => onChange({ ...opts, maxTokens })} disabled={disabled} />
+      </div>
+      <div className="flex flex-col gap-1">
+        <span className="text-[10px] text-foreground-faint">Tags match</span>
+        <select
+          disabled={disabled}
+          value={tagsMatch}
+          onChange={(e) => onChange({ ...opts, tagsMatch: e.target.value as TagsMatchMode })}
+          className="h-7 rounded-md border border-border-default bg-surface-card px-2 text-[10px] text-foreground-muted focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none disabled:opacity-50"
+        >
+          {TAGS_MATCH_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
       </div>
       <Toggle label="Include source facts" checked={opts.includeSourceFacts} onChange={(checked) => onChange({ ...opts, includeSourceFacts: checked })} disabled={disabled} />
       <Toggle label="Exclude mental models" checked={opts.excludeMentalModels} onChange={(checked) => onChange({ ...opts, excludeMentalModels: checked })} disabled={disabled} />

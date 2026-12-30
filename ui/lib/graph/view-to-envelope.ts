@@ -112,10 +112,17 @@ export function viewToEnvelope(
     // remains complete. The Mermaid diagram, however, should match what the
     // user currently sees on the canvas, so we apply the same bundling mode.
     const bundledEdges: BundledViewEdge[] = bundleViewEdges(edges, edgeMergeMode);
+    // Canvas group membership comes from layout positions (parent), so the
+    // Mermaid export wraps grouped nodes in subgraphs like the canvas boxes.
+    const positions = view.layout?.positions ?? {};
+    const parentByNodeId: Record<string, string | null> = Object.fromEntries(
+      Object.entries(positions).map(([id, p]) => [id, p.parent ?? null])
+    );
     const mermaidSource = viewToMermaid(nodes, bundledEdges, {
       direction,
       title,
       showEdgeLabels,
+      parentByNodeId,
     });
 
     diagrams.push({

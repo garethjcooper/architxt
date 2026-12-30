@@ -6,8 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Loader2, X } from 'lucide-react';
-import { entitiesApi, entityTypesApi } from '@/lib/api/client';
-import type { EntityType } from '@/lib/types';
+import { entitiesApi, entityTypesApi, typeRelationsApi } from '@/lib/api/client';
+import type { EntityType, EntityTypeRelation, Entity } from '@/lib/types';
 import { toast } from 'sonner';
 import { CaseMatchToggle } from './case-match-toggle';
 import { checkEntityIdConformity, formatEntityIdPattern } from '@/lib/entity-id-pattern';
@@ -30,11 +30,40 @@ export function CreateEntityDialog({ open, onOpenChange, entityTypes, onEntityCr
   const [newAlias, setNewAlias] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wordBoundaries, setWordBoundaries] = useState(true);
+  const [relatedEntityId, setRelatedEntityId] = useState<number | ''>('');
+  const [parentEntities, setParentEntities] = useState<Entity[]>([]);
+  const [typeRelations, setTypeRelations] = useState<EntityTypeRelation[]>([]);
 
   const selectedType = useMemo(
     () => entityTypes.find((t) => t.id === Number(typeId)) || null,
     [typeId, entityTypes]
   );
+
+  // Required incoming type relations for the selected type drive the parent picker.
+  const requiredIncoming = useMemo(() => {
+    if (!selectedType) return [] as EntityTypeRelation[];
+    return typeRelations.filter((r) => r.to_type_id === selectedType.id && r.required);
+  }, [selectedType, typeRelations]);
+
+  useEffect(() => {
+    if (open) {
+      typeRelationsApi.list().then(setTypeRelations).catch(() => {});
+      entitiesApi.list().then(setParentEntities).catch(() => {});
+    }
+  }, [open]);
+
+  // Candidate parents = entities whose type matches the from-type of a required incoming relation.
+  const parentCandidates = useMemo(() => {
+    if (requiredIncoming.length === 0) return [] as Entity[];
+    const fromTypeIds = new Set(requiredIncoming.map((r) => r.from_type_id));
+    return parentEntities
+      .filter((e) => fromTypeIds.has(e.type_id))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.entity_id.localeCompare(b.entity_id));
+  }, [requiredIncoming, parentEntities]);
+
+  useEffect(() => {
+    if (requiredIncoming.length === 0 && relatedEntityId !== '') setRelatedEntityId('');
+  }, [requiredIncoming.length, relatedEntityId]);
 
   const entityIdConformity = useMemo(() => {
     if (!selectedType) return null;
@@ -110,12 +139,18 @@ export function CreateEntityDialog({ open, onOpenChange, entityTypes, onEntityCr
     setNewAlias('');
     setCaseSensitive(false);
     setWordBoundaries(true);
+    setRelatedEntityId('');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!entityId.trim() || !name.trim() || typeId === '') {
       toast.error('Type, Entity ID, and Name are required');
+      return;
+    }
+    if (requiredIncoming.length > 0 && relatedEntityId === '') {
+      const rel = requiredIncoming[0];
+      toast.error(`A parent ${rel.from_type_name ?? 'entity'} is required (via ${rel.edge_type_name ?? 'relation'}) for this type`);
       return;
     }
     setIsLoading(true);
@@ -128,6 +163,8 @@ export function CreateEntityDialog({ open, onOpenChange, entityTypes, onEntityCr
         aliases,
         case_match: caseSensitive ? 'sensitive' : 'insensitive',
         word_boundary_match: wordBoundaries ? 'boundaries' : 'no-boundaries',
+        related_entity_id: relatedEntityId === '' ? null : Number(relatedEntityId),
+        related_edge_type_id: requiredIncoming[0]?.edge_type_id ?? null,
       });
       toast.success('Entity created');
       reset();
@@ -170,6 +207,28 @@ export function CreateEntityDialog({ open, onOpenChange, entityTypes, onEntityCr
               ))}
             </select>
           </div>
+
+          {/* Parent picker — shown when the selected type has a required incoming
+              type relation (e.g. a-int exposed by a-sys). */}
+          {requiredIncoming.length > 0 && (
+            <div className="space-y-2">
+              <Label htmlFor="ce-related" className="text-xs uppercase text-foreground-subtle font-medium">
+                Parent ({requiredIncoming.map((r) => `${r.from_type_name ?? '?'} via ${r.edge_type_name ?? '?'}`).join(', ')}) *
+              </Label>
+              <select
+                id="ce-related"
+                value={relatedEntityId}
+                onChange={(e) => setRelatedEntityId(Number(e.target.value) || '')}
+                className="w-full h-8 rounded-md border border-border-default bg-surface-card px-2.5 text-sm text-foreground-muted focus:border-accent-primary-bd focus:ring-2 focus:ring-focus-ring-subtle outline-none"
+                required
+              >
+                <option value="">Select parent entity…</option>
+                {parentCandidates.map((e) => (
+                  <option key={e.id} value={e.id}>{e.type_name}:{e.entity_id} — {e.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">

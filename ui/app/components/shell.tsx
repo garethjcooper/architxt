@@ -34,6 +34,8 @@ import { MetadataIcon } from '@/components/icons/metadata-icon';
 import { DirectiveIcon } from '@/components/icons/directive-icon';
 import { DaemonStatus } from '@/components/daemon-status';
 import { HindsightStatus } from '@/components/hindsight-status';
+import { McpActivityStatus } from '@/components/mcp-activity-status';
+import { McpEventToasts } from '@/components/mcp-event-toasts';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { useVersion } from '@/lib/use-version';
 import { useServerEnv } from '@/lib/use-server-env';
@@ -133,6 +135,8 @@ export function Shell({ children }: ShellProps) {
             <ThemeToggle />
             <DaemonStatus />
             <HindsightStatus />
+            <McpActivityStatus />
+            <McpEventToasts />
 
             <a
               href="https://github.com/garethjcooper/architxt"
@@ -191,27 +195,26 @@ export function Shell({ children }: ShellProps) {
               return (
                 <div key={item.href}>
                   <div
-                    className={`flex items-center gap-3 px-3 py-3 rounded-lg text-sm font-medium transition-colors mx-1 ${
+                    className={`flex items-center px-3 py-3 rounded-lg text-sm font-medium transition-colors mx-1 ${
                       isActive || childActive
                         ? 'bg-gradient-to-r from-accent-primary-bd to-accent-primary-fg text-foreground-default'
                         : 'text-foreground-faint hover:text-foreground-default hover:bg-surface-panel'
-                    } ${collapsed ? 'justify-center px-2' : ''}`}
+                    } ${collapsed ? 'justify-center px-1 gap-4' : 'gap-3'}`}
                     title={collapsed ? item.label : undefined}
                   >
                     <Link href={item.href} className="flex items-center gap-3 flex-1 min-w-0">
                       <item.icon className="h-5 w-5 shrink-0" />
                       {!collapsed && <span className="truncate">{item.label}</span>}
                     </Link>
-                    {!collapsed && (
-                      <button
-                        type="button"
-                        aria-label={groupOpen ? `Collapse ${item.label}` : `Expand ${item.label}`}
-                        onClick={() => setOpenGroups((prev) => ({ ...prev, [item.href]: !groupOpen }))}
-                        className="shrink-0 rounded p-0.5 hover:bg-surface-hover"
-                      >
-                        <ChevronDown className={`h-4 w-4 transition-transform ${groupOpen ? '' : '-rotate-90'}`} />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      aria-label={groupOpen ? `Collapse ${item.label}` : `Expand ${item.label}`}
+                      aria-expanded={groupOpen}
+                      onClick={() => setOpenGroups((prev) => ({ ...prev, [item.href]: !groupOpen }))}
+                      className="shrink-0 rounded p-0.5 hover:bg-surface-hover"
+                    >
+                      <ChevronDown className={`h-4 w-4 transition-transform ${groupOpen ? '' : '-rotate-90'}`} />
+                    </button>
                   </div>
                   {groupOpen && (
                     <div className={collapsed ? 'mt-1 space-y-1' : 'ml-4 mt-1 space-y-1 border-l border-border-default pl-2'}>

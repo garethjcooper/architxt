@@ -61,7 +61,7 @@ In the UI:
 5. If it does not exist, a new document is created with `doc_generated_by: import`, the source file is written to storage, and tags/metadata are attached.
 
 :::tip[Tags and metadata on pull]
-Pulled tags and metadata are created with `import` provenance so they can be identified as coming from a Hindsight sync rather than user input. Reserved system keys (`architxt-*`) are **not** re-created as import rows — the document is linked to the existing system preset row, whose value is computed live from the document's own fields. If the pulled context begins with a system document-type preamble (e.g. `system-trace`), the preamble is stripped before storing the user context, since it is re-derived automatically on the next push.
+Pulled tags and metadata are created with `import` provenance so they can be identified as coming from a Hindsight sync rather than user input. Reserved system keys (`architxt-*`) are **not** re-created as import rows — the document is linked to the existing system preset row, whose value is computed live from the document's own fields. The pulled context may begin with a system document-type preamble (e.g. `system-trace`); the preamble is stripped and the document's separate system context (`doc_system_ctxt_id`) is set from the effective source type, while the remaining user context is stored unchanged in `ctxt_id`.
 :::
 
 ## Field mapping

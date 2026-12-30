@@ -26,6 +26,31 @@ function isCanonicalEdge(e: ViewEdge): boolean {
  *  for the same directed endpoint pair, matching the canvas rendering behaviour.
  */
 export function bundleViewEdges(edges: ViewEdge[], mode: EdgeMergeMode): BundledViewEdge[] {
+  if (mode === 'all') {
+    return edges
+      .filter(keepCanonicalFor(edges))
+      .map((e) => ({
+        ...e,
+        bundledEdges: [],
+        bundledCount: 1,
+        bidirectional: false,
+        canonicalOnly: isCanonicalEdge(e),
+      }));
+  }
+  return bundleRest(edges, mode);
+}
+
+function keepCanonicalFor(edges: ViewEdge[]): (e: ViewEdge) => boolean {
+  const contextualPairs = new Set(
+    edges.filter((e) => !isCanonicalEdge(e)).map((e) => `${e.source}|${e.target}`)
+  );
+  return (e: ViewEdge) => {
+    if (!isCanonicalEdge(e)) return true;
+    return !contextualPairs.has(`${e.source}|${e.target}`);
+  };
+}
+
+function bundleRest(edges: ViewEdge[], mode: EdgeMergeMode): BundledViewEdge[] {
   // Pairs that have at least one contextual (non-canonical) edge.
   const contextualPairs = new Set(
     edges

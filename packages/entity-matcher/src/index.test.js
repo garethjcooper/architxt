@@ -13,7 +13,7 @@ import {
 
 const v3Format = {
   key: 'v3-single-entity',
-  regexSource: '\\[\\[(.*?)\\s*(?:\\(([^)]*)\\))?\\]\\]',
+  regexSource: '\\[\\[((?:[^()\\[\\]]|\\[[^()\\[\\]]*\\])*?)\\s*(?:\\(([^)]*)\\))?\\]\\](?!\\])',
   regexFlags: 'g',
   presentInIndicator: '[[',
 };
@@ -63,8 +63,25 @@ describe('findExistingEntityTags', () => {
   it('flags malformed tags with nested brackets', () => {
     const content = '[[[x (a-svc:ID-1)]]';
     const tags = findExistingEntityTags(v3Format, content);
+    // The leading extra '[' belongs to the surrounding text; the tag itself
+    // matches at offset 1 and is well-formed there (extra bracket is outside).
     assert.equal(tags.length, 1);
-    assert.equal(tags[0].isValid, false);
+    assert.equal(tags[0].isValid, true);
+  });
+
+  it('accepts tags whose text contains balanced route-param brackets', () => {
+    const content = '[[/api/knowledge-banks/[bankId]/documents/[documentId]/file (a-int:INT-999)]]';
+    const tags = findExistingEntityTags(v3Format, content);
+    assert.equal(tags.length, 1);
+    assert.equal(tags[0].isValid, true);
+    assert.equal(tags[0].text, '/api/knowledge-banks/[bankId]/documents/[documentId]/file');
+    assert.equal(tags[0].id, 'INT-999');
+  });
+
+  it('does not match tags with unbalanced brackets', () => {
+    const content = '[[/x/[p (a-int:INT-1)]]';
+    const tags = findExistingEntityTags(v3Format, content);
+    assert.equal(tags.length, 0);
   });
 
   it('flags JSON/code blobs as malformed', () => {
@@ -85,8 +102,10 @@ describe('findExistingEntityTags', () => {
   it('flags tags containing line breaks as malformed', () => {
     const content = '[[foo\nbar (a-svc:ID-1)]]';
     const tags = findExistingEntityTags(v3Format, content);
-    // The regex does not cross line boundaries, so such tags are not matched at all.
-    assert.equal(tags.length, 0);
+    // The new regex crosses line boundaries, so the tag is matched but flagged
+    // malformed by isValidTag (inner contains a newline).
+    assert.equal(tags.length, 1);
+    assert.equal(tags[0].isValid, false);
   });
 });
 
@@ -95,6 +114,12 @@ describe('stripEntityTags', () => {
     const content = 'aa [[foo (a-svc:ID-1)]] bb word[[bar (a-svc:ID-2)]]word';
     const stripped = stripEntityTags(v3Format, content);
     assert.equal(stripped, 'aa foo bb word[[bar (a-svc:ID-2)]]word');
+  });
+
+  it('strips tags containing balanced route-param brackets', () => {
+    const content = 'GET [[/api/knowledge-banks/[bankId]/file (a-int:INT-058)]] now';
+    const stripped = stripEntityTags(v3Format, content);
+    assert.equal(stripped, 'GET /api/knowledge-banks/[bankId]/file now');
   });
 });
 

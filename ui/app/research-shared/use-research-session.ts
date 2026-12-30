@@ -49,6 +49,8 @@ export interface UseResearchSessionOptions {
   initialSessionId?: number | null;
 }
 
+export type TagsMatchMode = 'any' | 'all' | 'any_strict' | 'all_strict' | 'exact';
+
 export interface ResearchQueryOptions {
   prebuilt?: {
     selectedEntities?: string[];
@@ -66,6 +68,8 @@ export interface ResearchQueryOptions {
     maxTokens?: number;
     factTypes?: string[];
     excludeMentalModels?: boolean;
+    tags?: string[];
+    tagsMatch?: TagsMatchMode;
   };
   models?: {
     selections?: Array<{ kind: string; id: string; ext_id?: string; name?: string }>;
@@ -77,6 +81,8 @@ export interface ResearchQueryOptions {
 }
 
 const VALID_QUERY_MODES = new Set<'prebuilt' | 'recall' | 'reflect' | 'models' | 'templates'>(['prebuilt', 'recall', 'reflect', 'models', 'templates']);
+
+const TAGS_MATCH_MODES: TagsMatchMode[] = ['any', 'all', 'any_strict', 'all_strict', 'exact'];
 
 export function buildDiscoverOptions(
   queryMode: 'prebuilt' | 'recall' | 'reflect' | 'models' | 'templates',
@@ -105,6 +111,8 @@ export function buildDiscoverOptions(
       ...(opts.maxTokens != null && { max_tokens: opts.maxTokens }),
       ...(opts.factTypes?.length && { fact_types: opts.factTypes }),
       ...(typeof opts.excludeMentalModels === 'boolean' && { exclude_mental_models: opts.excludeMentalModels }),
+      ...(opts.tags?.length && { tags: opts.tags }),
+      ...(opts.tagsMatch && { tags_match: opts.tagsMatch }),
     };
   }
 
@@ -153,6 +161,8 @@ export function buildQueryOptionsFromParameters(
       ...(typeof parameters.max_tokens === 'number' && { maxTokens: parameters.max_tokens }),
       ...(Array.isArray(parameters.fact_types) && { factTypes: parameters.fact_types }),
       ...(typeof parameters.exclude_mental_models === 'boolean' && { excludeMentalModels: parameters.exclude_mental_models }),
+      ...(Array.isArray(parameters.tags) && parameters.tags.length && { tags: parameters.tags.filter((t: unknown) => typeof t === 'string') }),
+      ...(TAGS_MATCH_MODES.includes(parameters.tags_match) && { tagsMatch: parameters.tags_match }),
     };
   } else if (actionType === 'models') {
     opts.models = {

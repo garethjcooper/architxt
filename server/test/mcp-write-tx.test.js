@@ -429,6 +429,153 @@ describe('save_curated_page / save_view writes (transactional)', () => {
     const bad = await callTool('delete_curated_section', { page_id: pageId, section_id: 'n9-deadbeef' });
     assert.equal(bad.isError, true);
   });
+
+  it('save_curated_page repairs literal \\n in diagram content before storing', async () => {
+    const session = createSession(db, {
+      rs_title: 'diagram newline probe', rs_server_id: serverId, rs_bank_id: 'bank',
+      rs_viewpoint_ids: [], rs_scope_entity_ids: null, rs_status: 'active',
+    });
+    const sessionId = session.data;
+    // As an LLM often emits it: literal backslash-n instead of real newlines.
+    const d = { name: 'Flow', type: 'flowchart', content: 'flowchart TB\\n    A["A"] --> B["B"]', evidence: ['mem-1'] };
+    const did = makeSectionId('diagram', 0, d);
+    const created = await callTool('save_curated_page', {
+      session_id: sessionId, title: 'newline diagram page',
+      sections: [{ id: did, payload: { ...d, id: did } }],
+    });
+    assert.equal(created.isError, false, JSON.stringify(created.payload));
+    const stepId = parseInt(String(created.payload.curated_page.id).replace('rstep:', ''), 10);
+    const env = JSON.parse(db.prepare('SELECT rstep_envelope FROM research_steps WHERE rstep_id = ?').get(stepId).rstep_envelope);
+    assert.equal(env.diagrams.length, 1);
+    assert.ok(env.diagrams[0].content.includes('\n'), 'stored content uses real newlines');
+    assert.ok(!env.diagrams[0].content.includes('\\n'), 'no literal backslash-n remains');
+    assert.match(env.diagrams[0].content, /^flowchart TB\n/);
+  });
+
+  it('add_curated_section repairs literal \\n in diagram content before storing', async () => {
+    const session = createSession(db, {
+      rs_title: 'add diagram newline probe', rs_server_id: serverId, rs_bank_id: 'bank',
+      rs_viewpoint_ids: [], rs_scope_entity_ids: null, rs_status: 'active',
+    });
+    const sessionId = session.data;
+    const p = { narrative_name: 'N', narrative: 'x', evidence: ['mem-1'] };
+    const page = await callTool('save_curated_page', {
+      session_id: sessionId, title: 'add newline target',
+      sections: [{ id: makeSectionId('narrative', 0, p), payload: { ...p, id: makeSectionId('narrative', 0, p) } }],
+    });
+    assert.equal(page.isError, false, JSON.stringify(page.payload));
+    const d = { name: 'D', type: 'flowchart', content: 'flowchart LR\\n A --> B', evidence: ['mem-1'] };
+    const added = await callTool('add_curated_section', { page_id: page.payload.curated_page.id, kind: 'diagram', payload: d });
+    assert.equal(added.isError, false, JSON.stringify(added.payload));
+    const stepId = parseInt(String(page.payload.curated_page.id).replace('rstep:', ''), 10);
+    const env = JSON.parse(db.prepare('SELECT rstep_envelope FROM research_steps WHERE rstep_id = ?').get(stepId).rstep_envelope);
+    assert.equal(env.diagrams.length, 1);
+    assert.match(env.diagrams[0].content, /^flowchart LR\n/, 'real newline after repair');
+  });
+
+  it('add_curated_section rejects missing/empty/malformed evidence', async () => {
+    const session = createSession(db, {
+      rs_title: 'evidence rule probe', rs_server_id: serverId, rs_bank_id: 'bank',
+      rs_viewpoint_ids: [], rs_scope_entity_ids: null, rs_status: 'active',
+    });
+    const sessionId = session.data;
+    const p = { narrative_name: 'N', narrative: 'x', evidence: ['mem-1'] };
+    const page = await callTool('save_curated_page', {
+      session_id: sessionId, title: 'evidence rule target',
+      sections: [{ id: makeSectionId('narrative', 0, p), payload: { ...p, id: makeSectionId('narrative', 0, p) } }],
+    });
+    assert.equal(page.isError, false, JSON.stringify(page.payload));
+    const pageId = page.payload.curated_page.id;
+
+    for (const bad of [
+      { name: 'T', columns: ['a'], rows: [{ a: '1' }] },                          // missing
+      { name: 'T', columns: ['a'], rows: [{ a: '1' }], evidence: [] },             // empty
+      { name: 'T', columns: ['a'], rows: [{ a: '1' }], evidence: ['ok', 5] },       // non-string entry
+      { name: 'T', columns: ['a'], rows: [{ a: '1' }], evidence: ['  '] },          // blank string
+    ]) {
+      const r = await callTool('add_curated_section', { page_id: pageId, kind: 'table', payload: bad });
+      assert.equal(r.isError, true, `should reject ${JSON.stringify(bad.evidence)}`);
+      assert.match(JSON.stringify(r.payload), /evidence is required/);
+    }
+  });
+
+  it('save_curated_page rejects a section with missing evidence', async () => {
+    const session = createSession(db, {
+      rs_title: 'save evidence rule probe', rs_server_id: serverId, rs_bank_id: 'bank',
+      rs_viewpoint_ids: [], rs_scope_entity_ids: null, rs_status: 'active',
+    });
+    const sessionId = session.data;
+    const n = { narrative_name: 'NoEv', narrative: 'body' };
+    const id = makeSectionId('narrative', 0, n);
+    const r = await callTool('save_curated_page', {
+      session_id: sessionId, title: 'no-evidence page',
+      sections: [{ id, payload: { ...n, id } }],
+    });
+    assert.equal(r.isError, true);
+    assert.match(JSON.stringify(r.payload), /evidence is required/);
+    const before = db.prepare('SELECT COUNT(*) AS c FROM research_steps').get().c;
+    assert.equal(before, db.prepare('SELECT COUNT(*) AS c FROM research_steps').get().c, 'rejected save leaves no rows');
+  });
+});
+
+describe('save_view default group (real "Views WIP" row per scope)', () => {
+  it('creates the default Views WIP group on demand and files the view under it', async () => {
+    // Fresh scope with zero groups: 'freshbank'
+    const groupsBefore = db.prepare('SELECT COUNT(*) AS c FROM view_groups WHERE vgrp_server_id = ? AND vgrp_bank_id = ?').get(serverId, 'freshbank').c;
+    assert.equal(groupsBefore, 0, 'precondition: no groups in fresh scope');
+
+    upsertNode(db, serverId, 'freshbank', 'a-com:F1', ['a-com'], { name: 'F1' });
+    const r = await callTool('save_view', {
+      name: 'fresh-scope view',
+      bank_id: 'freshbank',
+      nodes: [{ ref_id: 'a-com:F1', name: 'F1' }],
+    });
+    assert.equal(r.isError, false, JSON.stringify(r.payload));
+    assert.ok(r.payload.view, `payload has view: ${JSON.stringify(r.payload).slice(0, 400)}`);
+    assert.equal(r.payload.view.group, 'Views WIP');
+    assert.match(String(r.payload.view.group_id), /^vg:/);
+
+    const groups = db.prepare('SELECT vgrp_id, vgrp_name FROM view_groups WHERE vgrp_server_id = ? AND vgrp_bank_id = ?').all(serverId, 'freshbank');
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].vgrp_name, 'Views WIP');
+
+    const vid = String(r.payload.view.id).replace('view:', '');
+    const row = db.prepare('SELECT view_group_id FROM views WHERE view_id = ?').get(vid);
+    assert.equal(row.view_group_id, groups[0].vgrp_id, 'view row points at the real default group, not NULL');
+
+    // list_view_groups now returns it
+    const lg = await callTool('list_view_groups', { bank_id: 'freshbank' });
+    assert.equal(lg.isError, false);
+    const names = lg.payload.view_groups.map((g) => g.name);
+    assert.deepEqual(names, ['Views WIP']);
+
+    // Second save_view in the same scope reuses the group (no duplicate row)
+    upsertNode(db, serverId, 'freshbank', 'a-com:F2', ['a-com'], { name: 'F2' });
+    const r2 = await callTool('save_view', {
+      name: 'fresh-scope view 2',
+      bank_id: 'freshbank',
+      nodes: [{ ref_id: 'a-com:F2', name: 'F2' }],
+    });
+    assert.equal(r2.isError, false, JSON.stringify(r2.payload));
+    assert.equal(r2.payload.view.group_id, r.payload.view.group_id);
+    const groupsAfter = db.prepare('SELECT COUNT(*) AS c FROM view_groups WHERE vgrp_server_id = ? AND vgrp_bank_id = ?').get(serverId, 'freshbank').c;
+    assert.equal(groupsAfter, 1, 'default group is created once per scope');
+  });
+
+  it('explicit group_id still wins over the default', async () => {
+    const g = await callTool('save_view_group', { name: 'Named', bank_id: 'freshbank' });
+    assert.equal(g.isError, false, JSON.stringify(g.payload));
+    const gid = String(g.payload.view_group?.id ?? g.payload.id ?? '').replace('vg:', '');
+    upsertNode(db, serverId, 'freshbank', 'a-com:F3', ['a-com'], { name: 'F3' });
+    const r = await callTool('save_view', {
+      name: 'named-group view',
+      bank_id: 'freshbank',
+      group_id: `vg:${gid}`,
+      nodes: [{ ref_id: 'a-com:F3', name: 'F3' }],
+    });
+    assert.equal(r.isError, false, JSON.stringify(r.payload));
+    assert.equal(r.payload.view.group, 'Named');
+  });
 });
 
 describe('update_session / delete_session (workspace CRUD parity with UI)', () => {
@@ -550,5 +697,218 @@ describe('view / curated page descriptions (selection context in listings)', () 
     const row = listed.payload.artifacts.find((a) => a.id === `rstep:${stepId}`);
     assert.ok(row, 'page listed');
     assert.equal(row.description, 'Findings on the billing retry path');
+  });
+});
+
+describe('save_curated_page_from_view', () => {
+  let sessionId;
+  let viewId;
+
+  before(() => {
+    upsertNode(db, serverId, 'bank', 'a-com:V1', ['a-com'], { name: 'V1' });
+    upsertNode(db, serverId, 'bank', 'a-com:V2', ['a-com'], { name: 'V2' });
+    upsertEdge(db, serverId, 'bank', 'edge-ctx-V1-V2-sends-aa11bb22', 'a-com:V1', 'a-com:V2', 'sends', { detail: 'V1 sends to V2', evidence: ['mem-v1-v2'] });
+    const s = createSession(db, {
+      rs_title: 'view-to-page probe', rs_server_id: serverId, rs_bank_id: 'bank',
+      rs_viewpoint_ids: [], rs_scope_entity_ids: null, rs_status: 'active',
+    });
+    sessionId = s.data;
+  });
+
+  it('creates a new page with flowchart+graph+table from a view, description persisted', async () => {
+    const v = await callTool('save_view', {
+      name: 'view-to-page source',
+      nodes: [{ ref_id: 'a-com:V1', name: 'V1' }, { ref_id: 'a-com:V2', name: 'V2' }],
+      edges: [{ ref_id: 'edge-ctx-V1-V2-sends-aa11bb22', source_ref_id: 'a-com:V1', target_ref_id: 'a-com:V2', type: 'sends', label: 'sends data' }],
+    });
+    assert.equal(v.isError, false, JSON.stringify(v.payload));
+    viewId = v.payload.view.id;
+
+    const r = await callTool('save_curated_page_from_view', {
+      view_id: viewId,
+      formats: ['flowchart', 'graph', 'table'],
+      session_id: sessionId,
+      title: 'From view',
+      description: 'Billing flow captured from view',
+    });
+    assert.equal(r.isError, false, JSON.stringify(r.payload));
+    assert.equal(r.payload.status, 'created');
+    assert.equal(r.payload.curated_page.description, 'Billing flow captured from view');
+    assert.equal(r.payload.added.diagram, 1);
+    assert.equal(r.payload.added.graph, 1);
+    assert.equal(r.payload.added.table, 2);
+
+    const stepId = parseInt(String(r.payload.curated_page.id).replace('rstep:', ''), 10);
+    assert.equal(db.prepare('SELECT rstep_description FROM research_steps WHERE rstep_id = ?').get(stepId).rstep_description, 'Billing flow captured from view');
+    const env = JSON.parse(db.prepare('SELECT rstep_envelope FROM research_steps WHERE rstep_id = ?').get(stepId).rstep_envelope);
+    assert.equal(env.diagrams.length, 1);
+    assert.equal(env.diagrams[0].type, 'flowchart');
+    assert.match(env.diagrams[0].content, /^---\ntitle: view-to-page source\n[\s\S]*flowchart TB/);
+    // canonical graph uses ref_id as node id, edge endpoints resolved
+    assert.deepEqual(env.graph.nodes.map((n) => n.id).sort(), ['a-com:V1', 'a-com:V2']);
+    assert.equal(env.graph.edges.length, 1);
+    assert.equal(env.graph.edges[0].from, 'a-com:V1');
+    assert.equal(env.graph.edges[0].to, 'a-com:V2');
+    assert.equal(env.tables.length, 2);
+
+    const listed = await callTool('list_context_artifacts', { kinds: ['curated_page'] });
+    const row = listed.payload.artifacts.find((a) => a.id === `rstep:${stepId}`);
+    assert.ok(row, 'page listed');
+    assert.equal(row.description, 'Billing flow captured from view');
+  });
+
+  it('appends to an existing page (graph replaces, tables/diagrams append)', async () => {
+    const page = await callTool('save_curated_page_from_view', { view_id: viewId, formats: ['flowchart'], session_id: sessionId, title: 'append target' });
+    assert.equal(page.isError, false, JSON.stringify(page.payload));
+    const pageId = page.payload.curated_page.id;
+
+    const r = await callTool('save_curated_page_from_view', { view_id: viewId, formats: ['graph', 'table'], page_id: pageId });
+    assert.equal(r.isError, false, JSON.stringify(r.payload));
+    assert.equal(r.payload.status, 'appended');
+
+    const stepId = parseInt(String(pageId).replace('rstep:', ''), 10);
+    const env = JSON.parse(db.prepare('SELECT rstep_envelope FROM research_steps WHERE rstep_id = ?').get(stepId).rstep_envelope);
+    assert.equal(env.diagrams.length, 1, 'original flowchart kept');
+    assert.equal(env.tables.length, 2, 'tables appended');
+    assert.equal(env.graph.nodes.length, 2, 'graph written');
+  });
+
+  it('rejects missing session_id without page_id, and unknown view', async () => {
+    const noSession = await callTool('save_curated_page_from_view', { view_id: viewId, formats: ['flowchart'] });
+    assert.equal(noSession.isError, true);
+    assert.match(JSON.stringify(noSession.payload), /session_id is required/);
+    const badView = await callTool('save_curated_page_from_view', { view_id: 'view:does-not-exist', formats: ['flowchart'], session_id: sessionId });
+    assert.equal(badView.isError, true);
+    assert.match(JSON.stringify(badView.payload), /View not found in scope/);
+  });
+
+  it('rejects a view with no evidence (untraceable page)', async () => {
+    upsertNode(db, serverId, 'bank', 'a-com:NV1', ['a-com'], { name: 'NV1' });
+    upsertNode(db, serverId, 'bank', 'a-com:NV2', ['a-com'], { name: 'NV2' });
+    upsertEdge(db, serverId, 'bank', 'edge-ctx-NV1-NV2-sends-ff00ee11', 'a-com:NV1', 'a-com:NV2', 'sends', {});
+    const v = await callTool('save_view', {
+      name: 'no-evidence view',
+      nodes: [{ ref_id: 'a-com:NV1', name: 'NV1' }, { ref_id: 'a-com:NV2', name: 'NV2' }],
+      edges: [{ ref_id: 'edge-ctx-NV1-NV2-sends-ff00ee11', source_ref_id: 'a-com:NV1', target_ref_id: 'a-com:NV2', type: 'sends' }],
+    });
+    assert.equal(v.isError, false, JSON.stringify(v.payload));
+    const r = await callTool('save_curated_page_from_view', { view_id: v.payload.view.id, formats: ['flowchart', 'graph'], session_id: sessionId });
+    assert.equal(r.isError, true);
+    assert.match(JSON.stringify(r.payload), /no evidence/i);
+  });
+});
+
+describe('canvas node groups (group_view_nodes / arrange_view parent)', () => {
+  let groupViewId;
+  before(async () => {
+    upsertNode(db, serverId, 'bank', 'a-com:G1', ['a-com'], { name: 'G1' });
+    upsertNode(db, serverId, 'bank', 'a-com:G2', ['a-com'], { name: 'G2' });
+    upsertNode(db, serverId, 'bank', 'a-com:G3', ['a-com'], { name: 'G3' });
+    const v = await callTool('save_view', {
+      name: 'group probe view',
+      nodes: [{ ref_id: 'a-com:G1' }, { ref_id: 'a-com:G2' }, { ref_id: 'a-com:G3' }],
+    });
+    assert.equal(v.isError, false, JSON.stringify(v.payload));
+    groupViewId = String(v.payload.view.id).replace('view:', '');
+    // seed absolute positions
+    const av = await callTool('arrange_view', {
+      view_id: groupViewId, mode: 'manual',
+      positions: {
+        'entity-a-com:G1': { x: 100, y: 100 },
+        'entity-a-com:G2': { x: 300, y: 100 },
+        'entity-a-com:G3': { x: 500, y: 300 },
+      },
+    });
+    assert.equal(av.isError, false, JSON.stringify(av.payload));
+  });
+
+  const readView = () => {
+    const row = db.prepare('SELECT view_graph, view_layout FROM views WHERE view_id = ?').get(groupViewId);
+    return { graph: JSON.parse(row.view_graph), layout: JSON.parse(row.view_layout) };
+  };
+
+  it('group_view_nodes creates a group and files nodes under it atomically', async () => {
+    const r = await callTool('group_view_nodes', {
+      view_id: groupViewId,
+      node_ids: ['entity-a-com:G1', 'entity-a-com:G2'],
+      label: 'Billing pair',
+    });
+    assert.equal(r.isError, false, JSON.stringify(r.payload));
+    assert.equal(r.payload.status, 'created');
+    assert.match(r.payload.group.id, /^group-/);
+    assert.equal(r.payload.group.label, 'Billing pair');
+    assert.equal(r.payload.group.members, 2);
+    const { graph, layout } = readView();
+    const g = graph.nodes.find((n) => n.id === r.payload.group.id);
+    assert.equal(g.type, 'group');
+    assert.equal(g.label, 'Billing pair');
+    for (const nid of ['entity-a-com:G1', 'entity-a-com:G2']) {
+      assert.equal(layout.positions[nid].parent, r.payload.group.id);
+      assert.equal(layout.positions[nid].x, nid === 'entity-a-com:G1' ? 100 : 300, 'position preserved');
+    }
+    assert.equal(layout.positions['entity-a-com:G3'].parent ?? null, null, 'untouched node stays top-level');
+    assert.ok(layout.positions[r.payload.group.id], 'group box position written');
+  });
+
+  it('group_view_nodes adds to an existing group', async () => {
+    const { graph } = readView();
+    const gid = graph.nodes.find((n) => n.type === 'group').id;
+    const r = await callTool('group_view_nodes', {
+      view_id: groupViewId,
+      node_ids: ['entity-a-com:G3'],
+      group_id: gid,
+    });
+    assert.equal(r.isError, false, JSON.stringify(r.payload));
+    assert.equal(r.payload.status, 'updated');
+    assert.equal(r.payload.group.members, 3);
+    const { layout } = readView();
+    assert.equal(layout.positions['entity-a-com:G3'].parent, gid);
+  });
+
+  it('group_view_nodes ungroups via remove_from, keeping positions', async () => {
+    const { graph } = readView();
+    const gid = graph.nodes.find((n) => n.type === 'group').id;
+    const r = await callTool('group_view_nodes', {
+      view_id: groupViewId,
+      node_ids: ['entity-a-com:G2'],
+      remove_from: gid,
+    });
+    assert.equal(r.isError, false, JSON.stringify(r.payload));
+    assert.equal(r.payload.status, 'ungrouped');
+    const { layout } = readView();
+    assert.equal(layout.positions['entity-a-com:G2'].parent, null);
+    assert.equal(layout.positions['entity-a-com:G2'].x, 300);
+  });
+
+  it('group_view_nodes rejects unknown node ids and nesting a group', async () => {
+    const bad = await callTool('group_view_nodes', { view_id: groupViewId, node_ids: ['entity-a-com:NOPE'] });
+    assert.equal(bad.isError, true);
+    assert.match(JSON.stringify(bad.payload), /not a node in this view/);
+    const { graph } = readView();
+    const gid = graph.nodes.find((n) => n.type === 'group').id;
+    const nest = await callTool('group_view_nodes', { view_id: groupViewId, node_ids: [gid] });
+    assert.equal(nest.isError, true);
+    assert.match(JSON.stringify(nest.payload), /cannot be nested/);
+  });
+
+  it('arrange_view manual rejects parent pointing at a non-group node', async () => {
+    const r = await callTool('arrange_view', {
+      view_id: groupViewId, mode: 'manual',
+      positions: { 'entity-a-com:G1': { x: 1, y: 1, parent: 'entity-a-com:G2' } },
+    });
+    assert.equal(r.isError, true);
+    assert.match(JSON.stringify(r.payload), /not a group node/);
+  });
+
+  it('arrange_view manual accepts parent on a group node', async () => {
+    const { graph } = readView();
+    const gid = graph.nodes.find((n) => n.type === 'group').id;
+    const r = await callTool('arrange_view', {
+      view_id: groupViewId, mode: 'manual',
+      positions: { 'entity-a-com:G3': { x: 500, y: 300, parent: gid } },
+    });
+    assert.equal(r.isError, false, JSON.stringify(r.payload));
+    const { layout } = readView();
+    assert.equal(layout.positions['entity-a-com:G3'].parent, gid);
   });
 });

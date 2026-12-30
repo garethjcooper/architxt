@@ -96,6 +96,8 @@ const C4_ELEMENT_SET = new Set(C4_ELEMENTS);
  */
 export const ARCHIMATE_ELEMENTS = Object.freeze([
   'BusinessActor',
+  'BusinessCapability',
+  'BusinessFunction',
   'ApplicationComponent',
   'ApplicationService',
   'ApplicationInterface',
@@ -339,10 +341,46 @@ export const STANDARD_ENTITY_TYPES = Object.freeze([
     archimate_element: 'BusinessActor',
   },
   {
-    type_name: 'a-com',
-    description: 'Deployable application component, module or bounded context in the architecture.',
+    type_name: 'b-dom',
+    description: 'Business domain or bounded area of the organisation (e.g. Billing, CRM, Logistics).',
     uses_entity_id_pattern: 1,
-    id_format_prefix: 'COM',
+    id_format_prefix: 'DOM',
+    min_id_digits: 3,
+    id_separator: '-',
+    case_match: 'insensitive',
+    word_boundary_match: 'boundaries',
+    c4_element: null,
+    archimate_element: 'BusinessFunction',
+  },
+  {
+    type_name: 'b-cap',
+    description: 'Business capability — a stable ability the organisation possesses to deliver value (e.g. Payments, Customer Onboarding).',
+    uses_entity_id_pattern: 1,
+    id_format_prefix: 'CAP',
+    min_id_digits: 3,
+    id_separator: '-',
+    case_match: 'insensitive',
+    word_boundary_match: 'boundaries',
+    c4_element: null,
+    archimate_element: 'BusinessCapability',
+  },
+  {
+    type_name: 'a-sys',
+    description: 'Software system — a top-level deployable system in the architecture.',
+    uses_entity_id_pattern: 1,
+    id_format_prefix: 'SYS',
+    min_id_digits: 3,
+    id_separator: '-',
+    case_match: 'insensitive',
+    word_boundary_match: 'boundaries',
+    c4_element: 'SoftwareSystem',
+    archimate_element: 'ApplicationComponent',
+  },
+  {
+    type_name: 'a-con',
+    description: 'Deployable application container, module or bounded context within a software system.',
+    uses_entity_id_pattern: 1,
+    id_format_prefix: 'CON',
     min_id_digits: 3,
     id_separator: '-',
     case_match: 'insensitive',
@@ -420,5 +458,27 @@ export function ensureStandardEntityTypes(db) {
   if (seeded > 0) {
     logger.info(`Seeded ${seeded} standard entity type(s)`);
   }
+
+  // Post-seed wiring for declarative type relations (idempotent via INSERT OR
+  // IGNORE on the unique (from,to,edge) triple). Seeded relations:
+  //   a-sys -[contains]-> a-con   (a system contains containers)
+  //   a-sys -[exposes]->  a-int   (a system exposes interfaces)
+  try {
+    const rel = db.prepare(`
+      INSERT OR IGNORE INTO entity_type_relations
+        (etr_from_type_id, etr_to_type_id, etr_edge_type_id, etr_cardinality, etr_required)
+      SELECT
+        f.et_id, t.et_id, e.edt_id, 'many', 1
+      FROM entity_types f
+      JOIN entity_types t ON t.et_type_name = ?
+      JOIN edge_types  e ON e.edt_type_name = ?
+      WHERE f.et_type_name = ?
+    `);
+    rel.run('a-con', 'contains', 'a-sys');
+    rel.run('a-int', 'exposes', 'a-sys');
+  } catch (err) {
+    logger.warn({ err }, 'Failed to wire entity_type_relations seed rows');
+  }
+
   return seeded;
 }

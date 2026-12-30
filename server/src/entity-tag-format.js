@@ -15,6 +15,18 @@
  */
 
 /**
+ * Canonical entity-tag regex source.
+ *
+ * Inner matched text may contain balanced square-bracket pairs (route path
+ * params like /[bankId]/), so `(.*?)` alone is wrong: it stops at the first
+ * `]]` and mangles routes whose param bracket sits next to the close. The
+ * inner group here allows any run of chars that are either non-bracket, or a
+ * balanced [...] pair, while still disallowing bare parens (reserved for the
+ * optional id group) and a bare `]` that would close early.
+ */
+export const ENTITY_TAG_REGEX_SOURCE = '\\[\\[((?:[^()\\[\\]]|\\[[^()\\[\\]]*\\])*?)\\s*(?:\\(([^)]*)\\))?\\]\\](?!\\])';
+
+/**
  * @typedef {Object} TagMatchData
  * @property {string} matchedText
  * @property {string} [entityName]
@@ -45,7 +57,7 @@ const FORMATS = {
   'v1-dual': {
     key: 'v1-dual',
     displayName: 'Dual Field (name + id)',
-    regex: /\[\[(.*?)\s*(?:\(([^)]*)\))?\]\]/g,
+    regex: new RegExp(ENTITY_TAG_REGEX_SOURCE, 'g'),
 
     parse(match) {
       const matchedText = match[1].trim();
@@ -78,7 +90,7 @@ const FORMATS = {
   'v2-single': {
     key: 'v2-single',
     displayName: 'Single Field (id only)',
-    regex: /\[\[(.*?)\s*(?:\(([^)]*)\))?\]\]/g,
+    regex: new RegExp(ENTITY_TAG_REGEX_SOURCE, 'g'),
 
     parse(match) {
       const matchedText = match[1].trim();
@@ -118,7 +130,7 @@ const FORMATS = {
   'v3-single-entity': {
     key: 'v3-single-entity',
     displayName: 'Single Field with Type Prefix (type:id)',
-    regex: /\[\[(.*?)\s*(?:\(([^)]*)\))?\]\]/g,
+    regex: new RegExp(ENTITY_TAG_REGEX_SOURCE, 'g'),
 
     parse(match) {
       const matchedText = match[1].trim();

@@ -82,7 +82,7 @@ function remoteModel(extId, overrides = {}) {
       refresh_after_consolidation: true,
       exclude_mental_models: true,
       exclude_mental_model_ids: [],
-      tags_match: 'any',
+      tags_match: 'any_strict',
       budget: 'mid',
       fact_types: ['observation'],
       response_schema: UNIFIED_RESPONSE_SCHEMA,

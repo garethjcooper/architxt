@@ -1,5 +1,6 @@
 import { stmt } from '../cache.js';
 import { createLogger } from '../utils/logger.js';
+import { ENTITY_TAG_REGEX_SOURCE } from '../entity-tag-format.js';
 import { composeFragments, loadFragment } from './fragment-loader.js';
 import { parseSectionDirectives } from './section-directives.js';
 import { buildEdgeVocabularyFragment } from './edge-vocabulary.js';
@@ -521,7 +522,7 @@ function buildFocusFromDirectives(topic) {
     },
   };
 }
-const ENTITY_TAG_RE = /\[\[(.*?)\s*(?:\(([^)]*)\))?\]\]/g;
+const ENTITY_TAG_RE = new RegExp(ENTITY_TAG_REGEX_SOURCE, 'g');
 const PARENTHETICAL_ID_RE = /\s*\([^)]*\)/g;
 
 /**

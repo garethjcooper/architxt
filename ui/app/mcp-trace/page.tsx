@@ -3,10 +3,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { formatDistanceToNow } from 'date-fns';
 import { PageShell } from '@/app/components/page-shell';
-import { mcpTraceApi, type MonitoringMcpCall } from '@/lib/api/client';
+import { mcpTraceApi, changesApi, type MonitoringMcpCall, type MonitoringChange } from '@/lib/api/client';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Switch } from '@/components/ui/switch';
-import { Loader2, RefreshCw, Trash2, ChevronRight, ChevronDown } from 'lucide-react';
+import { Loader2, RefreshCw, Trash2, ChevronRight, ChevronDown, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 const REFRESH_MS = 10000;
@@ -24,6 +24,150 @@ function fmtTs(ts: string): string {
   const p = (n: number, w = 2) => String(n).padStart(w, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
 }
+
+/** Compact op pill colouring for the change log. */
+const OP_CLASS: Record<string, string> = {
+  insert: 'text-status-success',
+  update: 'text-accent-secondary-fg',
+  delete: 'text-status-error',
+  undo: 'text-foreground-faint',
+};
+
+/** Ordered union of keys across before/after for a stable diff layout. */
+function diffKeys(before: Record<string, unknown> | null, after: Record<string, unknown> | null): string[] {
+  const keys = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
+  return [...keys].sort();
+}
+
+function fmtVal(v: unknown): string {
+  if (v === null || v === undefined) return 'null';
+  if (typeof v === 'string') return v.length > 120 ? `${v.slice(0, 120)}…` : v;
+  return JSON.stringify(v);
+}
+
+/** Before→after field diff for one change row. Null renders when no images exist (e.g. undo rows). */
+function ChangeDiff({ change }: { change: MonitoringChange }) {
+  if (!change.before && !change.after) {
+    return <p className="text-[11px] text-foreground-faint">No before/after payload (undo row).</p>;
+  }
+  const keys = diffKeys(change.before, change.after);
+  return (
+    <table className="w-full text-[11px] font-mono">
+      <thead>
+        <tr className="border-b border-border-default text-foreground-faint uppercase text-[9px]">
+          <th className="text-left py-0.5 pr-2">field</th>
+          <th className="text-left py-0.5 pr-2">before</th>
+          <th className="text-left py-0.5">after</th>
+        </tr>
+      </thead>
+      <tbody>
+        {keys.map((k) => {
+          const b = change.before?.[k];
+          const a = change.after?.[k];
+          const changed = JSON.stringify(b ?? null) !== JSON.stringify(a ?? null);
+          return (
+            <tr key={k} className={changed ? 'bg-accent-secondary-bg/40' : ''}>
+              <td className="py-0.5 pr-2 text-foreground-subtle align-top">{k}</td>
+              <td className={`py-0.5 pr-2 align-top break-all ${changed ? 'text-status-error' : 'text-foreground-faint'}`}>
+                {change.before ? fmtVal(b) : <span className="italic">—</span>}
+              </td>
+              <td className={`py-0.5 align-top break-all ${changed ? 'text-status-success' : 'text-foreground-faint'}`}>
+                {change.after ? fmtVal(a) : <span className="italic">—</span>}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function ChangeRow({ change, onUndone }: { change: MonitoringChange; onUndone: () => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const [undoConfirmOpen, setUndoConfirmOpen] = useState(false);
+  const [isUndoing, setIsUndoing] = useState(false);
+  const undone = change.undoneBy != null;
+  const undoable = change.op !== 'undo' && !undone;
+
+  const handleUndo = useCallback(async () => {
+    setIsUndoing(true);
+    try {
+      const r = await changesApi.undo(change.id);
+      toast.success(`Undone change ${r.undone} (undo row ${r.undoChangeId})`);
+      setUndoConfirmOpen(false);
+      onUndone();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Undo failed');
+    } finally {
+      setIsUndoing(false);
+    }
+  }, [change.id, onUndone]);
+
+  return (
+    <>
+    <tr className={`border-b border-border-default hover:bg-surface-hover ${undone ? 'opacity-50' : ''}`}>
+      <td className="py-1.5 pr-3 text-xs text-foreground-subtle whitespace-nowrap font-mono" title={formatDistanceToNow(new Date(change.ts), { addSuffix: true })}>
+        {fmtTs(change.ts)}
+      </td>
+      <td className="py-1.5 pr-3 text-xs font-mono">
+        <span className={`font-medium ${OP_CLASS[change.op] ?? 'text-foreground-default'}`}>{change.op}</span>
+        {undone && <span className="ml-1.5 text-[10px] text-foreground-faint" title={`undone by change ${change.undoneBy}`}>undone</span>}
+      </td>
+      <td className="py-1.5 pr-3 text-xs text-foreground-default font-mono">{change.table}</td>
+      <td className="py-1.5 pr-3 text-xs text-foreground-faint font-mono max-w-[160px] truncate" title={change.rowId}>{change.rowId}</td>
+      <td className="py-1.5 pr-3 text-xs text-foreground-subtle whitespace-nowrap">
+        {change.actor}
+        {change.actor === 'mcp' && change.actorRef && (
+          <span className="ml-1 text-[10px] text-foreground-faint" title={`mcp_tool_calls #${change.actorRef}`}>#{change.actorRef}</span>
+        )}
+      </td>
+      <td className="py-1.5 pr-3 text-xs text-foreground-faint max-w-[200px] truncate font-mono" title={change.batch ?? ''}>
+        {change.batch ?? '—'}
+      </td>
+      <td className="py-1.5 pl-1 text-right whitespace-nowrap">
+        {undoable && (
+          <button
+            onClick={() => setUndoConfirmOpen(true)}
+            disabled={isUndoing}
+            className="inline-flex items-center gap-1 rounded border border-border-default px-1.5 py-0.5 text-[10px] text-foreground-faint hover:text-foreground-default hover:bg-surface-hover transition-colors disabled:opacity-50"
+            title={`Undo change ${change.id} (restores before-state)`}
+          >
+            {isUndoing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Undo2 className="h-3 w-3" />}
+            Undo
+          </button>
+        )}
+        <button
+          onClick={() => setExpanded((v) => !v)}
+          className="ml-1 inline-flex items-center justify-center rounded p-1 text-foreground-faint hover:text-foreground-default hover:bg-surface-hover transition-colors align-middle"
+          title={expanded ? 'Hide diff' : 'Show before → after diff'}
+          aria-label={expanded ? 'Hide diff' : 'Show before → after diff'}
+        >
+          {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+        </button>
+      </td>
+    </tr>
+    {expanded && (
+      <tr className="border-b border-border-default bg-surface-panel/60">
+        <td colSpan={7} className="py-2 pr-3">
+          <div className="rounded bg-surface-card border border-border-default p-2 max-h-72 overflow-auto">
+            <ChangeDiff change={change} />
+          </div>
+        </td>
+      </tr>
+    )}
+    <ConfirmDialog
+      open={undoConfirmOpen}
+      onOpenChange={setUndoConfirmOpen}
+      title={`Undo change ${change.id}?`}
+      description={`Restores the ${change.table} row ${change.rowId} to its before-state and appends an undo row to the log. The original change stays in the log marked undone.`}
+      onConfirm={handleUndo}
+      confirmLabel={isUndoing ? 'Undoing...' : 'Undo'}
+      variant="destructive"
+    />
+    </>
+  );
+}
+
 
 function TraceRow({ call, pollCount = 1 }: { call: MonitoringMcpCall; pollCount?: number }) {
   const isError = call.mtc_is_error === 1;
@@ -97,6 +241,18 @@ export default function McpTracePage() {
   // into a single row (showing ×N); other calls always render individually.
   const [collapsePolls, setCollapsePolls] = useState(true);
   const [clientFilter, setClientFilter] = useState<string>('');
+  const [changes, setChanges] = useState<MonitoringChange[]>([]);
+  const [changesLoading, setChangesLoading] = useState(true);
+  const [changeActorFilter, setChangeActorFilter] = useState<string>('');
+
+  const fetchChanges = useCallback(async () => {
+    try {
+      const result = await changesApi.list({ limit: TRACE_WINDOW, actor: changeActorFilter || undefined });
+      setChanges([...(result.changes ?? [])].sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime()));
+    } catch { /* change log panel is best-effort */ } finally {
+      setChangesLoading(false);
+    }
+  }, [changeActorFilter]);
 
   const fetchTrace = useCallback(async () => {
     try {
@@ -128,9 +284,10 @@ export default function McpTracePage() {
 
   useEffect(() => {
     fetchTrace();
-    const interval = setInterval(fetchTrace, REFRESH_MS);
+    fetchChanges();
+    const interval = setInterval(() => { fetchTrace(); fetchChanges(); }, REFRESH_MS);
     return () => clearInterval(interval);
-  }, [fetchTrace]);
+  }, [fetchTrace, fetchChanges]);
 
   const clientOptions = [...new Set(calls.map((c) => c.mtc_client).filter((v): v is string => v != null))].sort();
   const filteredCalls = clientFilter ? calls.filter((c) => c.mtc_client === clientFilter) : calls;
@@ -256,6 +413,58 @@ export default function McpTracePage() {
         confirmLabel={isClearing ? 'Clearing...' : 'Clear trace'}
         variant="destructive"
       />
+
+      {/* Change log — row-level history behind every MCP write */}
+      <div className="rounded-md bg-surface-card border border-on-dark/[0.08] p-3 mt-4 shrink-0 flex flex-col max-h-[45vh]">
+        <div className="flex items-center justify-between mb-2 shrink-0">
+          <h2 className="text-lg font-semibold text-foreground-default">Change log</h2>
+          <div className="flex items-center gap-3">
+            <select
+              value={changeActorFilter}
+              onChange={(e) => setChangeActorFilter(e.target.value)}
+              className="rounded-lg border border-border-default bg-surface-panel px-2 py-1 text-xs text-foreground-default"
+              title="Filter by actor"
+            >
+              <option value="">all actors</option>
+              <option value="ui">ui</option>
+              <option value="mcp">mcp</option>
+              <option value="sync">sync</option>
+              <option value="system">system</option>
+            </select>
+            <button
+              onClick={fetchChanges}
+              className="flex items-center gap-1.5 rounded-lg border border-border-default px-2.5 py-1.5 text-xs text-foreground-faint hover:text-foreground-default hover:bg-surface-hover transition-colors"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${changesLoading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+            <span className="text-xs text-foreground-subtle">
+              showing {changes.length} changes{changeActorFilter ? ` · actor=${changeActorFilter}` : ''}
+            </span>
+          </div>
+        </div>
+        <div className="overflow-auto flex-1 min-h-0">
+          <table className="w-full min-w-[680px]">
+            <thead>
+              <tr className="border-b border-border-default">
+                <th className="text-left text-foreground-faint uppercase text-[10px] py-1.5 pr-3">When</th>
+                <th className="text-left text-foreground-faint uppercase text-[10px] py-1.5 pr-3">Op</th>
+                <th className="text-left text-foreground-faint uppercase text-[10px] py-1.5 pr-3">Table</th>
+                <th className="text-left text-foreground-faint uppercase text-[10px] py-1.5 pr-3">Row</th>
+                <th className="text-left text-foreground-faint uppercase text-[10px] py-1.5 pr-3">Actor</th>
+                <th className="text-left text-foreground-faint uppercase text-[10px] py-1.5 pr-3">Batch</th>
+                <th className="w-20 py-1.5" aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {changes.map((c) => <ChangeRow key={c.id} change={c} onUndone={fetchChanges} />)}
+              {changes.length === 0 && !changesLoading && (
+                <tr><td colSpan={7} className="py-4 text-center text-sm text-foreground-subtle">No changes recorded yet</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </PageShell>
   );
 }

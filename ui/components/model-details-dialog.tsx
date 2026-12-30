@@ -19,6 +19,9 @@ import { Loader2, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn, formatEntityRef } from '@/lib/utils';
 import { AqlEditor, type EntityLike as AqlEntityLike, type EdgeLike as AqlEdgeLike } from '@/components/aql-editor';
+import { taxonomyRootPill, TAXONOMY_ROOTS } from '@/lib/taxonomy-rules';
+
+const ROOT_NAMES = new Set<string>(Object.values(TAXONOMY_ROOTS));
 import { DerivedModelsPanel } from '@/components/derived-models-panel';
 
 import { ManageDerivedModelConfigDialog } from '@/components/manage-derived-model-config-dialog';
@@ -145,7 +148,7 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, avail
   const [factTypes, setFactTypes] = useState<string[]>(model.fact_types ?? ['observation']);
   const [tagsMatchMode, setTagsMatchMode] = useState<
     'all_strict' | 'any_strict' | 'all' | 'any' | 'exact'
-  >(model.tags_match_mode ?? 'all_strict');
+  >(model.tags_match_mode ?? 'any_strict');
   const [isTemplate, setIsTemplate] = useState(model.is_template ?? false);
   const isSystemTemplate = model.is_system_template;
   // Derived panel only applies to standard ('none'-scope) templates bound to
@@ -716,21 +719,67 @@ export function ModelDetailsDialog({ model, open, onOpenChange, onUpdated, avail
       {/* Read-only Metadata */}
       <div className="space-y-4 pt-2 border-t border-border-default shrink-0">
         <div className="space-y-2">
+          <Label className="text-xs uppercase text-foreground-subtle font-medium">Taxonomy</Label>
+          {(() => {
+            const tax = (model.tags || []).filter((t) => t.kind === 'taxonomy');
+            return tax.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {tax.map((t) => (
+                  <span
+                    key={t.id}
+                    title={t.name}
+                    className="px-2 py-0.5 rounded-full text-xs border"
+                    style={taxonomyRootPill(t.parent_name ?? (ROOT_NAMES.has(t.name) ? t.name : null) ?? t.name)}
+                  >
+                    {t.display_name || t.name.replace(/^ARCHITXT-/, '')}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-foreground-subtle italic">-</p>
+            );
+          })()}
+        </div>
+
+        <div className="space-y-2">
+          <Label className="text-xs uppercase text-foreground-subtle font-medium">Scopes</Label>
+          {(() => {
+            const scp = (model.tags || []).filter((t) => t.kind === 'scope');
+            return scp.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {scp.map((t) => (
+                  <span
+                    key={t.id}
+                    title={t.name}
+                    className="px-2 py-0.5 rounded-full text-xs border"
+                    style={taxonomyRootPill('ARCHITXT-SCOPE')}
+                  >
+                    {t.display_name || t.name.replace(/^ARCHITXT-SCOPE-/, '')}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-foreground-subtle italic">-</p>
+            );
+          })()}
+        </div>
+
+        <div className="space-y-2">
           <Label className="text-xs uppercase text-foreground-subtle font-medium">Tags</Label>
-          {model.tags?.length ? (
-            <div className="flex flex-wrap gap-1.5">
-              {model.tags.map((t) => (
-                <span
-                  key={t.id}
-                  className="px-2.5 py-1 rounded-full bg-badge-caution-bg text-badge-caution-fg text-xs border border-badge-caution-bd"
-                >
-                  {t.name}
-                </span>
-              ))}
-            </div>
-          ) : (
-            <p className="text-sm text-foreground-subtle italic">-</p>
-          )}
+          {(() => {
+            const plain = (model.tags || []).filter((t) => t.kind !== 'taxonomy' && t.kind !== 'scope');
+            return plain.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {plain.map((t) => (
+                  <span key={t.id} title={t.name} className="px-2.5 py-1 rounded-full bg-badge-caution-bg text-badge-caution-fg text-xs border border-badge-caution-bd">
+                    {t.display_name || t.name}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-foreground-subtle italic">-</p>
+            );
+          })()}
         </div>
 
         <div className="space-y-2">

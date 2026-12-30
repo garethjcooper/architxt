@@ -2,6 +2,9 @@
 
 import { MessageSquare, Loader2 } from 'lucide-react';
 import type { ResearchSession } from '@/lib/api/client';
+import type { ChangeGlowKind } from '@/lib/use-change-glow';
+import { changeGlowClass } from '@/lib/use-change-glow';
+import { cn } from '@/lib/utils';
 
 function formatSessionDate(iso: string | null | undefined): string {
   if (!iso) return '';
@@ -20,6 +23,10 @@ export interface SessionSelectorProps {
   activeSessionId?: number | null;
   loading?: boolean;
   disabled?: boolean;
+  /** Glow class for the whole selector when the session list changed externally. */
+  glowSelectorClassName?: string;
+  /** Per-session glow kind, from the change-glow diff over the sessions list. */
+  glowOf?: (sessionId: number) => ChangeGlowKind | undefined;
   onSelect: (sessionId: number) => void;
 }
 
@@ -28,6 +35,8 @@ export function SessionSelector({
   activeSessionId,
   loading = false,
   disabled = false,
+  glowSelectorClassName,
+  glowOf,
   onSelect,
 }: SessionSelectorProps) {
   return (
@@ -40,14 +49,25 @@ export function SessionSelector({
           if (value) onSelect(Number(value));
         }}
         disabled={disabled || loading || sessions.length === 0}
-        className="h-8 rounded-md border border-border-default bg-surface-card px-2.5 text-sm text-foreground-muted focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none disabled:opacity-50 min-w-[10rem]"
+        className={cn(
+          'h-8 rounded-md border border-border-default bg-surface-card px-2.5 text-sm text-foreground-muted focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none disabled:opacity-50 min-w-[10rem]',
+          glowSelectorClassName
+        )}
       >
         <option value="">{loading ? 'Loading...' : sessions.length === 0 ? 'No sessions' : 'Select session...'}</option>
-        {sessions.map((session, idx) => (
-          <option key={session.id ?? `session-${idx}`} value={session.id}>
+        {sessions.map((session, idx) => {
+          const glow = glowOf?.(session.id);
+          return (
+          <option
+            key={session.id ?? `session-${idx}`}
+            value={session.id}
+            className={glow ? changeGlowClass(glow) : undefined}
+            style={glow ? { fontWeight: 600 } : undefined}
+          >
             {formatSessionDate(session.created_at)}{session.title ? ` - ${session.title}` : ` - Session ${session.id}`}
           </option>
-        ))}
+          );
+        })}
       </select>
     </div>
   );

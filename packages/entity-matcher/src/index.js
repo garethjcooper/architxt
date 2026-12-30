@@ -112,7 +112,15 @@ function isValidTag(content, start, end) {
   const innerEnd = end - 2;
   if (innerStart >= innerEnd) return false;
   const inner = content.slice(innerStart, innerEnd);
-  if (inner.includes('[') || inner.includes(']')) return false;
+  // Route path params use balanced [bracket] pairs (e.g. /api/[bankId]/x);
+  // allow them, but reject unbalanced brackets (parens are fine — the id
+  // group lives inside). Also reject newlines, JSON-like blobs, overlong.
+  let depth = 0;
+  for (const ch of inner) {
+    if (ch === '[') depth++;
+    else if (ch === ']') { depth--; if (depth < 0) return false; }
+  }
+  if (depth !== 0) return false;
   if (inner.includes('\n') || inner.includes('\r')) return false;
 
   // Treat JSON-like/code blobs as malformed tags that should be repaired.
@@ -274,6 +282,9 @@ export function scanForEntityMatches(format, entities, content) {
   eligibility.sort((a, b) => b.text.length - a.text.length);
 
   const matchedRanges = new Set();
+  // Same-span matches from a DIFFERENT entity with the SAME text are kept
+  // (not treated as covered) so cross-scope ambiguity can be detected.
+  const matchedByText = new Map(); // text -> array of entity ids already matched at overlapping ranges
   const matches = [];
 
   for (const { text, entity } of eligibility) {
@@ -281,8 +292,18 @@ export function scanForEntityMatches(format, entities, content) {
     const caseRule = entity.case_match || entity.type_case_match || 'insensitive';
     const flags = caseRule === 'sensitive' ? 'g' : 'gi';
     const boundaryRule = entity.word_boundary_match || entity.type_word_boundary_match || 'boundaries';
-    const boundaryPrefix = boundaryRule === 'no-boundaries' ? '' : '\\b';
-    const boundarySuffix = boundaryRule === 'no-boundaries' ? '' : '\\b';
+    // \b only works when the pattern starts/ends with a word char. For patterns
+    // that start or end with a non-word char (e.g. "/api/v1/health"), use a
+    // lookaround that asserts the same thing without the word-char requirement:
+    // a word boundary exists iff a word char abuts a non-word char (or edge).
+    const startsWord = /\w/.test(text[0] ?? '');
+    const endsWord = /\w/.test(text[text.length - 1] ?? '');
+    const boundaryPrefix = boundaryRule === 'no-boundaries'
+      ? ''
+      : startsWord ? '\\b' : '(?<![\\w])';
+    const boundarySuffix = boundaryRule === 'no-boundaries'
+      ? ''
+      : endsWord ? '\\b' : '(?![\\w])';
     const re = new RegExp(`${boundaryPrefix}${escaped}${boundarySuffix}`, flags);
 
     let match;
@@ -295,6 +316,10 @@ export function scanForEntityMatches(format, entities, content) {
       let covered = false;
       for (let i = start; i < end; i++) {
         if (matchedRanges.has(i)) {
+          // Same text matched by a different entity at this span: keep it
+          // so ambiguous (cross-scope) matches survive; otherwise skip.
+          const others = matchedByText.get(text) || [];
+          if (others.some((id) => id !== entity.id)) continue;
           covered = true;
           break;
         }
@@ -302,6 +327,8 @@ export function scanForEntityMatches(format, entities, content) {
       if (covered) continue;
 
       for (let i = start; i < end; i++) matchedRanges.add(i);
+      if (!matchedByText.has(text)) matchedByText.set(text, []);
+      matchedByText.get(text).push(entity.id);
 
       matches.push({
         dbId: entity.id,

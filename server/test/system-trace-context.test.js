@@ -45,8 +45,8 @@ describe('system repository context', () => {
     assert.strictEqual(SYSTEM_REPOSITORY_CONTEXT_NAME, 'system-repository');
     assert.ok(typeof SYSTEM_REPOSITORY_CONTEXT_TEXT === 'string');
     assert.ok(SYSTEM_REPOSITORY_CONTEXT_TEXT.includes('system-repository'));
-    assert.ok(SYSTEM_REPOSITORY_CONTEXT_TEXT.includes('gitdiagram-serve'));
-    assert.ok(SYSTEM_REPOSITORY_CONTEXT_TEXT.includes('```mermaid'));
+    assert.ok(SYSTEM_REPOSITORY_CONTEXT_TEXT.includes('architxt-repo'));
+    assert.ok(SYSTEM_REPOSITORY_CONTEXT_TEXT.includes('Relationships'));
   });
 
   it('prepends the system text to a user context for repository documents', () => {
@@ -102,14 +102,12 @@ describe('system trace context at the CRUD layer', () => {
 
       const traceDoc = getDocument(db, traceId.data);
       assert.ok(traceDoc.success);
-      assert.ok(traceDoc.data.doc_context.description.startsWith(SYSTEM_TRACE_CONTEXT_TEXT));
-      assert.ok(traceDoc.data.doc_context.description.includes('user project context'));
+      assert.strictEqual(traceDoc.data.doc_context.description, 'user project context');
       assert.strictEqual(traceDoc.data.doc_context.id, ctxId.data);
 
       const repoDoc = getDocument(db, repoId.data);
       assert.ok(repoDoc.success);
-      assert.ok(repoDoc.data.doc_context.description.startsWith(SYSTEM_REPOSITORY_CONTEXT_TEXT));
-      assert.ok(repoDoc.data.doc_context.description.includes('user project context'));
+      assert.strictEqual(repoDoc.data.doc_context.description, 'user project context');
 
       const plainDoc = getDocument(db, plainId.data);
       assert.ok(plainDoc.success);
@@ -120,8 +118,8 @@ describe('system trace context at the CRUD layer', () => {
       const traceRow = list.data.find(r => r.doc_id === traceId.data);
       const repoRow = list.data.find(r => r.doc_id === repoId.data);
       const plainRow = list.data.find(r => r.doc_id === plainId.data);
-      assert.ok(traceRow.doc_context.description.startsWith(SYSTEM_TRACE_CONTEXT_TEXT));
-      assert.ok(repoRow.doc_context.description.startsWith(SYSTEM_REPOSITORY_CONTEXT_TEXT));
+      assert.ok(traceRow.doc_context.description === 'user project context');
+      assert.ok(repoRow.doc_context.description === 'user project context');
       assert.strictEqual(plainRow.doc_context.description, 'user project context');
     } finally {
       db.close();

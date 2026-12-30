@@ -39,7 +39,7 @@ export async function loadFormatRegistry(): Promise<FormatRegistry> {
       active: {
         key: 'v3-single-entity',
         displayName: 'Single Field with Type Prefix (type:id)',
-        regexSource: '\\[\\[(.*?)\\s*(?:\\(([^)]*)\\))?\\]\\]',
+        regexSource: '\\[\\[((?:[^()\\[\\]]|\\[[^()\\[\\]]*\\])*?)\\s*(?:\\(([^)]*)\\))?\\]\\](?!\\])',
         regexFlags: 'g',
         presentInIndicator: '[[',
       },
@@ -56,7 +56,7 @@ export function getCachedFormat(): FormatRegistry {
     active: {
       key: 'v3-single-entity',
       displayName: 'Single Field with Type Prefix (type:id)',
-      regexSource: '\\[\\[(.*?)\\s*(?:\\(([^)]*)\\))?\\]\\]',
+      regexSource: '\\[\\[((?:[^()\\[\\]]|\\[[^()\\[\\]]*\\])*?)\\s*(?:\\(([^)]*)\\))?\\]\\](?!\\])',
       regexFlags: 'g',
       presentInIndicator: '[[',
     },

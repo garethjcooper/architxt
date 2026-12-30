@@ -2,6 +2,49 @@
 
 All notable changes to architxt are documented in this file.
 
+## [0.5.7] - 2026-12-30
+
+### Added
+
+- **Taxonomy & scope meta layer on tags** (feat/v057): the `tags` table gains `tag_display_name`, `tag_description`, `tag_kind`, `tag_parent_id`, and `tag_source_type` (no CHECK on kind). Seeded taxonomy: base types `ARCHITXT-MODEL` / `ARCHITXT-REFERENCE` / `ARCHITXT-CHANGE` with 9 built-in children (Component Design, Repository, Trace; Domains, ADRs, Business Capabilities; Requirements, MSD/SAD, DSD, HLD). New endpoints: `GET /tags/taxonomy`, `POST /tags/taxonomy/:parentId/children`, `GET+POST /tags/scopes`. `ARCHITXT-` / `ARCHITXT-SCOPE-` prefixes are reserved and enforced at the route level. The Tags page gains **Taxonomy** and **Scopes** tabs.
+- **Documents page: Taxonomy + Scope columns** replace the Document Type column; the **Scope** bulk action is enabled only for CHANGE selections and requires at least one scope to remain. The upload modal has dedicated taxonomy/scope/plain-tag columns; the document type dropdown is gone — the source type is derived from the selected taxonomy child's `tag_source_type` (Component Design=document, Repo=repository, Trace=trace).
+- **Server-side taxonomy guards** (feat/v057): documents may carry only one taxonomy root (MODEL/REFERENCE/CHANGE) and children from that root only — enforced on batch and single write paths (`400 TAXONOMY_CONFLICT`). Mental models carry taxonomy **children only** — root tags are rejected on all model tag write paths (batch and single add/remove), and a boot-time repair prunes any existing root tags from `mental_model_tags`. Taxonomy parent is locked at creation (`PUT /tags/:id` rejects `parent_id`).
+- **System scopes removed**: `ARCHITXT-SCOPE-GLOBAL` / `ARCHITXT-SCOPE-DEFAULT` and the per-root `SCOPE-MODEL/REFERENCE/CHANGE` system tags are gone — scopes are user-defined, CHANGE-only tags. Legacy documents are backfilled with their taxonomy root + child at boot.
+- Model details dialog and view-document dialog split Taxonomy / Scopes / Tags into separate sections; the models page shows Taxonomy and Scope columns split from plain Tags.
+- **Entity refactoring** (feat/v057): UI dialog with preview/remove/replace/identity actions plus a typed impact table (doc/model/relation rows, Entities column, All/Docs/Models/Relations filter chips, per-document apply report) and a result panel with per-entity tag counts. MCP tools: `entity_refactor_preview/remove/replace` and `entity_tag_scan` for validating refactors. v3 bare-id tags match qualified source ids; replace harvests source names/aliases into target aliases; balanced `[route-param]` brackets are allowed inside `[[...]]` tags.
+- **Change log + MCP change feedback**: append-only `change_log` at the CRUD layer with a read API and ALS actor context; undo via `undoChange` / `POST /changes/:id/undo` and `undo_change` / `list_changes` MCP tools; mcp-trace change-log panel with before/after diff + undo. Global MCP monitor with a top-bar activity pill (5-minute window, 3s poll) and colour-coded **change-glow** (added=green, updated=orange, removed=red) on views, entities, documents, contexts, and workspace session/page selectors — `externalOnly` mode so own UI saves never glow, toasts labelled added/updated/removed via the change_log join.
+- **MCP manage surface**: contexts CRUD + `set_document_context` + `save_entities` batch; `entity_candidates` LLM-proposed discovery tool (type catalog, type_relations, concrete parent/root options, alias_of suggestions); `save_curated_page_from_view`; manage-surface CRUD for entity/edge types; optional bearer auth (`ARCHITXT_API_KEY`) with `mtc_session` correlation. The 2,470-line `server.js` was split into per-domain tool modules; `list_documents` rows are translated via `toApiDocument` (no `doc_*` leaks over MCP).
+- **Views**: cmd/ctrl+s save shortcut, manual Save button in the tab row, dirty dot on tabs with discard-confirm on close; edge merge mode persisted in the view layout; mount-time dirty-marks suppressed (viewport echo, hydration auto-layout, no-op onChange); four-sided per-node handle fans with closest-handle snap, parallel edges spread across the fan, group bounding boxes persisted and group collapse supported.
+- **Entities**: instance-level `entity_relations` join table and type-level `entity_type_relations` table (replacing the `et_related_*` / `ent_related_entity_id` columns); parent-scoped entity name uniqueness and resolution (`related_entity_id` resolves by id, name, or alias); relations editor in the entity-type details modal; MCP relation tools (`list/save/delete/get_entity_relations`, type-relation manage tools); detection modal glows panes by change op, auto-reloads on external MCP entity changes, gains a Refresh button, and supports per-occurrence selection of ambiguous matches.
+- **Documents**: user/system context split — API returns the raw user context row, the system half stays in `system_context`; dedicated System Context column in the datalist plus view modal; multi-repository upload; external-id cells truncate with tooltip. **architxt-repo replaces gitdiagram-serve** (compose pinned to `#v0.2.3`) with a blocks-first surface rendered per document and an optional per-document `universeDepth` override; repo provenance (remoteUri, head, commitDate, authors) forwarded from the analyze response.
+- **Workspace reflect**: tag filter with match mode (per-bank persisted), match-mode dropdown in reflect options, and change-glow on the session selector, page tabs, and Pages dropdown for external MCP writes.
+
+### Changed
+
+- **Default `tags_match_mode` is now `any_strict`** for new mental models and seed templates (was `all_strict`). No data migration — existing rows keep their stored mode. DDL defaults, create/push/pull fallbacks, OpenAPI doc, and UI defaults all updated.
+- **Contextual model specs inherit template tags**: derived node/edge instances carry the template's tag names when pushed to Hindsight and compared in `/hindsight/diff` (previously deployed tagless).
+- Scope-builder dialog: full transitive tree cascade for taxonomy pills (picking any tag forces all ancestors on; removing any tag forces descendants off).
+- Standard taxonomy root colors for pills everywhere (scope purple, change/reference/model palette, extensible), translucent see-through pills; scope offering relaxed — scopes available whenever at least one CHANGE pill is on.
+- `ARCHITXT-DOC` replaced by `ARCHITXT-COMPONENT-DESIGN` as the generic document tag.
+- **Datalist UI compaction**: header show-all/compact toggles removed (pill modes pinned per column in code); count-pill mode for multi-pill columns (`N tags`, `-` for zero) and tick mode for single-pill columns; rounded-full pills on document/tag tabs, square `rounded` pills on entities relations + models; pin Tag ID (`w-16`) and Name (`w-48`) across all tag tables; models Name `w-[25%]`, Taxonomy `w-48`, Template renamed **TYPE** with PLAIN/CONTEXTUAL/DERIVED pills; documents Status `w-32`, Scope/Metadata/Tags `w-20`–`w-24`, Char (K) `w-18`; CREATED/UPDATED columns and ID-header bolding dropped; freeze/unfreeze panes added to Taxonomy and Scopes tabs.
+- UI `api` client split from a 2,724-line `api client.ts` into per-domain modules; MCP server split similarly.
+
+### Fixed
+
+- change-glow `externalOnly` gate was bypassed when no MCP change-log row was pending (own UI saves glowed); views controls-fold infinite loop on merge-type change (now content-compared); onConnect handle-snap regression; group node bounding box, parents-before-children invariant in node streams, and entity-palette stale-node marking on delete.
+- entity-matcher dropped same-text matches from different entities as "covered" and failed word-boundary patterns on non-word edges; ambiguous matches now live only in the Ambiguous tab and apply only the radio-chosen entity.
+- Repository extraction now maps the architxt-repo surface shape (routes/consumedHosts) into the External Surface markdown (was always empty), logs `stats.imports` as links, and sends `source_type=repository` on repo-URI uploads.
+- `randomUUID` import restored in the server request middleware; scoped-entity filter, template model tags, and tag-recreate dedup fixed in MCP manage; uncapped `maxEntries` default in the entity histogram.
+
+### Removed
+
+- gitdiagram-serve service (clean removal — architxt-repo takes over, compose build ref pinned to `#v0.2.3`).
+- `et_related_*` / `ent_related_entity_id` columns replaced by the `entity_type_relations` / `entity_relations` tables; dead `depth`/`maxBlocks` knobs dropped from the repo-document UI.
+
+### Docs
+
+- architxt-docs updated for all of the above: tags page rewritten with taxonomy/scopes, documents page Taxonomy/Scope columns and taxonomy-driven upload, mental-models any_strict default + tree-consistency guard + template tag inheritance, trace-profile pages, entity refactoring UI + `entity_refactor_*`/`entity_tag_scan` MCP tools, change log + undo + monitoring pages, MCP manage contexts/entity_candidates tools, MCP bearer auth + UI-assist page; `llms.txt` / `llms-full.txt` regenerated.
+
 ## [0.5.6] - 2026-12-12
 
 ### Added

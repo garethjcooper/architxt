@@ -43,6 +43,8 @@ export function ManageModelTagsDialog({
         setLoading(true);
 
         const allTags = await tagsApi.list();
+        // Taxonomy/scope tags live in the Scope dialog — only plain tags here.
+        const plainTags = allTags.filter((t) => t.kind !== 'taxonomy' && t.kind !== 'scope');
         const modelTagMap = new Map<number, number[]>();
 
         for (const mmId of selectedModelIds) {
@@ -50,7 +52,7 @@ export function ManageModelTagsDialog({
           modelTagMap.set(mmId, modelTags.map((t) => t.id));
         }
 
-        const tagStates: TagState[] = allTags.map((tag) => {
+        const tagStates: TagState[] = plainTags.map((tag) => {
           let modelsWithTag = 0;
           for (const mmId of selectedModelIds) {
             if (modelTagMap.get(mmId)?.includes(tag.id)) {

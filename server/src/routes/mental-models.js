@@ -11,6 +11,8 @@ import {
   handleCrudResult,
   handleDeleteById,
 } from '../utils/route-helpers.js';
+import { stmt } from '../cache.js';
+import { validateTagChangeForDocument } from '../utils/taxonomy-guard.js';
 import {
   createMentalModel,
   updateMentalModel,
@@ -359,7 +361,7 @@ router.get('/:id', async (req, res) => {
  *               max_tokens: { type: integer, minimum: 1, maximum: 8192, default: 2048 }
  *               budget: { type: string, enum: ['low', 'mid', 'high'], default: 'mid' }
  *               fact_types: { type: array, items: { type: string, enum: ['world', 'experience', 'observation'] }, nullable: true }
- *               tags_match_mode: { type: string, enum: ['all_strict', 'any_strict', 'all', 'any', 'exact'], default: 'all_strict' }
+ *               tags_match_mode: { type: string, enum: ['all_strict', 'any_strict', 'all', 'any', 'exact'], default: 'any_strict' }
  *               dimension: { type: string, nullable: true }
  *               returns: { type: string, enum: ['json', 'narrative'], default: 'narrative' }
  *               concatenation: { type: string, enum: ['merge', 'compile'], default: 'compile' }
@@ -963,6 +965,20 @@ router.post('/:id/tags/add', async (req, res) => {
   if (!bodyIdCheck.valid) return;
   const tagId = bodyIdCheck.id;
 
+  // Taxonomy guard: reject taxonomy root tags (children only, as on documents).
+  const getMmTagRows = (mmId) =>
+    stmt(db, 'SELECT t.* FROM tags t JOIN mental_model_tags mmt ON t.tag_id = mmt.tag_id WHERE mmt.mm_id = ?').all(mmId);
+  const violation = validateTagChangeForDocument(db, (d, sql) => stmt(d, sql), getMmTagRows, mmId, [tagId], [], 'model');
+  if (violation.error) {
+    sendResponse({
+      res, status: 400,
+      error: `Mental model ${mmId}: ${violation.error}`,
+      code: 'TAXONOMY_CONFLICT',
+      logger, method: 'POST', path, duration: Date.now() - start,
+    });
+    return;
+  }
+
   const result = await addMentalModelTag(db, mmId, tagId);
 
   handleCrudResult({
@@ -1013,6 +1029,20 @@ router.post('/:id/tags/remove', async (req, res) => {
   const bodyIdCheck = validateBodyId({ req, res, field: 'id', logger, path, start });
   if (!bodyIdCheck.valid) return;
   const tagId = bodyIdCheck.id;
+
+  // Keep the tag set consistent after removal (e.g. no orphaned scope children).
+  const getMmTagRows = (mmId) =>
+    stmt(db, 'SELECT t.* FROM tags t JOIN mental_model_tags mmt ON t.tag_id = mmt.tag_id WHERE mmt.mm_id = ?').all(mmId);
+  const violation = validateTagChangeForDocument(db, (d, sql) => stmt(d, sql), getMmTagRows, mmId, [], [tagId], 'model');
+  if (violation.error) {
+    sendResponse({
+      res, status: 400,
+      error: `Mental model ${mmId}: ${violation.error}`,
+      code: 'TAXONOMY_CONFLICT',
+      logger, method: 'POST', path, duration: Date.now() - start,
+    });
+    return;
+  }
 
   const result = await removeMentalModelTag(db, mmId, tagId);
 
@@ -1366,6 +1396,25 @@ router.post('/batch/updatetags', async (req, res) => {
       logger, method: 'POST', path, duration,
     });
     return;
+  }
+
+  // Taxonomy guard: mental models carry taxonomy CHILDREN only — root tags
+  // (MODEL/REFERENCE/CHANGE) are rejected, matching the document rule. Scope
+  // tags must not be orphans.
+  const getMmTagRows = (mmId) =>
+    stmt(db, 'SELECT t.* FROM tags t JOIN mental_model_tags mmt ON t.tag_id = mmt.tag_id WHERE mmt.mm_id = ?').all(mmId);
+  for (const mmId of mmIds) {
+    const violation = validateTagChangeForDocument(db, (d, sql) => stmt(d, sql), getMmTagRows, mmId, tagsToAdd, tagsToRemove, 'model');
+    if (violation.error) {
+      const duration = Date.now() - start;
+      sendResponse({
+        res, status: 400,
+        error: `Mental model ${mmId}: ${violation.error}`,
+        code: 'TAXONOMY_CONFLICT',
+        logger, method: 'POST', path, duration,
+      });
+      return;
+    }
   }
 
   const result = await batchUpdateMentalModelTags(db, mmIds, tagsToAdd, tagsToRemove);

@@ -13,7 +13,7 @@ import { toast } from 'sonner';
 interface Context {
   id: number;
   description: string;
-  generated_by: 'user' | 'import';
+  generated_by: 'user' | 'import' | 'system';
   usage_count?: number;
   created_at: string;
   updated_at: string;
@@ -43,7 +43,8 @@ export function ViewContextDialog({
 
   if (!context) return null;
 
-  const hasChanges = description !== (context.description || '');
+  const isSystem = context.generated_by === 'system';
+  const hasChanges = !isSystem && description !== (context.description || '');
 
   const handleSave = async () => {
     setIsSaving(true);
@@ -82,15 +83,21 @@ export function ViewContextDialog({
             {/* Description */}
             <div className="space-y-2">
               <Label htmlFor="description" className="text-xs uppercase text-foreground-subtle font-medium">
-                Description
+                Description {isSystem && <span className="normal-case text-foreground-faint">(read-only — system context)</span>}
               </Label>
-              <Input
-                id="description"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Enter description"
-                className="!rounded-lg !border !border-border-strong !bg-transparent !text-foreground-default !placeholder:text-foreground-subtle focus:!border-focus-ring focus:!ring-2 focus:!ring-focus-ring-subtle"
-              />
+              {isSystem ? (
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border-strong bg-surface-inset p-3 text-xs text-foreground-default">
+                  {description}
+                </pre>
+              ) : (
+                <Input
+                  id="description"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Enter description"
+                  className="!rounded-lg !border !border-border-strong !bg-transparent !text-foreground-default !placeholder:text-foreground-subtle focus:!border-focus-ring focus:!ring-2 focus:!ring-focus-ring-subtle"
+                />
+              )}
             </div>
           </div>
 
@@ -147,7 +154,7 @@ export function ViewContextDialog({
             </Button>
             <Button
               onClick={handleSave}
-              disabled={!hasChanges || isSaving}
+              disabled={!hasChanges || isSaving || isSystem}
               className="bg-accent-primary-solid hover:bg-accent-primary-solid-hover text-foreground-default disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
             >
               {isSaving && <Loader2 className="h-4 w-4 animate-spin" />}

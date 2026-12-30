@@ -100,25 +100,86 @@ export const getOrCreateTagByName = (db, tagName, generatedBy) => dbExec(() => {
  * metadata system-preset pattern.
  * @param {Object} db - Database connection
  * @param {number} id - Tag ID (INTEGER primary key)
- * @param {Object} data - Fields to update (tag_name only)
+ * @param {Object} data - Fields to update (tag_name plus optional tag_display_name / tag_description)
  * @returns {Promise<{success: true, data: boolean}|{success: false, error: string, code: string}>}
  */
 export const updateTag = (db, id, data) => dbExec(() => {
-  // Only tag_name is updatable
   const tagName = data.tag_name;
 
   requireString('tag_name', tagName);
 
   const existing = stmt(db, `SELECT tag_generated_by FROM ${TABLE} WHERE ${PK} = ?`).get(id);
-  if (existing && existing.tag_generated_by === 'system') {
+  if (!existing) return null;
+  if (existing.tag_generated_by === 'system') {
     const err = new Error('System tags cannot be updated');
     err.code = 'FORBIDDEN';
     throw err;
   }
 
-  const sql = `UPDATE ${TABLE} SET tag_name = ?, tag_updated_at = CURRENT_TIMESTAMP WHERE ${PK} = ?`;
-  const result = stmt(db, sql).run(tagName, id);
+  const hasDisplay = Object.prototype.hasOwnProperty.call(data, 'tag_display_name');
+  const hasDesc = Object.prototype.hasOwnProperty.call(data, 'tag_description');
+  const hasSourceType = Object.prototype.hasOwnProperty.call(data, 'tag_source_type');
+  let sql = `UPDATE ${TABLE} SET tag_name = ?, tag_updated_at = CURRENT_TIMESTAMP`;
+  const params = [tagName];
+  if (hasDisplay) { sql += `, tag_display_name = ?`; params.push(data.tag_display_name ?? null); }
+  if (hasDesc) { sql += `, tag_description = ?`; params.push(data.tag_description ?? null); }
+  if (hasSourceType) { sql += `, tag_source_type = ?`; params.push(data.tag_source_type ?? null); }
+  sql += ` WHERE ${PK} = ?`;
+  params.push(id);
+  const result = stmt(db, sql).run(...params);
 
   // Return null if no row was updated (not found), true otherwise
   return result.changes > 0 ? true : null;
 }, 'tags.update');
+
+/* ---------------------------------------------------------------------------
+ * Taxonomy & scope meta layer
+ * ------------------------------------------------------------------------- */
+
+export const listTaxonomy = (db) => dbExec(() => {
+  const rows = stmt(db, `
+    SELECT t.*, p.tag_name AS parent_name
+    FROM ${TABLE} t LEFT JOIN ${TABLE} p ON p.${PK} = t.tag_parent_id
+    WHERE t.tag_kind = 'taxonomy'
+    ORDER BY (t.tag_parent_id IS NULL) DESC, t.tag_parent_id, t.tag_name
+  `).all();
+  const bases = rows.filter((r) => r.tag_parent_id == null);
+  const children = rows.filter((r) => r.tag_parent_id != null);
+  return bases.map((b) => ({
+    ...b,
+    children: children.filter((c) => c.tag_parent_id === b.tag_id),
+  }));
+}, 'tags.listTaxonomy');
+
+export const listScopes = (db) => dbExec(() => {
+  return stmt(db, `SELECT * FROM ${TABLE} WHERE tag_kind = 'scope' ORDER BY tag_name`).all();
+}, 'tags.listScopes');
+
+/**
+ * Create a user-defined taxonomy child under a base type.
+ * Base types must be existing system taxonomy rows with no parent.
+ */
+export const createTaxonomyChild = (db, parentId, data) => dbExec(() => {
+  const parent = stmt(db, `SELECT tag_id, tag_kind, tag_parent_id, tag_generated_by FROM ${TABLE} WHERE ${PK} = ?`).get(parentId);
+  if (!parent || parent.tag_kind !== 'taxonomy' || parent.tag_parent_id != null) {
+    const err = new Error('Parent must be a taxonomy base type');
+    err.code = 'BAD_REQUEST';
+    throw err;
+  }
+  const result = stmt(db, `
+    INSERT INTO ${TABLE} (tag_name, tag_generated_by, tag_display_name, tag_description, tag_kind, tag_parent_id, tag_source_type)
+    VALUES (?, 'user', ?, ?, 'taxonomy', ?, ?)
+  `).run(data.tag_name, data.tag_display_name ?? null, data.tag_description ?? null, parentId, data.tag_source_type ?? null);
+  return result.lastInsertRowid;
+}, 'tags.createTaxonomyChild');
+
+/**
+ * Create a user-defined scope.
+ */
+export const createScope = (db, data) => dbExec(() => {
+  const result = stmt(db, `
+    INSERT INTO ${TABLE} (tag_name, tag_generated_by, tag_display_name, tag_description, tag_kind, tag_parent_id)
+    VALUES (?, 'user', ?, ?, 'scope', NULL)
+  `).run(data.tag_name, data.tag_display_name ?? null, data.tag_description ?? null);
+  return result.lastInsertRowid;
+}, 'tags.createScope');

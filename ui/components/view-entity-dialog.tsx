@@ -7,8 +7,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Loader2, X } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
-import { entitiesApi, entityTypesApi } from '@/lib/api/client';
-import type { Entity, EntityType } from '@/lib/types';
+import { entitiesApi, typeRelationsApi, entityRelationsApi } from '@/lib/api/client';
+import type { Entity, EntityType, EntityTypeRelation, EntityRelation } from '@/lib/types';
 import { toast } from 'sonner';
 import { CaseMatchToggle } from './case-match-toggle';
 import { checkEntityIdConformity, formatEntityIdPattern } from '@/lib/entity-id-pattern';
@@ -18,11 +18,12 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   entity: Entity | null;
   entityTypes: EntityType[];
+  entities?: Entity[];
   onEntityUpdated?: () => void;
 }
 
 
-export function ViewEntityDialog({ open, onOpenChange, entity, entityTypes, onEntityUpdated }: Props) {
+export function ViewEntityDialog({ open, onOpenChange, entity, entityTypes, entities = [], onEntityUpdated }: Props) {
   const [isSaving, setIsSaving] = useState(false);
 
   const [typeId, setTypeId] = useState<number | ''>('');
@@ -33,6 +34,47 @@ export function ViewEntityDialog({ open, onOpenChange, entity, entityTypes, onEn
   const [newAlias, setNewAlias] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wordBoundaries, setWordBoundaries] = useState(true);
+  const [relatedEntityId, setRelatedEntityId] = useState<number | ''>('');
+  const [typeRelations, setTypeRelations] = useState<EntityTypeRelation[]>([]);
+  const [incomingRels, setIncomingRels] = useState<EntityRelation[]>([]);
+
+  const selectedType = useMemo(
+    () => entityTypes.find((t) => t.id === Number(typeId)) || null,
+    [typeId, entityTypes]
+  );
+
+  const requiredIncoming = useMemo(() => {
+    if (!selectedType) return [] as EntityTypeRelation[];
+    return typeRelations.filter((r) => r.to_type_id === selectedType.id && r.required);
+  }, [selectedType, typeRelations]);
+
+  const parentCandidates = useMemo(() => {
+    if (requiredIncoming.length === 0) return [] as Entity[];
+    const fromTypeIds = new Set(requiredIncoming.map((r) => r.from_type_id));
+    return entities
+      .filter((e) => fromTypeIds.has(e.type_id))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.entity_id.localeCompare(b.entity_id));
+  }, [requiredIncoming, entities]);
+
+  useEffect(() => {
+    if (open) {
+      typeRelationsApi.list().then(setTypeRelations).catch(() => {});
+      if (entity) {
+        entityRelationsApi.forEntity(entity.id)
+          .then((res) => {
+            setIncomingRels(res.incoming);
+            const parent = res.incoming.find((r) => requiredIncomingIsRequired(r, typeRelations, entity.type_id));
+            setRelatedEntityId(parent?.from_ent_id ?? '');
+          })
+          .catch(() => {});
+      }
+    }
+  }, [open, entity]);
+
+  function requiredIncomingIsRequired(r: EntityRelation, rels: EntityTypeRelation[], toTypeId: number): boolean {
+    const edgeName = r.edge_type_name;
+    return rels.some((tr) => tr.to_type_id === toTypeId && tr.required && tr.edge_type_id === r.edge_type_id && edgeName !== null);
+  }
 
   useEffect(() => {
     if (entity) {
@@ -47,35 +89,14 @@ export function ViewEntityDialog({ open, onOpenChange, entity, entityTypes, onEn
     }
   }, [entity, open]);
 
-  const selectedType = entityTypes.find((t) => t.id === Number(typeId)) || null;
-
   const entityIdConformity = useMemo(() => {
     if (!selectedType) return null;
     return checkEntityIdConformity(entityId, selectedType);
   }, [entityId, selectedType]);
 
-  const [nextEntityId, setNextEntityId] = useState<string | null>(null);
-  const [nextIdLoading, setNextIdLoading] = useState(false);
-
-  useEffect(() => {
-    if (!selectedType || !selectedType.uses_entity_id_pattern || !entity) {
-      setNextEntityId(null);
-      return;
-    }
-    let cancelled = false;
-    setNextIdLoading(true);
-    entityTypesApi.getNextEntityId(selectedType.id, entity.entity_id)
-      .then((res) => {
-        if (!cancelled) setNextEntityId(res.next_entity_id);
-      })
-      .catch(() => {
-        if (!cancelled) setNextEntityId(null);
-      })
-      .finally(() => {
-        if (!cancelled) setNextIdLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [selectedType, entity]);
+  // Type change is rejected server-side for entities linked by a relation; the
+  // picker stays enabled but the server guard protects integrity.
+  const linkedByRelation = incomingRels.length > 0;
 
   const hasChanges = useMemo(() => {
     if (!entity) return false;
@@ -86,9 +107,10 @@ export function ViewEntityDialog({ open, onOpenChange, entity, entityTypes, onEn
       description !== (entity.description || '') ||
       JSON.stringify(aliases) !== JSON.stringify(entity.aliases) ||
       caseSensitive !== (entity.case_match === 'sensitive') ||
-      wordBoundaries !== (entity.word_boundary_match === 'boundaries')
+      wordBoundaries !== (entity.word_boundary_match === 'boundaries') ||
+      (relatedEntityId === '' ? null : Number(relatedEntityId)) !== (incomingRels.find((r) => requiredIncoming.some((tr) => tr.edge_type_id === r.edge_type_id))?.from_ent_id ?? null)
     );
-  }, [entity, name, entityId, typeId, description, aliases, caseSensitive, wordBoundaries]);
+  }, [entity, name, entityId, typeId, description, aliases, caseSensitive, wordBoundaries, relatedEntityId, incomingRels, requiredIncoming]);
 
   if (!entity) return null;
 
@@ -109,6 +131,10 @@ export function ViewEntityDialog({ open, onOpenChange, entity, entityTypes, onEn
       toast.error('Type, Entity ID, and Name are required');
       return;
     }
+    if (requiredIncoming.length > 0 && relatedEntityId === '') {
+      toast.error('A parent entity is required for this type');
+      return;
+    }
     setIsSaving(true);
     try {
       const updates: Record<string, any> = {};
@@ -122,6 +148,11 @@ export function ViewEntityDialog({ open, onOpenChange, entity, entityTypes, onEn
       }
       if (wordBoundaries !== (entity.word_boundary_match === 'boundaries')) {
         updates.word_boundary_match = wordBoundaries ? 'boundaries' : 'no-boundaries';
+      }
+      const currentParent = incomingRels.find((r) => requiredIncoming.some((tr) => tr.edge_type_id === r.edge_type_id))?.from_ent_id ?? null;
+      if ((relatedEntityId === '' ? null : Number(relatedEntityId)) !== (currentParent ?? null)) {
+        updates.related_entity_id = relatedEntityId === '' ? null : Number(relatedEntityId);
+        updates.related_edge_type_id = requiredIncoming[0]?.edge_type_id ?? null;
       }
 
       if (Object.keys(updates).length > 0) {
@@ -175,7 +206,9 @@ export function ViewEntityDialog({ open, onOpenChange, entity, entityTypes, onEn
                   value={entityId}
                   onChange={(e) => setEntityId(e.target.value)}
                   placeholder="SYS-001"
-                  className="!rounded-lg !border !border-border-strong !bg-transparent !text-foreground-default !placeholder:text-foreground-subtle focus:!border-focus-ring focus:!ring-2 focus:!ring-focus-ring-subtle"
+                  disabled
+                  title="Entity ID is immutable after creation"
+                  className="!rounded-lg !border !border-border-strong !bg-transparent !text-foreground-default !placeholder:text-foreground-subtle focus:!border-focus-ring focus:!ring-2 focus:!ring-focus-ring-subtle disabled:opacity-60 disabled:cursor-not-allowed"
                   
                 />
                 {selectedType?.uses_entity_id_pattern && entityIdConformity && (
@@ -190,15 +223,9 @@ export function ViewEntityDialog({ open, onOpenChange, entity, entityTypes, onEn
                     >
                       {formatEntityIdPattern(selectedType)}
                     </span>
-                    {nextEntityId && (
-                      <button
-                        type="button"
-                        onClick={() => setEntityId(nextEntityId)}
-                        className="inline-flex items-center px-3 py-1 rounded-full text-[10px] font-mono font-medium border bg-badge-success-bg text-badge-success-fg border-badge-success-bd hover:bg-badge-success-bg-hover"
-                      >
-                        Next ID: {nextEntityId}
-                      </button>
-                    )}
+                    {/* Next-ID badge intentionally omitted here: entity_id is
+                        immutable after creation, so suggesting a new ID in the
+                        edit dialog would be a dead action (server rejects it). */}
                   </div>
                 )}
               </div>
@@ -210,7 +237,9 @@ export function ViewEntityDialog({ open, onOpenChange, entity, entityTypes, onEn
                   id="ent-type"
                   value={typeId}
                   onChange={(e) => setTypeId(Number(e.target.value) || '')}
-                  className="w-full h-8 rounded-md border border-border-default bg-surface-card px-2.5 text-sm text-foreground-muted focus:border-accent-primary-bd focus:ring-2 focus:ring-focus-ring-subtle outline-none"
+                  disabled={linkedByRelation}
+                  title={linkedByRelation ? 'Cannot change type of an entity linked by a relation' : undefined}
+                  className="w-full h-8 rounded-md border border-border-default bg-surface-card px-2.5 text-sm text-foreground-muted focus:border-accent-primary-bd focus:ring-2 focus:ring-focus-ring-subtle outline-none disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {entityTypes.map((t) => (
                     <option key={t.id} value={t.id}>{t.type_name}</option>
@@ -218,6 +247,26 @@ export function ViewEntityDialog({ open, onOpenChange, entity, entityTypes, onEn
                 </select>
               </div>
             </div>
+
+            {/* Parent picker — for types with a required incoming type relation */}
+            {requiredIncoming.length > 0 && (
+              <div className="space-y-2">
+                <Label htmlFor="ent-parent" className="text-xs uppercase text-foreground-subtle font-medium">
+                  Parent ({requiredIncoming.map((r) => `${r.from_type_name ?? '?'} via ${r.edge_type_name ?? '?'}`).join(', ')})
+                </Label>
+                <select
+                  id="ent-parent"
+                  value={relatedEntityId}
+                  onChange={(e) => setRelatedEntityId(Number(e.target.value) || '')}
+                  className="w-full h-8 rounded-md border border-border-default bg-surface-card px-2.5 text-sm text-foreground-muted focus:border-accent-primary-bd focus:ring-2 focus:ring-focus-ring-subtle outline-none"
+                >
+                  <option value="">None</option>
+                  {parentCandidates.map((e) => (
+                    <option key={e.id} value={e.id}>{e.type_name}:{e.entity_id} — {e.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Description */}
             <div className="space-y-2">
@@ -293,6 +342,10 @@ export function ViewEntityDialog({ open, onOpenChange, entity, entityTypes, onEn
 
           {/* Read-only Metadata */}
           <div className="grid grid-cols-2 gap-4 pt-2 border-t border-border-default">
+            <div className="space-y-1">
+              <p className="text-xs uppercase text-foreground-subtle font-medium">Type</p>
+              <p className="text-sm text-foreground-default font-mono">{selectedType?.type_name ?? entity.type_name}</p>
+            </div>
             <div className="space-y-1">
               <p className="text-xs uppercase text-foreground-subtle font-medium">ID</p>
               <p className="text-sm text-foreground-default font-mono">{entity.id}</p>

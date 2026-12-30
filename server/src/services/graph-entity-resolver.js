@@ -158,8 +158,8 @@ export async function resolveGraphEntities(db, nodes) {
  *   code?: string,
  * }>}
  */
-export async function resolveTextEntitiesToGraphNodes(db, text) {
-  const result = await resolveEntitiesFromText(db, text);
+export async function resolveTextEntitiesToGraphNodes(db, text, options = {}) {
+  const result = await resolveEntitiesFromText(db, text, options);
   if (!result.success) {
     return { success: false, error: result.error, code: result.code };
   }
@@ -177,6 +177,8 @@ export async function resolveTextEntitiesToGraphNodes(db, text) {
       canonical_reference: buildCanonicalReference(entity.name, entity.entity_id, entity.type_name),
       matched_text: entity.matched_text,
       from_tag: entity.from_tag,
+      parent_entity_id: entity.parent_entity_id ?? null,
+      parent_name: entity.parent_name ?? null,
     };
   });
 

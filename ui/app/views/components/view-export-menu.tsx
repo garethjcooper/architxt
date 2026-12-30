@@ -49,6 +49,10 @@ export function ViewExportMenu({
     .map((n) => (n.data as { node?: ViewNode } | undefined)?.node)
     .filter((n): n is ViewNode => Boolean(n));
   const viewNodesById = new Map(viewNodes.map((n) => [n.id, n]));
+  // Live group membership from React Flow parentIds, so exports match the canvas.
+  const parentByNodeId: Record<string, string | undefined> = Object.fromEntries(
+    nodes.map((n) => [n.id, n.parentId])
+  );
   const viewEdges: MermaidEdgeInput[] = edges
     .map((e) => {
       const data = (e.data ?? {}) as Partial<ViewEdge> & {
@@ -81,6 +85,7 @@ export function ViewExportMenu({
       direction: mermaidDirection,
       title: mermaidTitle,
       showEdgeLabels: showMermaidEdgeLabels,
+      parentByNodeId,
     });
     void copyText(source, 'Mermaid flowchart');
   };
@@ -90,6 +95,7 @@ export function ViewExportMenu({
       direction: mermaidDirection,
       title: mermaidTitle,
       showEdgeLabels: showMermaidEdgeLabels,
+      parentByNodeId,
     });
     const blob = new Blob([source], { type: 'text/plain;charset=utf-8' });
     const date = new Date().toISOString().split('T')[0];

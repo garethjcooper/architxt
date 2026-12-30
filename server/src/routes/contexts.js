@@ -3,7 +3,6 @@ import { db } from '../db/connection.js';
 import { createLogger } from '../utils/logger.js';
 import { 
   handleGetById, 
-  handleDeleteById,
   validateId,
   validateRequiredString,
   validateEnum,
@@ -167,6 +166,7 @@ router.post('/', async (req, res) => {
   
   const sourceCheck = validateEnum({ req, res, field: 'generated_by', allowed: ['user', 'import'], defaultValue: 'user', logger, path, start });
   if (!sourceCheck.valid) return;
+  // 'system' is reserved for seeded system contexts and cannot be created via the API.
   
   // CRUD
   const result = await createContext(db, {
@@ -225,11 +225,17 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
   const start = Date.now();
   const path = `/contexts/${req.params.id}`;
-  
+
   // Validate ID
   const idCheck = validateId({ req, res, paramName: 'id', logger, path: '/contexts', start });
   if (!idCheck.valid) return;
-  
+
+  // System context rows are immutable (derived from doc_source_type)
+  const existingCheck = await getContext(db, idCheck.id);
+  if (existingCheck.success && existingCheck.data?.ctxt_generated_by === 'system') {
+    return res.status(403).json({ error: 'System contexts are read-only', code: 'FORBIDDEN' });
+  }
+
   // Validate field
   const descCheck = validateRequiredString({ req, res, field: 'description', logger, path, start });
   if (!descCheck.valid) return;
@@ -274,12 +280,26 @@ router.put('/:id', async (req, res) => {
  *       500:
  *         description: Server error
  */
-router.delete('/:id', handleDeleteById({
-  db,
-  crudFn: deleteContext,
-  resourceName: 'context',
-  logger,
-  basePath: '/contexts'
-}));
+router.delete('/:id', async (req, res) => {
+  const start = Date.now();
+  // System context rows are read-only — never deletable.
+  const idCheck = validateId({ req, res, paramName: 'id', logger, path: '/contexts', start });
+  if (!idCheck.valid) return;
+  const existingCheck = await getContext(db, idCheck.id);
+  if (existingCheck.success && existingCheck.data?.ctxt_generated_by === 'system') {
+    return res.status(403).json({ error: 'System contexts are read-only', code: 'FORBIDDEN' });
+  }
+  const result = await deleteContext(db, idCheck.id);
+  return handleCrudResult({
+    res,
+    result,
+    notFoundError: 'Context not found',
+    successStatus: 204,
+    logger,
+    method: 'DELETE',
+    path: `/contexts/${req.params.id}`,
+    start
+  });
+});
 
 export default router;

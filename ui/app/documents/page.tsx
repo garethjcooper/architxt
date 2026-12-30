@@ -20,6 +20,7 @@ import {
 import { UploadDialog } from '@/components/upload-dialog';
 import { ViewDocumentDialog } from '@/components/view-document-dialog';
 import { ManageTagsDialog } from '@/components/manage-tags-dialog';
+import { ScopeBuilderDialog } from '@/components/scope-builder-dialog';
 import { ManageMetadataDialog } from '@/components/manage-metadata-dialog';
 import { ManageContextDialog } from '@/components/manage-context-dialog';
 import { ManageDocumentConfigDialog } from '@/components/manage-document-config-dialog';
@@ -27,18 +28,21 @@ import { EntityHistogramDialog } from '@/components/entity-histogram-dialog';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { BatchProgressDialog, type BatchItem, type BatchResult } from '@/components/batch-progress-dialog';
 import { DeleteDocumentsFromBankDialog } from '@/components/delete-documents-from-bank-dialog';
+import { taxonomyRootPill, TAXONOMY_ROOTS } from '@/lib/taxonomy-rules';
+
+const ROOT_NAMES = new Set<string>(Object.values(TAXONOMY_ROOTS));
 import { HindsightIcon } from '@/components/icons/hindsight-icon';
-import { FileText, AlertCircle, Plus, Trash2, Play, RefreshCw, Tag, FolderOpen, Search, X, ScanSearch, TableIcon, Settings2, BarChart3 } from 'lucide-react';
-import { ArchitxtIcon } from '@/components/icons/architxt-icon';
+import { FileText, AlertCircle, Plus, Trash2, Play, RefreshCw, Tag, Globe, FolderOpen, Search, X, ScanSearch, TableIcon, Settings2, BarChart3 } from 'lucide-react';
 import { toast } from 'sonner';
 import { PageShell } from '@/app/components/page-shell';
-import { BadgeExpandIcon } from '@/components/icons/badge-expand-icon';
-import { BadgeCompactIcon } from '@/components/icons/badge-compact-icon';
 import { MetadataIcon } from '@/components/icons/metadata-icon';
+import { MultiPillCell, SinglePillCell, useMultiPillMode, useSinglePillMode } from '@/components/multi-pill-cell';
 import { Button } from '@/components/ui/button';
 import { createLogger } from '@/lib/logger';
 import { formatErrorSummary } from '@/lib/error-format';
-import { getStatusBadge, familyClass } from '@/lib/status-badge';
+import { getStatusBadge } from '@/lib/status-badge';
+import { useChangeGlow, changeGlowClass, type ChangeGlowEvent } from '@/lib/use-change-glow';
+import { subscribeChanges } from '@/lib/use-change-monitor';
 
 const logger = createLogger('DocumentsPage');
 
@@ -76,6 +80,7 @@ function DocumentsPageContent() {
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [viewDialogOpen, setViewDialogOpen] = useState(false);
   const [manageTagsDialogOpen, setManageTagsDialogOpen] = useState(false);
+  const [manageScopesDialogOpen, setManageScopesDialogOpen] = useState(false);
   const [manageMetadataDialogOpen, setManageMetadataDialogOpen] = useState(false);
   const [manageContextDialogOpen, setManageContextDialogOpen] = useState(false);
   const [manageConfigDialogOpen, setManageConfigDialogOpen] = useState(false);
@@ -91,8 +96,13 @@ function DocumentsPageContent() {
   const [batchOperation, setBatchOperation] = useState<(item: BatchItem) => Promise<void>>(() => async () => {});
   const searchParams = useSearchParams();
   const [freeze, setFreeze] = useState(false);
-  const [compactBadges, setCompactBadges] = useState(false);
-  const [showAllBadges, setShowAllBadges] = useState(false);
+  const tagPills = useMultiPillMode('count');
+  const metadataPills = useMultiPillMode('count');
+  const scopePills = useMultiPillMode('count');
+  const overridePills = useMultiPillMode('count');
+  const contextPill = useSinglePillMode('set');
+  const systemContextPill = useSinglePillMode('set');
+  const entitiesPill = useSinglePillMode('set');
   const [search, setSearch] = useState('');
 
   // Client-side filtering + search (must be before useMultiSelect)
@@ -154,7 +164,7 @@ function DocumentsPageContent() {
     const loadContexts = async () => {
       try {
         const data = await contextsApi.list();
-        setContexts(Array.isArray(data) ? data : []);
+        setContexts(Array.isArray(data) ? data.filter((c) => c.generated_by !== 'system') : []);
       } catch (err) {
         logger.error('Failed to load contexts', err);
       }
@@ -166,6 +176,36 @@ function DocumentsPageContent() {
   useEffect(() => {
     fetchDocuments();
   }, [manageFilter]);
+
+  // Change glow on document rows + toasts on external (MCP) document changes.
+  const docGlow = useChangeGlow(
+    documents.map((d) => ({ id: String(d.id), updated_at: d.updated_at, label: d.ext_id || d.filename || undefined })),
+    {
+      externalOnly: true,
+      onEvents: (events: ChangeGlowEvent[]) => {
+        for (const e of events) {
+          const name = e.label ? `“${e.label}”` : 'document';
+          if (e.type === 'added') toast.success(`Document ${name} added`);
+          else if (e.type === 'removed') toast.warning(`Document removed (${e.id})`);
+          else toast.info(`Document ${name} updated`);
+        }
+      },
+    }
+  );
+
+  // Refetch (silently) when an external (MCP) change-log row touches
+  // documents, so the glow diff above picks it up.
+  useEffect(() => {
+    return subscribeChanges((e) => {
+      if (e.type !== 'new') return;
+      const relevant = e.changes.some((c) => c.actor === 'mcp' && c.table === 'documents');
+      if (relevant && !loading) {
+        documentsApi.list(manageFilter === 'uploaded' ? { status: 'uploaded' } : undefined)
+          .then((data) => setDocuments(Array.isArray(data) ? data : []))
+          .catch(() => {});
+      }
+    });
+  }, [manageFilter, loading]);
 
   const fetchDocuments = async () => {
     setLoading(true);
@@ -237,7 +277,7 @@ function DocumentsPageContent() {
   };
 
   const badgeText = (text: string) => {
-    if (compactBadges || text.length <= 30) return text;
+    if (text.length <= 30) return text;
     return text.slice(0, 30) + '...';
   };
 
@@ -267,6 +307,15 @@ function DocumentsPageContent() {
   const isAllSelected = filteredDocuments.length > 0 && selected.size === filteredDocuments.length;
 
   const selectedDocuments = useMemo(() => documents.filter((d) => selected.has(d.id)), [documents, selected]);
+
+  // Scopes are only valid on CHANGE documents — the Scope action is enabled
+  // only when every selected document is a CHANGE item (taxonomy parent ARCHITXT-CHANGE).
+  const scopeActionEnabled = useMemo(() => {
+    if (selectedDocuments.length === 0) return false;
+    return selectedDocuments.every((d) =>
+      (d.tags || []).some((t) => t.kind === 'taxonomy' && (t.parent_name === 'ARCHITXT-CHANGE' || t.name === 'ARCHITXT-CHANGE'))
+    );
+  }, [selectedDocuments]);
 
   // Dynamic Extract button state — based on selected document statuses
   // Count uploaded (new) and extracted (reprocess) among selected docs
@@ -353,6 +402,7 @@ function DocumentsPageContent() {
                 )}
               </div>
               <Button onClick={() => setManageTagsDialogOpen(true)} disabled={selected.size === 0} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-accent-secondary-bd text-accent-secondary-fg hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><Tag className="h-3.5 w-3.5" />Tags</Button>
+              <Button onClick={() => setManageScopesDialogOpen(true)} disabled={!scopeActionEnabled} title={scopeActionEnabled ? 'Manage scopes' : 'Scopes apply to CHANGE documents only'} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-accent-secondary-bd text-accent-secondary-fg hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><Globe className="h-3.5 w-3.5" />Scopes</Button>
               <Button onClick={() => setManageMetadataDialogOpen(true)} disabled={selected.size === 0} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-accent-secondary-bd text-accent-secondary-fg hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><MetadataIcon className="h-3.5 w-3.5" />Metadata</Button>
               <Button onClick={() => setManageContextDialogOpen(true)} disabled={selected.size === 0} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-accent-secondary-bd text-accent-secondary-fg hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><FolderOpen className="h-3.5 w-3.5" />Context</Button>
               <Button onClick={() => setManageConfigDialogOpen(true)} disabled={selected.size === 0} className="inline-flex items-center gap-1.5 h-8 px-3 rounded text-sm font-medium bg-surface-card border border-border-strong text-foreground-muted hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"><Settings2 className="h-3.5 w-3.5" />Config</Button>
@@ -381,20 +431,6 @@ function DocumentsPageContent() {
                 </div>
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => setShowAllBadges(!showAllBadges)}
-                  title={showAllBadges ? 'Limit to 3 badges' : 'Show all badges'}
-                  className={["inline-flex items-center justify-center h-6 rounded-md transition-colors px-1", showAllBadges ? "bg-accent-secondary-bg text-accent-secondary-fg border border-accent-secondary-bd" : "text-foreground-subtle hover:text-foreground-faint border border-transparent"].join(" ")}
-                >
-                  <BadgeExpandIcon className="h-5 w-5" />
-                </button>
-                <button
-                  onClick={() => setCompactBadges(!compactBadges)}
-                  title={compactBadges ? 'Expand badges' : 'Compact badges'}
-                  className={["inline-flex items-center justify-center h-6 rounded-md transition-colors px-1", compactBadges ? "bg-accent-secondary-bg text-accent-secondary-fg border border-accent-secondary-bd" : "text-foreground-subtle hover:text-foreground-faint border border-transparent"].join(" ")}
-                >
-                  <BadgeCompactIcon className="h-5 w-5" />
-                </button>
-                <button
                   onClick={() => setFreeze(!freeze)}
                   title={!freeze ? 'Unfreeze panes' : 'Freeze panes'}
                   className={["inline-flex items-center justify-center h-6 w-6 rounded-md transition-colors", freeze ? "bg-accent-secondary-bg text-accent-secondary-fg border border-accent-secondary-bd" : "text-foreground-subtle hover:text-foreground-faint border border-transparent"].join(" ")}
@@ -416,17 +452,19 @@ function DocumentsPageContent() {
                     />
                   </TableHead>
                   <TableHead className={["w-12 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>ID</TableHead>
-                  <TableHead className={["w-[20%] text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>External ID</TableHead>
-                  <TableHead className={["w-16 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Type</TableHead>
+                  <TableHead className={["w-[26%] min-w-56 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4 whitespace-nowrap", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>External ID</TableHead>
+                  <TableHead className={["w-32 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Status</TableHead>
+                  <TableHead className={["w-44 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Taxonomy</TableHead>
+                  <TableHead className={["w-20 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Scope</TableHead>
+                  <TableHead className={["w-24 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Document Date</TableHead>
+                  <TableHead className={["w-24 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Metadata</TableHead>
+                  <TableHead className={["w-24 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Tags</TableHead>
+                  <TableHead className={["w-20 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Entities</TableHead>
+                  <TableHead className={["w-20 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Context</TableHead>
+                  <TableHead className={["w-20 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Sys Ctxt</TableHead>
+                  <TableHead className={["w-18 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Char (K)</TableHead>
                   <TableHead className={["w-28 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Trace Profile</TableHead>
-                  <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Document Date</TableHead>
-                  <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Tags</TableHead>
-                  <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Context</TableHead>
-                  <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Metadata</TableHead>
-                  <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Char (K)</TableHead>
-                  <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Entities</TableHead>
                   <TableHead className={["w-24 text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Overrides</TableHead>
-                  <TableHead className={["text-xs uppercase text-foreground-faint font-medium py-1.5 px-4", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Status</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -450,7 +488,7 @@ function DocumentsPageContent() {
                   ))
                 ) : displayDocuments.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={13} className="text-center py-8 text-foreground-faint">
+                    <TableCell colSpan={14} className="text-center py-8 text-foreground-faint">
                       <div className="flex flex-col items-center gap-2">
                         <FileText className="h-8 w-8 opacity-50" />
                         <p>No documents found.</p>
@@ -462,6 +500,8 @@ function DocumentsPageContent() {
                     <TableRow
                       key={doc.id}
                       className={`border-b border-border-subtle transition-colors ${
+                        docGlow.changedIds.has(String(doc.id)) ? changeGlowClass(docGlow.kindOf(String(doc.id)) ?? 'updated') : ''
+                      } ${
                         selected.has(doc.id) ? 'bg-accent-primary-bg' : 'hover:bg-surface-card'
                       }`}
                     >
@@ -476,101 +516,91 @@ function DocumentsPageContent() {
                       >{doc.id}</TableCell>
                       <TableCell className="py-1.5 px-4 font-mono text-xs cursor-pointer text-foreground-default font-semibold"
                         onClick={() => handleView(doc)}
-                      ><span className="truncate max-w-full inline-block">{doc.ext_id || '-'}</span></TableCell>
-                      <TableCell className="py-1.5 px-4 text-xs cursor-pointer"
+                      ><span className="truncate max-w-full inline-block" title={doc.ext_id || undefined}>{doc.ext_id || '-'}</span></TableCell>
+                      <TableCell
+                        className="py-1.5 px-4 text-xs cursor-pointer"
                         onClick={() => handleView(doc)}
                       >
                         <Badge
-                          className={`text-[10px] px-2 py-1 border inline-flex items-center gap-1 ${
-                            doc.source_type === 'trace'
-                              ? 'bg-badge-info-bg text-badge-info-fg border-badge-info-bd'
-                              : doc.source_type === 'repository'
-                                ? 'bg-badge-success-bg text-badge-success-fg border-badge-success-bd'
-                                : 'bg-badge-neutral-bg/50 text-badge-neutral-fg border-badge-neutral-bd/50'
-                          }`}
-                          title={
-                            doc.source_type === 'trace'
-                              ? 'Trace document — extracted with a trace profile'
-                              : doc.source_type === 'repository'
-                                ? 'Repository — analyzed into a Mermaid architecture diagram by gitdiagram-serve'
-                                : 'Standard document'
-                          }
+                          title={getLastExtractError(doc) || undefined}
+                          className={`${getStatusBadge(doc.status).className} text-[10px] px-2 py-0.5 border inline-flex items-center gap-1`}
                         >
-                          {doc.source_type === 'trace' ? 'Trace' : doc.source_type === 'repository' ? 'Repository' : 'Document'}
+                          {doc.status === 'processed_extract_failed' && (
+                            <AlertCircle className="h-3 w-3 shrink-0" />
+                          )}
+                          {getStatusBadge(doc.status).label}
                         </Badge>
-                      </TableCell>
-                      <TableCell className="py-1.5 px-4 text-xs cursor-pointer text-foreground-faint"
-                        onClick={() => handleView(doc)}
-                        title={doc.processing_options?.trace_profile || undefined}
-                      >
-                        {doc.source_type === 'trace'
-                          ? (doc.processing_options?.trace_profile || <span className="text-foreground-placeholder">-</span>)
-                          : <span className="text-foreground-placeholder">-</span>}
                       </TableCell>
                       <TableCell className="py-1.5 px-4 text-xs cursor-pointer"
                         onClick={() => handleView(doc)}
-                      >{formatDate(doc.timestamp) || '-'}</TableCell>
-                      <TableCell className="py-1.5 px-4 text-xs cursor-pointer whitespace-normal"
+                      >
+                        <div className="flex flex-wrap gap-1">
+                          {(() => {
+                            const tax = (doc.tags || []).filter((t) => t.kind === 'taxonomy');
+                            const rootOf = (t: (typeof tax)[number]) => t.parent_name ?? (ROOT_NAMES.has(t.name) ? t.name : null) ?? t.name;
+                            return tax.length === 0 ? (
+                              <span className="text-foreground-placeholder">-</span>
+                            ) : tax.map((t) => (
+                              <Badge
+                                key={t.id}
+                                className="text-[10px] px-2 py-0.5 rounded-full inline-flex items-center gap-1 border"
+                                style={taxonomyRootPill(rootOf(t))}
+                                title={t.name}
+                              >
+                                {t.display_name || t.name.replace(/^ARCHITXT-/, '')}
+                              </Badge>
+                            ));
+                          })()}
+                        </div>
+                      </TableCell>
+                      <TableCell className="py-1.5 px-4 text-xs cursor-pointer"
                         onClick={() => handleView(doc)}
                       >
                         <div className="flex flex-wrap gap-1">
-                          {(showAllBadges ? doc.tags : doc.tags?.slice(0, 3))?.map((t) => {
-                            const isHit = search.trim() && t.name.toLowerCase().includes(search.toLowerCase());
+                          {(() => {
+                            const sc = (doc.tags || []).filter((t) => t.kind === 'scope');
                             return (
-                              <span
+                              <MultiPillCell
+                                mode={scopePills.mode}
+                                count={sc.length}
+                                label={sc.length === 1 ? 'scope' : 'scopes'}
+                                empty={<span className="text-foreground-placeholder">-</span>}
+                                title={sc.map((t) => t.name).join('\n')}
+                                countClassName="text-[10px] px-2 py-0.5 rounded-full inline-flex items-center gap-1 border"
+                                countStyle={taxonomyRootPill('ARCHITXT-SCOPE')}
+                                renderPill={() => sc.map((t) => (
+                              <Badge
                                 key={t.id}
-                                className={`${!compactBadges ? 'inline-flex truncate max-w-[100px]' : 'inline-block whitespace-normal break-words max-w-[200px]'} px-2.5 py-1 rounded-full text-[10px] border transition-colors ${
-                                  isHit
-                                    ? 'bg-badge-caution-bg/80 text-badge-caution-fg border-badge-caution-bd ring-1 ring-badge-caution-fg/50'
-                                    : 'bg-badge-caution-bg text-badge-caution-fg border-badge-caution-bd'
-                                }`}
+                                className="text-[10px] px-2 py-0.5 rounded-full inline-flex items-center gap-1 border"
+                                style={taxonomyRootPill('ARCHITXT-SCOPE')}
                                 title={t.name}
                               >
-                                {badgeText(t.name)}
-                              </span>
+                                {t.display_name || t.name.replace(/^ARCHITXT-SCOPE-/, '')}
+                              </Badge>
+                            ))}
+                              />
                             );
-                          })}
-                          {!showAllBadges && (doc.tags?.length || 0) > 3 && (
-                            <span
-                              className={`text-[10px] px-1 rounded ${
-                                search.trim() && doc.tags!.slice(3).some((t) => t.name.toLowerCase().includes(search.toLowerCase()))
-                                  ? 'text-badge-caution-fg bg-badge-caution-bg'
-                                  : 'text-foreground-placeholder'
-                              }`}
-                            >
-                              +{doc.tags!.length - 3}
-                            </span>
-                          )}
-                          {(!doc.tags || doc.tags.length === 0) && (
-                            <span className="text-foreground-placeholder text-xs">-</span>
-                          )}
+                          })()}
                         </div>
                       </TableCell>
-                      <TableCell
-                        className="py-1.5 px-4 text-xs cursor-pointer text-foreground-faint whitespace-normal"
+                      <TableCell className="py-1.5 px-4 text-xs cursor-pointer text-foreground-faint"
                         onClick={() => handleView(doc)}
-                      >
-                        {doc.context ? (
-                          <span
-                            className={`${!compactBadges ? 'inline-flex truncate max-w-full' : 'inline-block whitespace-normal break-words max-w-[200px]'} px-2.5 py-1 rounded-full text-[10px] border transition-colors ${
-                              search.trim() && doc.context.description.toLowerCase().includes(search.toLowerCase())
-                                ? 'bg-badge-context-bg text-badge-context-fg border-badge-context-bd ring-1 ring-badge-context-fg/50'
-                                : 'bg-badge-context-bg text-badge-context-fg border-badge-context-bd'
-                            }`}
-                            title={doc.context.description}
-                          >
-                            {badgeText(doc.context.description)}
-                          </span>
-                        ) : (
-                          '-'
-                        )}
-                      </TableCell>
+                      >{formatDate(doc.timestamp) || '-'}</TableCell>
                       <TableCell
                         className="py-1.5 px-4 text-xs cursor-pointer whitespace-normal"
                         onClick={() => handleView(doc)}
                       >
                         <div className="flex flex-wrap gap-1">
-                          {(showAllBadges ? doc.metadata : doc.metadata?.slice(0, 3))?.map((m) => {
+                          <MultiPillCell
+                            mode={metadataPills.mode}
+                            count={doc.metadata?.length || 0}
+                            label="meta"
+                            empty={<span className="text-foreground-placeholder text-xs">-</span>}
+                            title={(doc.metadata || []).map((m) => (m.value !== null ? `${m.key}=${m.value}` : m.key)).join('\n')}
+                            countClassName="px-2 py-0.5 rounded-full text-[10px] border bg-badge-info-bg text-badge-info-fg border-badge-info-bd"
+                            renderPill={() => (
+                          <>
+                          {doc.metadata?.map((m) => {
                             const q = search.toLowerCase();
                             const isHit = search.trim() &&
                               (m.key.toLowerCase().includes(q) || (m.value && m.value.toLowerCase().includes(q)));
@@ -578,7 +608,7 @@ function DocumentsPageContent() {
                             return (
                               <span
                                 key={m.key}
-                                className={`${!compactBadges ? 'inline-flex truncate max-w-[120px]' : 'inline-block whitespace-normal break-words max-w-[200px]'} px-2.5 py-1 rounded-full text-[10px] border transition-colors ${
+                                className={`inline-flex truncate max-w-[120px] px-2 py-0.5 rounded-full text-[10px] border transition-colors ${
                                   isHit
                                     ? 'bg-badge-info-bg/80 text-badge-info-fg border-badge-info-bd ring-1 ring-badge-info-fg/50'
                                     : 'bg-badge-info-bg text-badge-info-fg border-badge-info-bd'
@@ -589,77 +619,159 @@ function DocumentsPageContent() {
                               </span>
                             );
                           })}
-                          {!showAllBadges && (doc.metadata?.length || 0) > 3 && (
-                            <span
-                              className={`text-[10px] px-1 rounded ${
-                                search.trim() && doc.metadata!.slice(3).some((m) => {
-                                  const q = search.toLowerCase();
-                                  return m.key.toLowerCase().includes(q) || (m.value && m.value.toLowerCase().includes(q));
-                                })
-                                  ? 'text-badge-info-fg bg-badge-info-bg'
-                                  : 'text-foreground-placeholder'
-                              }`}
-                            >
-                              +{doc.metadata!.length - 3}
-                            </span>
-                          )}
-                          {(!doc.metadata || doc.metadata.length === 0) && (
-                            <span className="text-foreground-placeholder text-xs">-</span>
-                          )}
+                          </>
+                            )}
+                          />
                         </div>
                       </TableCell>
-                      <TableCell
-                        className="py-1.5 px-4 text-xs cursor-pointer font-mono text-foreground-faint"
-                        onClick={() => handleView(doc)}
-                      >{doc.content_length_k != null ? `${doc.content_length_k}K` : '-'}</TableCell>
-                      <TableCell
-                        className="py-1.5 px-4 text-xs cursor-pointer"
-                        onClick={() => handleView(doc)}
-                      >
-                        {doc.has_entities ? (
-                          <Badge className={`${familyClass.entity} text-[10px] px-2.5 py-1 border inline-flex items-center gap-1`}>
-                            <ScanSearch className="h-3 w-3" />
-                            Detected
-                          </Badge>
-                        ) : (
-                          <span className="text-foreground-placeholder text-xs">-</span>
-                        )}
-                      </TableCell>
-                      <TableCell
-                        className="py-1.5 px-4 text-xs cursor-pointer"
+                      <TableCell className="py-1.5 px-4 text-xs cursor-pointer whitespace-normal"
                         onClick={() => handleView(doc)}
                       >
                         <div className="flex flex-wrap gap-1">
-                          {getDisabledStageBadges(doc).map((name) => (
-                            <Badge
-                              key={name}
-                              title={`${STAGE_LABELS[name]} disabled`}
-                              className="bg-badge-caution-bg text-badge-caution-fg border-badge-caution-bd text-[10px] px-2 py-1 inline-flex items-center gap-1"
-                            >
-                              <X className="h-3 w-3" />
-                              {compactBadges ? name : STAGE_LABELS[name]}
-                            </Badge>
-                          ))}
-                          {getDisabledStageBadges(doc).length === 0 && (
-                            <span className="text-foreground-placeholder text-xs">-</span>
-                          )}
+                          {(() => {
+                            // Taxonomy/scope tags are shown in their own columns — only plain tags here
+                            const plain = (doc.tags || []).filter((t) => t.kind !== 'taxonomy' && t.kind !== 'scope');
+                            const visible = plain;
+                            return (
+                              <MultiPillCell
+                                mode={tagPills.mode}
+                                count={plain.length}
+                                label={plain.length === 1 ? 'tag' : 'tags'}
+                                empty={<span className="text-foreground-placeholder text-xs">-</span>}
+                                title={plain.map((t) => t.name).join('\n')}
+                                countClassName="px-2 py-0.5 rounded-full text-[10px] border bg-badge-caution-bg text-badge-caution-fg border-badge-caution-bd"
+                                renderPill={() => (
+                              <>
+                          {visible.map((t) => {
+                            const isHit = search.trim() && t.name.toLowerCase().includes(search.toLowerCase());
+                            return (
+                              <span
+                                key={t.id}
+                                className={`inline-flex truncate max-w-[100px] px-2 py-0.5 rounded-full text-[10px] border transition-colors ${
+                                  isHit
+                                    ? 'bg-badge-caution-bg/80 text-badge-caution-fg border-badge-caution-bd ring-1 ring-badge-caution-fg/50'
+                                    : 'bg-badge-caution-bg text-badge-caution-fg border-badge-caution-bd'
+                                }`}
+                                title={t.name}
+                              >
+                                {badgeText(t.name)}
+                              </span>
+                            );
+                          })}
+                              </>
+                                )}
+                              />
+                            );
+                          })()}
                         </div>
                       </TableCell>
                       <TableCell
                         className="py-1.5 px-4 text-xs cursor-pointer"
                         onClick={() => handleView(doc)}
                       >
-                        <Badge
-                          title={getLastExtractError(doc) || undefined}
-                          className={`${getStatusBadge(doc.status).className} text-[10px] px-2.5 py-1 border inline-flex items-center gap-1`}
-                        >
-                          {doc.status === 'processed_extract_failed' ? (
-                            <AlertCircle className="h-3 w-3 shrink-0" />
-                          ) : (
-                            <ArchitxtIcon className="h-3 w-3" />
+                        <SinglePillCell
+                          mode={entitiesPill.mode}
+                          set={!!doc.has_entities}
+                          empty={<span className="text-foreground-placeholder text-xs">-</span>}
+                          setClassName="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] border bg-badge-entity-bg text-badge-entity-fg border-badge-entity-bd"
+                          renderPill={() => (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border bg-badge-entity-bg text-badge-entity-fg border-badge-entity-bd" title="Entities detected">
+                            <ScanSearch className="h-3 w-3" />
+                            Detected
+                          </span>
                           )}
-                          {getStatusBadge(doc.status).label}
-                        </Badge>
+                        />
+                      </TableCell>
+                      <TableCell
+                        className="py-1.5 px-4 text-xs cursor-pointer text-foreground-faint whitespace-normal"
+                        onClick={() => handleView(doc)}
+                      >
+                        {(() => {
+                          const set = !!doc.context;
+                          return (
+                            <SinglePillCell
+                              mode={contextPill.mode}
+                              set={set}
+                              empty={<span className="text-foreground-placeholder text-xs">-</span>}
+                              title={doc.context?.description}
+                              setClassName="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] border bg-badge-context-bg text-badge-context-fg border-badge-context-bd"
+                              renderPill={() => (
+                          <span
+                            className={`inline-flex truncate max-w-full px-2 py-0.5 rounded-full text-[10px] border transition-colors ${
+                              search.trim() && doc.context!.description.toLowerCase().includes(search.toLowerCase())
+                                ? 'bg-badge-context-bg text-badge-context-fg border-badge-context-bd ring-1 ring-badge-context-fg/50'
+                                : 'bg-badge-context-bg text-badge-context-fg border-badge-context-bd'
+                            }`}
+                            title={doc.context!.description}
+                          >
+                            {badgeText(doc.context!.description)}
+                          </span>
+                              )}
+                            />
+                          );
+                        })()}
+                      </TableCell>
+                      <TableCell
+                        className="py-1.5 px-4 text-xs cursor-pointer text-foreground-faint whitespace-normal"
+                        onClick={() => handleView(doc)}
+                      >
+                        {(() => {
+                          const set = doc.system_context_id != null && !!doc.system_context;
+                          return (
+                            <SinglePillCell
+                              mode={systemContextPill.mode}
+                              set={set}
+                              empty={<span className="text-foreground-placeholder text-xs">-</span>}
+                              title={doc.system_context?.description}
+                              setClassName="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] border bg-badge-neutral-bg text-badge-neutral-fg border-badge-neutral-bd"
+                              renderPill={() => (
+                          <span
+                            className={`inline-flex truncate max-w-full px-2 py-0.5 rounded-full text-[10px] border bg-badge-neutral-bg text-badge-neutral-fg border-badge-neutral-bd`}
+                            title={doc.system_context!.description}
+                          >
+                            {doc.system_context!.description.split('\n')[0]}
+                          </span>
+                              )}
+                            />
+                          );
+                        })()}
+                      </TableCell>
+                      <TableCell
+                        className="py-1.5 px-4 text-xs cursor-pointer text-foreground-faint"
+                        onClick={() => handleView(doc)}
+                      >{doc.content_length_k != null ? `${doc.content_length_k}K` : '-'}</TableCell>
+                      <TableCell className="py-1.5 px-4 text-xs cursor-pointer text-foreground-faint"
+                       onClick={() => handleView(doc)}
+                       title={doc.processing_options?.trace_profile || undefined}
+                      >
+                       {doc.source_type === 'trace'
+                         ? (doc.processing_options?.trace_profile || <span className="text-foreground-placeholder">-</span>)
+                         : <span className="text-foreground-placeholder">-</span>}
+                      </TableCell>
+                      <TableCell
+                       className="py-1.5 px-4 text-xs cursor-pointer"
+                       onClick={() => handleView(doc)}
+                      >
+                        <div className="flex flex-wrap gap-1">
+                          <MultiPillCell
+                            mode={overridePills.mode}
+                            count={getDisabledStageBadges(doc).length}
+                            label={getDisabledStageBadges(doc).length === 1 ? 'override' : 'overrides'}
+                            empty={<span className="text-foreground-placeholder text-xs">-</span>}
+                            title={getDisabledStageBadges(doc).map((name) => `${STAGE_LABELS[name]} disabled`).join('\n')}
+                            countClassName="bg-surface-card text-foreground-subtle border-border-default text-[10px] px-2 py-0.5 rounded inline-flex items-center justify-center gap-1 border font-medium"
+                            renderPill={() => getDisabledStageBadges(doc).map((name) => (
+                            <Badge
+                              key={name}
+                              title={`${STAGE_LABELS[name]} disabled`}
+                              className="bg-surface-card text-foreground-subtle border-border-default text-[10px] px-2 py-0.5 rounded inline-flex items-center justify-center gap-1 font-medium"
+                            >
+                              <X className="h-3 w-3" />
+                              {STAGE_LABELS[name]}
+                            </Badge>
+                          ))}
+                          />
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))
@@ -675,6 +787,22 @@ function DocumentsPageContent() {
         onClose={() => setManageTagsDialogOpen(false)}
         selectedDocIds={useMemo(() => Array.from(selected), [selected])}
         onTagsUpdated={() => {
+          clearSelection();
+          fetchDocuments();
+        }}
+      />
+
+      <ScopeBuilderDialog
+        isOpen={manageScopesDialogOpen}
+        onClose={() => setManageScopesDialogOpen(false)}
+        title="Scope"
+        taxonomyLocked
+        objects={useMemo(() => Array.from(selected).map((id) => {
+          const d = documents.find((doc) => doc.id === id);
+          return { id, tags: d?.tags };
+        }), [selected, documents])}
+        save={(id, add, remove) => documentsApi.batchUpdateTags([id], add, remove)}
+        onSaved={() => {
           clearSelection();
           fetchDocuments();
         }}

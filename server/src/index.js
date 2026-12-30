@@ -3,6 +3,7 @@ import cors from 'cors';
 import path from 'path';
 import fs from 'fs';
 import { fork } from 'child_process';
+import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
 import { config } from './config.js';
 import { createLogger } from './utils/logger.js';
@@ -16,6 +17,7 @@ import serversRoute from './routes/servers.js';
 import metadataRoute from './routes/metadata.js';
 import hindsightRoute from './routes/hindsight.js';
 import entitiesRoute from './routes/entities.js';
+import entityRefactorRoute from './routes/entity-refactor.js';
 import configRoute from './routes/config.js';
 import mentalModelsRoute from './routes/mental-models.js';
 import directivesRoute from './routes/directives.js';
@@ -25,7 +27,10 @@ import bankSettingsRoute from './routes/bank-settings.js';
 import viewsRoute from './routes/views.js';
 import viewGroupsRoute from './routes/view-groups.js';
 import mcpRoute, { mcpManageRoute } from './routes/mcp.js';
+import { authMiddleware } from './middleware/auth.js';
 import mcpTraceRoute from './routes/mcp-trace.js';
+import changesRoute from './routes/changes.js';
+import { actorContext, setActorContext } from './db/crud/with-change-history.js';
 import monitoringRoute from './routes/monitoring.js';
 import swaggerSpecs, { swaggerUi } from './swagger.js';
 
@@ -250,6 +255,25 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
+// Attribute REST writes to actor 'ui' in change_log: assign a request id and
+// run each request under that actor context (module-level fallback for
+// non-ALS paths; MCP path overrides via its own ALS context).
+app.use((req, res, next) => {
+  const reqId = randomUUID();
+  req.requestId = reqId;
+  const ctx = { actor: 'ui', actorRef: reqId };
+  // ALS is authoritative within this request's async scope; the module-level
+  // fallback covers non-async stragglers. Cleared on response finish.
+  setActorContext(ctx);
+  res.on('finish', () => setActorContext(null));
+  actorContext.run(ctx, next);
+});
+
+// Optional bearer auth (ARCHITXT_API_KEY). Off when unset (local dev).
+// /health stays open for liveness probes.
+app.use('/api/v1', authMiddleware);
+app.use('/mcp', authMiddleware);
+
 // Routes
 app.use('/api/v1/documents', documentsRoute);
 app.use('/api/v1/trace-profiles', traceProfilesRoute);
@@ -259,6 +283,7 @@ app.use('/api/v1/servers', serversRoute);
 app.use('/api/v1/metadata', metadataRoute);
 app.use('/api/v1/hindsight', hindsightRoute);
 app.use('/api/v1/entities', entitiesRoute);
+app.use('/api/v1/entities', entityRefactorRoute);
 app.use('/api/v1/config', configRoute);
 app.use('/api/v1/mentalmodels', mentalModelsRoute);
 app.use('/api/v1/directives', directivesRoute);
@@ -273,6 +298,7 @@ app.use('/api/v1/servers/:serverId/banks/:bankId/view-groups', viewGroupsRoute);
 app.use('/mcp', mcpRoute);
 app.use('/mcp/manage', mcpManageRoute);
 app.use('/api/v1/mcp', mcpTraceRoute);
+app.use('/api/v1/changes', changesRoute);
 app.use('/api/v1/monitoring', monitoringRoute);
 
 // Health check

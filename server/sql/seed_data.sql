@@ -36,7 +36,9 @@ INSERT OR IGNORE INTO edge_types (edt_type_name, edt_description, edt_c4_descrip
   ('sends',      'A sends data or an event to B.',                                   'sends data or an event to',     'flow'),
   ('reads',      'A reads data from B.',                                             'reads data from',               'access'),
   ('writes',     'A persists or writes data to B.',                                  'persists or writes data to',    'access'),
-  ('depends-on', 'A depends on B. Use only when no more specific type applies.',     'depends on',                    'association');
+  ('depends-on', 'A depends on B. Use only when no more specific type applies.',     'depends on',                    'association'),
+  ('contains',   'A contains or is composed of B as a structural part.',              'contains',                      'composition'),
+  ('exposes',    'A component exposes an interface (access point) on B.',          'exposes interface via',         'serving');
 
 -- ----------------------------------------------------------------------------
 -- Master bank settings defaults (non-bank-specific)

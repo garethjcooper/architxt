@@ -32,6 +32,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { AqlView } from '@/components/aql-view';
 import { researchApi, type ResearchSession, type ResearchStepSummary } from '@/lib/api/client';
+import { changeGlowClass, type ChangeGlowKind } from '@/lib/use-change-glow';
 import { createLogger } from '@/lib/logger';
 import { toast } from 'sonner';
 import { Panel, PanelHeader, PanelContent } from './panel-layout';
@@ -50,6 +51,8 @@ export interface SessionItemsPanelProps {
   onInspectStep?: (step: ResearchStepSummary) => void;
   onRefresh?: () => void | Promise<void>;
   onUpdateTitle?: (stepId: number, title: string | null) => void;
+  /** Per-step glow kind, from the change-glow diff over the trail. */
+  glowOf?: (stepId: number) => ChangeGlowKind | undefined;
 }
 
 function formatCreatedAt(value?: string | null): string | null {
@@ -83,6 +86,7 @@ export function SessionItemsPanel({
   onInspectStep,
   onRefresh,
   onUpdateTitle,
+  glowOf,
 }: SessionItemsPanelProps) {
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
   const [editTitleStep, setEditTitleStep] = useState<ResearchStepSummary | null>(null);
@@ -210,6 +214,8 @@ export function SessionItemsPanel({
                 <div
                   key={step.id}
                   className={`rounded border overflow-hidden transition-colors ${
+                    glowOf?.(step.id) ? changeGlowClass(glowOf(step.id)) : ''
+                  } ${
                     isActive
                       ? 'bg-accent-primary-bg border-accent-primary-bd'
                       : 'bg-surface-inset border-border-subtle hover:bg-surface-card'

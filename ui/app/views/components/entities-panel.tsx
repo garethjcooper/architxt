@@ -18,8 +18,10 @@ import {
   backendEdgeToDisplayEdge,
   isGroundedNode,
   isCandidateNode,
+  isStaleNode,
   isGroundedEdge,
   isCandidateEdge,
+  isStaleEdge,
 } from '@/lib/contextual-graph/display';
 import { contextualGraphApi } from '@/lib/api/client';
 import type { View, ViewGraph, ViewLayout, ViewNode, ViewEdge } from '@/lib/types';
@@ -121,10 +123,10 @@ function buildEntityRows(
   edges: DisplayEdge[],
   entityInfoMap: Record<string, EntityInfo> = {}
 ): EntityRow[] {
-  const groundedNodes = nodes.filter((n) => isGroundedNode(n) && !isCandidateNode(n)).sort((a, b) => a.label.localeCompare(b.label));
+  const groundedNodes = nodes.filter((n) => isGroundedNode(n) && !isCandidateNode(n) && !isStaleNode(n)).sort((a, b) => a.label.localeCompare(b.label));
   const nodeById = new Map(groundedNodes.map((n) => [n.id, n]));
   const groundedEdges = edges
-    .filter((e) => isGroundedEdge(e) && !isCandidateEdge(e))
+    .filter((e) => isGroundedEdge(e) && !isCandidateEdge(e) && !isStaleEdge(e))
     .filter((e) => nodeById.has(e.source_id) && nodeById.has(e.target_id));
   const allGroups = groupEdges(groundedEdges, nodeById);
 
@@ -271,6 +273,13 @@ function buildViewGraph(
 
   const nextNodes: ViewNode[] = [];
 
+  // Preserve non-entity nodes (groups) unconditionally — they are not
+  // represented by panel rows, and dropping them orphans their children's
+  // parent references.
+  for (const n of activeView.graph.nodes) {
+    if (n.type !== 'entity') nextNodes.push(n);
+  }
+
   // Preserve existing entity nodes that are still selected, updating metadata.
   for (const id of entityIdsOnCanvas) {
     const existing = existingNodeMap.get(id);
@@ -316,6 +325,16 @@ function buildViewGraph(
   // Only emit selected edges whose endpoint entities are still on the canvas.
   // This removes orphan edges when an entity is unselected.
   const entityIdAllowed = new Set(entityIdsOnCanvas);
+  // Group nodes are not entity rows; keep them plus any edge that touches them
+  // so they are not dropped.
+  const groupIds = new Set(
+    activeView.graph.nodes.filter((n) => n.type === 'group').map((n) => n.id)
+  );
+  for (const e of activeView.graph.edges) {
+    if (groupIds.has(e.source) || groupIds.has(e.target)) {
+      if (!nextEdges.some((kept) => kept.id === e.id)) nextEdges.push(e);
+    }
+  }
 
   for (const row of rows) {
     for (const group of row.groups) {
@@ -464,7 +483,7 @@ export function EntitiesPanel({ serverId, bankId, activeView, onChange, findTarg
       // Load catalog type_name for every grounded node so entity colours match
       // the entity list elsewhere in the app.
       setLoadingEntityInfo(true);
-      const groundedIds = nextNodes.filter((n) => isGroundedNode(n) && !isCandidateNode(n)).map((n) => n.id);
+      const groundedIds = nextNodes.filter((n) => isGroundedNode(n) && !isCandidateNode(n) && !isStaleNode(n)).map((n) => n.id);
       const merged: Record<string, EntityInfo> = {};
       const BATCH = 100;
       for (let i = 0; i < groundedIds.length; i += BATCH) {

@@ -1,0 +1,51 @@
+---
+sidebar_position: 5
+---
+
+# MCP UI Assist
+
+When an external agent edits architxt over MCP, the UI shows that activity live. This page is the single reference for those signals — the same concepts apply on every page that uses them: Views, Entities, the entity detection dialog, Workspace (sessions, session items, curated-page tabs, and the Pages dropdown), Documents, and Contexts.
+
+## Activity pill (top bar)
+
+A small pill in the top bar shows MCP activity over a rolling 5-minute window. It appears when at least one tool call has been recorded and shows the call count; hover it for details. It is the fastest way to notice that an agent is connected and working.
+
+## Toasts
+
+Each external change raises a toast in the bottom corner, labelled by what happened:
+
+| Toast | Meaning |
+|---|---|
+| **added** (success) | A row was inserted (e.g. an entity or view created over MCP) |
+| **updated** (info) | An existing row was modified |
+| **removed** (warning) | A row was deleted |
+
+Toasts name the affected item (view, entity, group) when known. They come from the `change_log` table, joined to the MCP call trace — the UI polls both every 3 seconds.
+
+## Change glow (colour code)
+
+Rows, tabs, dropdown entries, and panes briefly outline when they change externally. The colour is the standard three-state code used everywhere:
+
+| Colour | Class | Meaning |
+|---|---|---|
+| 🟢 Green | `change-glow-added` | Item was **added** by an external (MCP) change |
+| 🟠 Orange | `change-glow-updated` | Item was **updated** externally |
+| 🔴 Red | `change-glow-removed` | Item was **removed** externally (e.g. a deleted view's tab turns red) |
+
+The glow appears within ~3 seconds of the change and lasts 5 seconds. It only ever marks **external** changes — your own edits (including your own Save) never glow. An empty result list resets the baseline silently rather than glowing.
+
+## Dirty dot and discard-confirm (Views tabs)
+
+On the Views page, a tab carrying unsaved local edits shows a **dirty dot**. Closing a dirty tab asks for confirmation before discarding those edits.
+
+## MCP assist slider (Views page)
+
+The **MCP assist** slider in the Views panel header (off by default) is the manual counterpart to this feedback: while an agent edits the same view over MCP, turn it on to suspend per-change auto-save — local edits are held unsaved (dirty dot + **Save** button to persist), and the open view refreshes live every 5 seconds so MCP-side changes appear on the canvas without clobbering your edits. See [Views overview](../views/overview#mcp-assist).
+
+## Correlating UI activity with agent calls
+
+Every MCP tool call is recorded in the [MCP call trace](../monitoring#mcp-call-trace) (`mtc_tool_calls`), and every external write lands in the [change log](../monitoring#change-log) with actor `mcp` and a `#mtc_id` linking back to the trace row. Callers can also attach a **session label** per request — the `x-session-id` header or `params._meta["architxt/session"]` — which is stored as `mtc_session` and filterable via `GET /api/v1/mcp/trace?session=<label>`. This is a conversation-correlation label, not a credential; authentication is separate (see below).
+
+## Authentication
+
+Set `ARCHITXT_API_KEY` to require `Authorization: Bearer <key>` on `/api/v1/*` and `/mcp*`. When unset (the default), auth is off for local development. `/health` always stays open.

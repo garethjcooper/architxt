@@ -44,7 +44,7 @@ describe('push-mental-model buildPayload', () => {
     });
     assert.equal(payload.trigger.mode, 'full');
     assert.equal(payload.trigger.refresh_after_consolidation, false);
-    assert.equal(payload.trigger.tags_match, 'all_strict');
+    assert.equal(payload.trigger.tags_match, 'any_strict');
     assert.deepEqual(payload.trigger.response_schema, UNIFIED_RESPONSE_SCHEMA);
   });
 });

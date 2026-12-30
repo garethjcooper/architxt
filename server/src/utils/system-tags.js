@@ -3,7 +3,7 @@
  *
  * Every newly created document is stamped with one system tag matching its
  * source_type (forward-only; existing documents are not backfilled):
- *   document   -> ARCHITXT-DOC
+ *   document   -> ARCHITXT-COMPONENT-DESIGN (taxonomy child of ARCHITXT-MODEL)
  *   trace      -> ARCHITXT-TRACE
  *   repository -> ARCHITXT-REPO
  */
@@ -11,7 +11,7 @@ import { getOrCreateTagByName } from '../db/crud/tags.js';
 import { batchUpdateDocumentTags } from '../db/crud/document-tags.js';
 
 export const SYSTEM_SOURCE_TAGS = {
-  document: 'ARCHITXT-DOC',
+  document: 'ARCHITXT-COMPONENT-DESIGN',
   trace: 'ARCHITXT-TRACE',
   repository: 'ARCHITXT-REPO',
 };

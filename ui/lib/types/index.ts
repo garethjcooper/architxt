@@ -27,6 +27,8 @@ export interface Document {
   generated_by: string;
   context_id: number | null;
   context: { id: number; description: string } | null;
+  system_context_id: number | null;
+  system_context: { id: number; description: string; generated_by?: string } | null;
   processing_history: Array<{
     from: string;
     to: string;
@@ -38,7 +40,15 @@ export interface Document {
   }> | null;
   processing_progress: Record<string, unknown> | null;
   processing_options: DocumentProcessingOptions | null;
-  tags: Array<{ id: number; name: string }>;
+  tags: Array<{
+    id: number;
+    name: string;
+    kind?: string | null;
+    display_name?: string | null;
+    parent_id?: number | null;
+    parent_name?: string | null;
+    source_type?: string | null;
+  }>;
   metadata: Array<{ id: number; key: string; value: string | null }>;
   content_length_k: number | null;
   has_entities?: boolean;
@@ -56,23 +66,20 @@ export interface DocumentProcessingOptions {
   };
   /** Trace documents: name of the trace profile used for extraction. */
   trace_profile?: string | null;
-  /** Repository documents: repo URI/path sent to gitdiagram-serve. */
+  /** Repository documents: repo URI/path sent to architxt-repo. */
   repo_uri?: string | null;
-  /** Repository documents: per-document overrides for gitdiagram-serve sampling.
+  /** Repository documents: per-document overrides for architxt-repo.
    *  Blank/absent fields fall back to the service env defaults. */
-  gitdiagram?: {
-    maxSourceFiles?: number | null;
-    maxSourceChars?: number | null;
-    maxSourceFileBytes?: number | null;
-    maxFactFiles?: number | null;
-    maxFactHeadBytes?: number | null;
+  architxt_repo?: {
+    maxFiles?: number | null;
+    explain?: boolean | null;
   } | null;
 }
 
 export interface Context {
   id: number;
   description: string;
-  generated_by: 'user' | 'import';
+  generated_by: 'user' | 'import' | 'system';
   usage_count?: number;
   created_at: string;
   updated_at: string;
@@ -95,9 +102,19 @@ export interface Tag {
   id: number;
   name: string;
   generated_by: 'user' | 'import' | 'system';
+  display_name?: string | null;
+  description?: string | null;
+  kind?: string | null;
+  parent_id?: number | null;
+  parent_name?: string | null;
+  source_type?: string | null;
   usage_count?: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface TaxonomyNode extends Tag {
+  children: Tag[];
 }
 
 export interface ContextualGraphBankConfig {
@@ -182,11 +199,41 @@ export interface EntityType {
   updated_at: string;
 }
 
+export interface EntityTypeRelation {
+  id: number;
+  from_type_id: number;
+  to_type_id: number;
+  edge_type_id: number;
+  from_type_name: string | null;
+  to_type_name: string | null;
+  edge_type_name: string | null;
+  cardinality: string;
+  required: boolean;
+  created_at: string;
+}
+
+export interface EntityRelation {
+  id: number;
+  from_ent_id: number;
+  to_ent_id: number;
+  edge_type_id: number;
+  from_entity_id: string | null;
+  from_entity_name: string | null;
+  from_type_name: string | null;
+  to_entity_id: string | null;
+  to_entity_name: string | null;
+  to_type_name: string | null;
+  edge_type_name: string | null;
+  created_at: string;
+}
+
 export const C4_ELEMENTS = ['Person', 'SoftwareSystem', 'Container', 'Component'] as const;
 export type C4Element = typeof C4_ELEMENTS[number];
 
 export const ARCHIMATE_ELEMENTS = [
   'BusinessActor',
+  'BusinessCapability',
+  'BusinessFunction',
   'ApplicationComponent',
   'ApplicationService',
   'ApplicationInterface',
@@ -253,6 +300,8 @@ export interface Entity {
   type_min_id_digits: number;
   type_id_separator: 'none' | '-';
   generated_by: 'user' | 'import';
+  parent_entity_id?: string | null;
+  parent_name?: string | null;
   usage_count?: number;
   overrides?: MentalModelEntityOverrides;
   created_at: string;
@@ -353,7 +402,7 @@ export interface MentalModelEdgeEntityPair {
 
 export interface ViewNode {
   id: string;
-  type: 'entity' | 'edge';
+  type: 'entity' | 'edge' | 'group';
   label?: string;
   name?: string;
   text?: string;
@@ -392,12 +441,6 @@ export interface ViewControlsState {
     edgeMergeMode: 'full' | 'byType' | 'all';
   };
   routingTunables: {
-    edgeToEdgeSpacing: number;
-    edgeToNodeSpacing: number;
-    handleSpacing: number;
-    stubSize: number;
-    hateCrossings: boolean;
-    routeOnlyWhenBlocked: boolean;
     elkNodeNodeSpacing: number;
     elkNodeNodeBetweenLayers: number;
     elkEdgeEdgeBetweenLayers: number;

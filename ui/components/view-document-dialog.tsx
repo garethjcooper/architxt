@@ -17,6 +17,9 @@ import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { taxonomyRootPill, TAXONOMY_ROOTS } from '@/lib/taxonomy-rules';
+
+const ROOT_NAMES = new Set<string>(Object.values(TAXONOMY_ROOTS));
 import { SmartEditDialog } from './smart-edit-dialog';
 import { EntityDetectionDialog } from './entity-detection-dialog';
 import { DryRunExtractDialog } from './dry-run-extract-dialog';
@@ -107,9 +110,9 @@ export function ViewDocumentDialog({
 
   // Trace profile state (trace documents only)
   const [traceProfileName, setTraceProfileName] = useState<string | null>(null);
-  // gitdiagram-serve sampling overrides (repository documents only); '' = blank = service default
-  const [gdsOverrides, setGdsOverrides] = useState<Record<string, string>>({
-    maxSourceFiles: '', maxSourceChars: '', maxSourceFileBytes: '', maxFactFiles: '', maxFactHeadBytes: '',
+  // architxt-repo per-document overrides (repository documents only); '' = blank = service default
+  const [repoOverrides, setRepoOverrides] = useState<Record<string, string>>({
+    maxFiles: '', explain: '',
   });
   const [traceProfiles, setTraceProfiles] = useState<TraceProfile[]>([]);
   const isTraceDoc = document?.source_type === 'trace';
@@ -206,13 +209,10 @@ export function ViewDocumentDialog({
     setDenoiseLlmEnabled(globalStages['denoise-llm'] && stages['denoise-llm'] !== false);
     setVisionEnabled(globalStages.vision && stages.vision !== false);
     setTraceProfileName(opts.trace_profile ?? null);
-    const g = opts.gitdiagram || {};
-    setGdsOverrides({
-      maxSourceFiles: g.maxSourceFiles != null ? String(g.maxSourceFiles) : '',
-      maxSourceChars: g.maxSourceChars != null ? String(g.maxSourceChars) : '',
-      maxSourceFileBytes: g.maxSourceFileBytes != null ? String(g.maxSourceFileBytes) : '',
-      maxFactFiles: g.maxFactFiles != null ? String(g.maxFactFiles) : '',
-      maxFactHeadBytes: g.maxFactHeadBytes != null ? String(g.maxFactHeadBytes) : '',
+    const r = opts.architxt_repo || {};
+    setRepoOverrides({
+      maxFiles: r.maxFiles != null ? String(r.maxFiles) : '',
+      explain: r.explain != null ? String(r.explain) : '',
     });
   }, [document, open, globalStages]);
 
@@ -296,17 +296,14 @@ export function ViewDocumentDialog({
 
   if (!document) return null;
 
-  // True when any gitdiagram override field differs from the stored value (blank = unset)
-  const gdsOverridesChanged = () => {
-    const g = document.processing_options?.gitdiagram || {};
+  // True when any architxt-repo override field differs from the stored value (blank = unset)
+  const repoOverridesChanged = () => {
+    const r = document.processing_options?.architxt_repo || {};
     const stored: Record<string, string> = {
-      maxSourceFiles: g.maxSourceFiles != null ? String(g.maxSourceFiles) : '',
-      maxSourceChars: g.maxSourceChars != null ? String(g.maxSourceChars) : '',
-      maxSourceFileBytes: g.maxSourceFileBytes != null ? String(g.maxSourceFileBytes) : '',
-      maxFactFiles: g.maxFactFiles != null ? String(g.maxFactFiles) : '',
-      maxFactHeadBytes: g.maxFactHeadBytes != null ? String(g.maxFactHeadBytes) : '',
+      maxFiles: r.maxFiles != null ? String(r.maxFiles) : '',
+      explain: r.explain != null ? String(r.explain) : '',
     };
-    return JSON.stringify(stored) !== JSON.stringify(gdsOverrides);
+    return JSON.stringify(stored) !== JSON.stringify(repoOverrides);
   };
 
   const hasChanges =
@@ -318,7 +315,7 @@ export function ViewDocumentDialog({
     (!isFixedPipelineDoc && denoiseLlmEnabled !== (document.processing_options?.stages?.['denoise-llm'] !== false)) ||
     (!isFixedPipelineDoc && visionEnabled !== (document.processing_options?.stages?.vision !== false)) ||
     (isTraceDoc && traceProfileName !== (document.processing_options?.trace_profile ?? null)) ||
-    (isRepositoryDoc && gdsOverridesChanged());
+    (isRepositoryDoc && repoOverridesChanged());
 
   // Re-extraction with a different profile may invalidate existing extracted data
   const traceProfileChanges =
@@ -360,11 +357,11 @@ export function ViewDocumentDialog({
         updates.authors = authors.length > 0 ? authors : null;
       }
 
-      const gdsChanged = isRepositoryDoc && gdsOverridesChanged();
+      const repoChanged = isRepositoryDoc && repoOverridesChanged();
       if ((!isFixedPipelineDoc && (denoiseEnabled !== (document.processing_options?.stages?.denoise !== false) ||
           denoiseLlmEnabled !== (document.processing_options?.stages?.['denoise-llm'] !== false) ||
           visionEnabled !== (document.processing_options?.stages?.vision !== false))) ||
-          traceProfileChanges || gdsChanged) {
+          traceProfileChanges || repoChanged) {
         const numField = (v: string) => {
           if (v.trim() === '') return null;
           const n = Number(v);
@@ -378,12 +375,9 @@ export function ViewDocumentDialog({
           ...(isRepositoryDoc
             ? {
                 repo_uri: document.processing_options?.repo_uri,
-                gitdiagram: {
-                  maxSourceFiles: numField(gdsOverrides.maxSourceFiles),
-                  maxSourceChars: numField(gdsOverrides.maxSourceChars),
-                  maxSourceFileBytes: numField(gdsOverrides.maxSourceFileBytes),
-                  maxFactFiles: numField(gdsOverrides.maxFactFiles),
-                  maxFactHeadBytes: numField(gdsOverrides.maxFactHeadBytes),
+                architxt_repo: {
+                  maxFiles: numField(repoOverrides.maxFiles),
+                  explain: repoOverrides.explain === '' ? null : repoOverrides.explain === 'true',
                 },
               }
             : {}),
@@ -422,24 +416,26 @@ export function ViewDocumentDialog({
               <ArchitxtIcon className="h-3 w-3" />
               {statusLabels[document.status] || document.status}
             </Badge>
-            <Badge
-              className={`text-[10px] px-1.5 py-0.5 border inline-flex items-center gap-1 ${
-                document.source_type === 'trace'
-                  ? 'bg-badge-info-bg text-badge-info-fg border-badge-info-bd'
-                  : document.source_type === 'repository'
-                    ? 'bg-badge-success-bg text-badge-success-fg border-badge-success-bd'
-                    : 'bg-badge-neutral-bg/50 text-badge-neutral-fg border-badge-neutral-bd/50'
-              }`}
-              title={
-                document.source_type === 'trace'
-                  ? 'Trace document — extracted with a trace profile'
-                  : document.source_type === 'repository'
-                    ? 'Repository — analyzed into a Mermaid architecture diagram by gitdiagram-serve'
-                    : 'Standard document'
-              }
-            >
-              {document.source_type === 'trace' ? 'Trace' : document.source_type === 'repository' ? 'Repository' : 'Document'}
-            </Badge>
+            {(document.tags || []).filter((t) => t.kind === 'taxonomy').map((t) => (
+              <Badge
+                key={t.id}
+                className="text-[10px] px-1.5 py-0.5 border inline-flex items-center gap-1"
+                style={taxonomyRootPill(t.parent_name ?? (ROOT_NAMES.has(t.name) ? t.name : null) ?? t.name)}
+                title={t.name}
+              >
+                {t.display_name || t.name.replace(/^ARCHITXT-/, '')}
+              </Badge>
+            ))}
+            {(document.tags || []).filter((t) => t.kind === 'scope').map((t) => (
+              <Badge
+                key={t.id}
+                className="text-[10px] px-1.5 py-0.5 border inline-flex items-center gap-1"
+                style={taxonomyRootPill('ARCHITXT-SCOPE')}
+                title={t.name}
+              >
+                {t.display_name || t.name.replace(/^ARCHITXT-SCOPE-/, '')}
+              </Badge>
+            ))}
             </div>
 
             {/* Editable Fields */}
@@ -684,23 +680,94 @@ export function ViewDocumentDialog({
                 )}
               </div>
 
+              {/* System context (read-only, derived from document type) + combined effective context */}
+              {document.system_context_id != null && (
+                <div className="space-y-1.5">
+                  <div>
+                    <p className="text-xs uppercase text-foreground-subtle font-medium mb-2">System Context (read-only)</p>
+                    <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border-default bg-surface-inset p-2 text-[11px] text-foreground-subtle">
+                      {document.system_context?.description ?? `system (ID ${document.system_context_id})`}
+                    </pre>
+                  </div>
+                  {document.context?.description && (
+                    <div>
+                      <p className="text-xs uppercase text-foreground-subtle font-medium mb-2">Effective context (system + user, as pushed to Hindsight)</p>
+                      <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border-default bg-surface-inset p-2 text-[11px] text-foreground-subtle">
+                        {document.context.description}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Taxonomy */}
+              <div>
+                <p className="text-xs uppercase text-foreground-subtle font-medium mb-2">Taxonomy</p>
+                {(() => {
+                  const tax = (document.tags || []).filter((t) => t.kind === 'taxonomy');
+                  return tax.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {tax.map((tag) => (
+                        <span
+                          key={tag.id}
+                          className="px-2 py-0.5 rounded-full text-xs border"
+                          style={taxonomyRootPill(tag.parent_name ?? (ROOT_NAMES.has(tag.name) ? tag.name : null) ?? tag.name)}
+                          title={tag.name}
+                        >
+                          {tag.display_name || tag.name.replace(/^ARCHITXT-/, '')}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-sm text-foreground-subtle italic">-</span>
+                  );
+                })()}
+              </div>
+
+              {/* Scopes */}
+              <div>
+                <p className="text-xs uppercase text-foreground-subtle font-medium mb-2">Scopes</p>
+                {(() => {
+                  const scopes = (document.tags || []).filter((t) => t.kind === 'scope');
+                  return scopes.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {scopes.map((tag) => (
+                        <span
+                          key={tag.id}
+                          className="px-2 py-0.5 rounded-full text-xs border"
+                          style={taxonomyRootPill('ARCHITXT-SCOPE')}
+                          title={tag.name}
+                        >
+                          {tag.display_name || tag.name.replace(/^ARCHITXT-SCOPE-/, '')}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-sm text-foreground-subtle italic">-</span>
+                  );
+                })()}
+              </div>
+
               {/* Tags */}
               <div>
                 <p className="text-xs uppercase text-foreground-subtle font-medium mb-2">Tags</p>
-                {document.tags && document.tags.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {document.tags.map((tag) => (
-                      <span
-                        key={tag.id}
-                        className="px-2 py-0.5 rounded-full bg-badge-caution-bg text-badge-caution-fg text-xs border border-badge-caution-bd"
-                      >
-                        {tag.name}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <span className="text-sm text-foreground-subtle italic">-</span>
-                )}
+                {(() => {
+                  const plain = (document.tags || []).filter((t) => t.kind !== 'taxonomy' && t.kind !== 'scope');
+                  return plain.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {plain.map((tag) => (
+                        <span
+                          key={tag.id}
+                          className="px-2 py-0.5 rounded-full bg-badge-caution-bg text-badge-caution-fg text-xs border border-badge-caution-bd"
+                        >
+                          {tag.display_name || tag.name}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-sm text-foreground-subtle italic">-</span>
+                  );
+                })()}
               </div>
 
               {/* Metadata */}
@@ -755,36 +822,47 @@ export function ViewDocumentDialog({
                   )}
                 </div>
                 )}
-                {/* gitdiagram-serve sampling overrides — repository documents only */}
+                {/* architxt-repo overrides — repository documents only */}
                 {isRepositoryDoc && (
                 <div className="space-y-2 mb-3">
                   <Label className="text-xs uppercase text-foreground-subtle font-medium">
-                    gitdiagram-serve overrides
+                    architxt-repo overrides
                   </Label>
                   <p className="text-[11px] text-foreground-faint">
                     Blank = use the service defaults (env). Set a value to override for this document only.
                   </p>
                   <div className="grid grid-cols-2 gap-2">
                     {([
-                      ['maxSourceFiles', 'Max source files', 'default: 12'],
-                      ['maxSourceChars', 'Max source chars', 'default: 48000'],
-                      ['maxSourceFileBytes', 'Max file bytes', 'default: 512000'],
-                      ['maxFactFiles', 'Max fact files', 'default: 2000'],
-                      ['maxFactHeadBytes', 'Max fact head bytes', 'default: 8192'],
+                      ['maxFiles', 'Max files scanned', 'default: 100000'],
                     ] as const).map(([key, label, hint]) => (
                       <div key={key}>
-                        <Label htmlFor={`gds-${key}`} className="text-[10px] text-foreground-subtle">{label}</Label>
+                        <Label htmlFor={`repo-${key}`} className="text-[10px] text-foreground-subtle">{label}</Label>
                         <input
-                          id={`gds-${key}`}
+                          id={`repo-${key}`}
                           type="number"
                           min={1}
                           placeholder={hint}
-                          value={gdsOverrides[key]}
-                          onChange={(e) => setGdsOverrides((s) => ({ ...s, [key]: e.target.value }))}
+                          value={repoOverrides[key]}
+                          onChange={(e) => setRepoOverrides((s) => ({ ...s, [key]: e.target.value }))}
                           className="w-full h-8 rounded-md border border-border-strong bg-surface-card px-2 text-xs text-foreground-default focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none"
                         />
                       </div>
                     ))}
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <div>
+                      <Label htmlFor="repo-explain" className="text-[10px] text-foreground-subtle">LLM explanation paragraph</Label>
+                      <select
+                        id="repo-explain"
+                        value={repoOverrides.explain}
+                        onChange={(e) => setRepoOverrides((s) => ({ ...s, explain: e.target.value }))}
+                        className="w-full h-8 rounded-md border border-border-strong bg-surface-card px-2 text-xs text-foreground-default focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none"
+                      >
+                        <option value="">default: off</option>
+                        <option value="true">on — one-paragraph LLM summary</option>
+                        <option value="false">off</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
                 )}

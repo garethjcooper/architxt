@@ -175,6 +175,8 @@ export interface MatchGroup {
   entityId: string;
   entityName: string;
   entityType: string | null;
+  parentEntityId: string | null;
+  parentName: string | null;
   description: string | null;
   matchedText: string;
   replacementText: string;
@@ -235,6 +237,8 @@ export function scanForEntityMatches(
         entityId: m.entity_id,
         entityName: m.name,
         entityType: entity?.type_name ?? null,
+        parentEntityId: entity?.parent_entity_id ?? null,
+        parentName: entity?.parent_name ?? null,
         description: entity?.description ?? null,
         matchedText: m.matchedText,
         replacementText: sharedBuildTag(

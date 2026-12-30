@@ -29,12 +29,6 @@ export const DEFAULT_LAYOUT_OPTIONS: LayoutOptions = {
 };
 
 export interface RoutingTunables {
-  edgeToEdgeSpacing: number;
-  edgeToNodeSpacing: number;
-  handleSpacing: number;
-  stubSize: number;
-  hateCrossings: boolean;
-  routeOnlyWhenBlocked: boolean;
   elkNodeNodeSpacing: number;
   elkNodeNodeBetweenLayers: number;
   elkEdgeEdgeBetweenLayers: number;
@@ -42,12 +36,6 @@ export interface RoutingTunables {
 }
 
 export const DEFAULT_ROUTING_TUNABLES: RoutingTunables = {
-  edgeToEdgeSpacing: 16,
-  edgeToNodeSpacing: 14,
-  handleSpacing: 9,
-  stubSize: 25,
-  hateCrossings: false,
-  routeOnlyWhenBlocked: false,
   elkNodeNodeSpacing: 100,
   elkNodeNodeBetweenLayers: 100,
   elkEdgeEdgeBetweenLayers: 48,

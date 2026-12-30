@@ -32,7 +32,7 @@ Conceptually, a document is a bundle of three things:
 A document can be linked to:
 
 - **One Context** — a bucket such as "Architecture" or "Research 2026". You set this from the documents table using the **Context** button or inside **Document Details**.
-- **Many Tags** — ad-hoc labels used for grouping and bulk operations. The **Tags** button opens a dialog to add or remove tags for selected documents.
+- **Many Tags** — ad-hoc labels used for grouping and bulk operations. The **Tags** button opens a dialog to add or remove tags for selected documents. Taxonomy and scope tags are managed separately via the **Scope** button (see [Tags](./tags)).
 - **Many Metadata entries** — key/value pairs such as `author` or `revision`. The **Metadata** button edits these in bulk.
 - **Authors** — a list of names parsed from the file. You can add or remove authors in the **Document Details** dialog.
 - **Document Date** — the document's own date, independent of when it was uploaded. Set this via the **Config** bulk action or in **Document Details**.
@@ -52,7 +52,7 @@ You view this on the **Document Content** tab inside **Document Details**, where
 
 The **View Document** dialog has an **Entity Detection** action that opens a three-pane review modal:
 
-- **Match Review** (left) — the existing **Existing** / **Found** tabs. **Scan** proposes entity tags found in the document; **Insert Tags** applies the selected matches; **Remove Tags** strips all entity markup; **Repair** fixes malformed tags.
+- **Match Review** (left) — the **Existing** / **Found** / **Ambiguous** tabs. **Scan** proposes entity tags found in the document; **Insert Tags** applies the selected matches; **Remove Tags** strips all entity markup; **Repair** fixes malformed tags; **Refresh** re-reads the entity list (left of **Add Entity**). The **Ambiguous** tab holds texts that match more than one entity (same span, different parent scopes) — each ambiguous text is a group of rival matches, and applying it tags **only the radio-chosen entity**, one occurrence at a time (per-occurrence selection), so the same visible text can resolve to different entities in different places.
 - **Document content** (middle) — the document with highlighted entity tags, or plain text via the **Show Plain** toggle. Clicking a match in either sidebar scrolls the document to it.
 - **Helper** (right) — a reference list of all entities, each row showing the entity name, its `TYPE:ENTITY_ID`, and an alias count. Rows expand to show the alias sub-list. A search box filters by entity name, entity id, type name, or alias.
 
@@ -131,7 +131,9 @@ The documents table in the architxt UI surfaces the most important facts about e
 |---|---|---|
 | **Document ID** | Internal architxt identifier. | Used throughout the UI and API to refer to the document. |
 | **External ID** | Stable identifier you supply during upload or import. | Maps to Hindsight's [`document_id`](https://hindsight.vectorize.io/developer/api/retain#document_id), so the same id can survive re-imports. |
-| **Type** | Whether the source is an ordinary **Document** or a **Trace** (log/trace file). | Shown as a badge; trace documents use a trace profile during extraction. |
+| **Taxonomy** | The document's taxonomy tags (root base type + child), shown as pills. | Gives the document its structured type — see [Tags](./tags). One root only, enforced server-side. |
+| **Scope** | The document's scope tags (CHANGE documents only), shown as pills. | Qualifies change documents; at least one scope is required. |
+| **Tags** | Plain (non-taxonomy, non-scope) tags only. | Ad-hoc grouping labels. |
 | **Trace Profile** | For trace documents, the name of the trace profile stored in its processing options. | Shows `-` for ordinary documents. Changeable in **Document Details** and via the bulk **Config** action. |
 | **Status** | Current lifecycle state such as **Uploaded**, **Extracting**, or **Extracted**. | Tells you whether the document is ready to use or still being processed. |
 | **Overrides** | Caution badges for any processing stage explicitly disabled in **Document Details**. | Shows at a glance which documents deviate from the default extraction pipeline. |
@@ -140,7 +142,8 @@ The documents table in the architxt UI surfaces the most important facts about e
 | **Full Path** | Stored location of the original file. | Used for re-download, re-processing, and integrity checks. |
 | **Processing History** | Log of every status transition. | Audit trail you can inspect in **Document Details**. |
 | **Progress** | Optional extraction progress object. | Shown while a document is actively being extracted. |
-| **Context** | The document's assigned context, if any. | Groups related documents and is sent to Hindsight during sync. Trace documents additionally get a built-in `system-trace` context prepended automatically (see below). |
+| **Context** | The document's assigned (user) context, stored as-is — if any. | Groups related documents and is sent to Hindsight during sync. Trace and repository documents additionally carry a built-in system context (see **Sys Ctxt**); when the document is pushed to Hindsight the system text is prepended automatically, so you never need to type it. |
+| **Sys Ctxt** | The built-in **system context** attached to the document (trace or repository documents), shown as a pill with the full description in its tooltip. Stored separately from the user context (`system_context`) — click any row — including system rows — to read it. | Tells downstream consumers (Hindsight sync, Reflect) what kind of generated content the document holds. |
 | **Document Date** | Timestamp you assign to the document itself. | Independent of upload time; useful for filtering and sorting. |
 
 ## Document states
@@ -278,7 +281,7 @@ Documents remain in the table unless explicitly deleted; architxt does not use a
 
 ## Trace documents
 
-A **trace document** is a special source type for log files, trace dumps, and other structured telemetry you want to parse into structured records before they are stored as architxt documents. Trace documents are uploaded through the same **Upload Documents** dialog as ordinary documents, but with the **Trace upload** switch turned on.
+A **trace document** is a special source type for log files, trace dumps, and other structured telemetry you want to parse into structured records before they are stored as architxt documents. Trace documents are uploaded through the same **Upload Documents** dialog as ordinary documents, but with the taxonomy child **ARCHITXT-TRACE** (Model → Trace) selected.
 
 ### When to use a trace document
 
@@ -294,7 +297,7 @@ The goal is to extract caller/callee relationships, service names, and operation
 ### Uploading a trace document
 
 1. Open **Upload Documents** from the documents page.
-2. Turn on the **Trace upload** switch.
+2. In the left pane, pick the taxonomy child **`ARCHITXT-TRACE`** (Model → Trace). The document type is now derived from the selected taxonomy child's source type — there is no separate type dropdown.
 3. Optional: choose a **trace profile** from the dropdown. The dropdown lists every profile configured on the **Trace Profiles** page and shows its engine (for example `delimited` or `plaintext`).
 4. Drag files into the drop zone, or click to select them.
 5. Click **Upload**.
@@ -303,7 +306,7 @@ Each file becomes a separate trace document with `source_type = trace`. The sele
 
 ### System trace context
 
-Every trace document automatically gets a built-in **`system-trace`** context prepended to whatever context you assign it. This is a fixed code constant (not a row in the Contexts page — it can't be edited, deleted, or counted). It briefly describes the stored **Trace Sequence Analysis** report — the header metadata, one section per mined sequence with its signature, frequency, and Step | Entity | Direction | Token table (Entity and Direction are the key columns, always first, identifying who performed each step and in which direction), and the optional transitions section — so downstream consumers such as Hindsight sync and Reflect know how to read the document. Your selected context text is appended after it, separated by a divider.
+Every trace document automatically carries a built-in **`system-trace`** context, shown in the **Sys Ctxt** column (not a row in the Contexts page — it can't be edited, deleted, or counted). It briefly describes the stored **Trace Sequence Analysis** report — the header metadata, one section per mined sequence with its signature, frequency, and Step | Entity | Direction | Token table (Entity and Direction are the key columns, always first, identifying who performed each step and in which direction), and the optional transitions section — so downstream consumers such as Hindsight sync and Reflect know how to read the document. Your assigned context (the **Context** column) is stored separately and unchanged; when the document is pushed to Hindsight, the system text is prepended to it automatically, separated by a divider.
 
 ### What happens after upload
 
@@ -323,10 +326,10 @@ At upload time the UI only needs the **profile name**. The profile itself is res
 
 ### Managing the trace profile on existing documents
 
-The documents list shows each document's **Type** and, for trace documents, its **Trace Profile**. You can change the profile in two places:
+The documents list shows each document's **Taxonomy** and **Trace Profile**. You can change the profile in two places:
 
-- **Document Details dialog** — for a trace document, a **Trace Profile** selector (with a "— none —" option) next to the type badge. Changing it shows a warning that re-extraction with a different profile **may invalidate existing extracted data**, since the stored content was produced by the previous profile. The new value is saved into `processing_options.trace_profile` and applies on the next extraction.
-- **Bulk Config action** — select multiple documents in the list and open **Config**. The dialog has a **Document Date** field (as before) and, when the selection contains trace documents, a **Trace Profile** row showing the majority value across the selected trace documents. Setting it sends `POST /api/v1/documents/batch/updateconfig` with both `timestamp` and `trace_profile`; the timestamp applies to **all** selected documents, while `trace_profile` applies **only to documents of type Trace** — non-trace documents in the selection are skipped for that field (the response reports `trace_docs_updated` and `trace_docs_skipped`). The same re-extraction warning is shown when the profile value actually changes.
+- **Document Details dialog** — for a trace document (taxonomy child `ARCHITXT-TRACE`), a **Trace Profile** selector (with a "— none —" option). Changing it shows a warning that re-extraction with a different profile **may invalidate existing extracted data**, since the stored content was produced by the previous profile. The new value is saved into `processing_options.trace_profile` and applies on the next extraction.
+- **Bulk Config action** — select multiple documents in the list and open **Config**. The dialog has a **Document Date** field (as before) and, when the selection contains trace documents, a **Trace Profile** row showing the majority value across the selected trace documents. Setting it sends `POST /api/v1/documents/batch/updateconfig` with both `timestamp` and `trace_profile`; the timestamp applies to **all** selected documents, while `trace_profile` applies **only to documents whose taxonomy child is `ARCHITXT-TRACE`** — other documents in the selection are skipped for that field (the response reports `trace_docs_updated` and `trace_docs_skipped`). The same re-extraction warning is shown when the profile value actually changes.
 
 ### What extraction stores for a trace document
 
@@ -334,22 +337,36 @@ The trace extraction stage (`extract-trace` pipeline stage) reads the raw source
 
 ## Repository documents
 
-A **repository document** analyzes a git repository through the gitdiagram-serve (gds) service and stores the result as an architecture diagram. Instead of uploading a file, you give architxt a **repository URI** — an `https://…`/`git@…` remote URL or a local path the gds service can reach.
+A **repository document** analyzes a git repository through the **architxt-repo** service and stores the result as an architecture report. Instead of uploading a file, you give architxt a **repository URI** — an `https://…`/`git@…` remote URL or a local path the architxt-repo service can reach.
 
 ### Uploading a repository
 
 1. Open **Upload Documents** from the documents page.
-2. Switch the upload mode to **Repository** and enter the repo URI (remote URL or path).
+2. In the left pane, pick the taxonomy child **`ARCHITXT-REPO`** (Model → Repository). You can add **several repository URIs at once** — each becomes its own repository document in one upload.
 3. Click **Upload**.
 
-The repo URI is validated server-side and stored on the document as its **source path** and **full path** (`doc_full_path = repo_uri`); the display filename is derived from the URI. There is no uploaded file — the repository itself is the source. The document is stamped with the `ARCHITXT-REPO` system tag and gets the built-in **`system-repository`** context auto-prepended (like `system-trace`), so Hindsight sync and Reflect know the content is a repository analysis.
+The repo URI is validated server-side and stored on the document as its **source path** and **full path** (`doc_full_path = repo_uri`); the display filename is derived from the URI. There is no uploaded file — the repository itself is the source. The document is stamped with the `ARCHITXT-REPO` taxonomy tag and carries the built-in **`system-repository`** context in its **Sys Ctxt** column (like `system-trace`, and prepended automatically when pushed to Hindsight), so sync and Reflect know the content is a repository analysis.
 
 ### What extraction stores for a repository document
 
-The `extract-repository` stage sends the URI to the gds service and builds the document's Markdown as:
+The `extract-repository` stage sends the URI to the architxt-repo service and builds the document's Markdown as:
 
-- a **provenance header** — `> <repo URI> @ <full commit SHA> · <commit date>`, so the document records exactly which commit the diagram describes;
-- the **explanation prose** returned by gds;
-- the **Mermaid diagram** in a fenced code block.
+- a **provenance header** — `> <repo URI> @ <full commit SHA> · <commit date>`, so the document records exactly which commit the report describes;
+- an optional **explanation paragraph** (only when the analysis ran with LLM explanations enabled — off by default);
+- the deterministic **graph report** — `## Components` (every grouping box: parts, folders, fold groups, files, externals, with depth/kind/LOC) and `## Relationships` (box-level edges with counts and `file:line` evidence);
+- the **External Surface** tables: **Exposed** routes with **Kind / Detail / Component / Confidence** columns, and **Consumed** external hosts (target + via).
 
-The stored diagram updates only when you re-run extraction — gds has no cache, so a re-extract after pulling the repo produces the current state.
+The stored report updates only when you re-run extraction — a re-extract after pulling the repo produces the current state.
+
+### Per-document architxt-repo overrides
+
+In the **Document Details** dialog of a repository document, the **architxt-repo overrides** section lets you override report settings for that document only. Blank fields fall back to the service env defaults. Available fields:
+
+| Field | Service default | Effect |
+|---|---|---|
+| Max files scanned | 100000 | Cap on source files scanned for facts |
+| Max top-level parts | 12 | Cap on top-level parts in the report |
+| **Report depth** | **overview** | `overview` = top-level parts; `detailed` = parts + 1 level; `everything` = as deep as the 300-box budget allows; `all` = full flat box tree |
+| LLM explanation | off | `on` adds a one-paragraph LLM summary of the architecture |
+
+Overrides are stored in `processing_options.architxt_repo` and sent to architxt-repo on the next extraction.

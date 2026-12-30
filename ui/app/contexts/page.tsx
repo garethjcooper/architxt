@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
-import { formatDistanceToNow } from 'date-fns';
 import { PageShell } from '@/app/components/page-shell';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -14,10 +13,11 @@ import { ViewContextDialog } from '@/components/view-context-dialog';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { BatchProgressDialog, type BatchItem, type BatchResult } from '@/components/batch-progress-dialog';
 import { ImportDialog, parseContextImport } from '@/components/import-dialog';
-import { BadgeCompactIcon } from '@/components/icons/badge-compact-icon';
 import { toast } from 'sonner';
 import { createLogger } from '@/lib/logger';
 import { familyClass } from '@/lib/status-badge';
+import { useChangeGlow, changeGlowClass, type ChangeGlowEvent } from '@/lib/use-change-glow';
+import { subscribeChanges } from '@/lib/use-change-monitor';
 import type { Context } from '@/lib/types';
 
 const logger = createLogger('ContextsPage');
@@ -39,7 +39,6 @@ export default function ContextsPage() {
 
   /* ── Freeze panes state ── */
   const [freeze, setFreeze] = useState(false);
-  const [compactBadges, setCompactBadges] = useState(false);
 
   // Multi-select hook — scoped to filtered results
   const filteredContexts = useMemo(() => {
@@ -52,7 +51,10 @@ export default function ContextsPage() {
     );
   }, [contexts, search]);
 
-  const { selected, toggleSelection, toggleAll, clearSelection, isAllSelected } = useMultiSelect(filteredContexts);
+  const { selected, toggleSelection, toggleAll, clearSelection, isAllSelected } = useMultiSelect(
+    // System contexts are read-only and excluded from multi-select/delete.
+    filteredContexts.filter((c) => c.generated_by !== 'system')
+  );
   // Always show selected rows even when filtered out by search
   const displayContexts = useMemo(() => {
     if (!search.trim()) return filteredContexts;
@@ -77,6 +79,37 @@ export default function ContextsPage() {
   useEffect(() => {
     fetchContexts();
   }, []);
+
+  // Change glow on context rows + toasts on external (MCP) context changes.
+  const contextGlow = useChangeGlow(
+    contexts.map((c) => ({ id: String(c.id), updated_at: c.updated_at, label: c.description })),
+    {
+      externalOnly: true,
+      onEvents: (events: ChangeGlowEvent[]) => {
+        for (const e of events) {
+          const name = e.label ? `“${e.label.split('\n')[0]}”` : 'context';
+          if (e.type === 'added') toast.success(`Context ${name} added`);
+          else if (e.type === 'removed') toast.warning(`Context removed (${e.id})`);
+          else toast.info(`Context ${name} updated`);
+        }
+      },
+    }
+  );
+
+  // Refetch (silently) when an external (MCP) change-log row touches
+  // contexts, so the glow diff above picks it up. Also covers document-side
+  // context reassignments surfacing as context usage changes via refetch.
+  useEffect(() => {
+    return subscribeChanges((e) => {
+      if (e.type !== 'new') return;
+      const relevant = e.changes.some((c) => c.actor === 'mcp' && (c.table === 'contexts' || c.table === 'documents'));
+      if (relevant && !loading) {
+        contextsApi.list()
+          .then((data) => setContexts(Array.isArray(data) ? data : []))
+          .catch(() => {});
+      }
+    });
+  }, [loading]);
 
   const openDeleteConfirm = () => {
     setConfirmOpen(true);
@@ -182,13 +215,6 @@ export default function ContextsPage() {
           <div className="flex-1" />
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setCompactBadges(!compactBadges)}
-              title={compactBadges ? 'Expand badges' : 'Compact badges'}
-              className={["inline-flex items-center justify-center h-6 rounded-md transition-colors px-1", compactBadges ? "bg-accent-secondary-bg text-accent-secondary-fg border border-accent-secondary-bd" : "text-foreground-subtle hover:text-foreground-faint border border-transparent"].join(" ")}
-            >
-              <BadgeCompactIcon className="h-5 w-5" />
-            </button>
-            <button
               onClick={() => setFreeze(!freeze)}
               title={!freeze ? 'Unfreeze panes' : 'Freeze panes'}
               className={["inline-flex items-center justify-center h-6 w-6 rounded transition-colors", !freeze ? "bg-accent-secondary-bg text-accent-secondary-fg border border-accent-secondary-bd" : "text-foreground-subtle hover:text-foreground-faint border border-transparent"].join(" ")}
@@ -211,17 +237,16 @@ export default function ContextsPage() {
                   onCheckedChange={toggleAll}
                 />
               </th>
-              <th className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Context ID</th>
+              <th className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left w-16", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>ID</th>
               <th className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Description</th>
               <th className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Documents</th>
               <th className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Generated By</th>
-              <th className={["text-xs uppercase text-foreground-faint font-medium py-2 px-4 text-left", !freeze && "sticky top-0 z-20 bg-surface-card"].filter(Boolean).join(" ")}>Created</th>
             </tr>
           </thead>
           <tbody>
             {displayContexts.length === 0 && !loading ? (
               <tr>
-                <td colSpan={6} className="text-center py-8 text-foreground-faint">
+                <td colSpan={5} className="text-center py-8 text-foreground-faint">
                   <div className="flex flex-col items-center gap-2">
                     <FolderOpen className="h-8 w-8 opacity-50" />
                     <p>No contexts found.</p>
@@ -229,31 +254,48 @@ export default function ContextsPage() {
                 </td>
               </tr>
             ) : (
-              displayContexts.map((context) => (
+              displayContexts.map((context) => {
+                const isSystem = context.generated_by === 'system';
+                return (
                 <tr
                   key={context.id}
                   className={`border-b border-border-subtle transition-colors cursor-pointer ${
-                    selected.has(context.id) ? 'bg-accent-primary-bg' : 'hover:bg-surface-card'
+                    contextGlow.changedIds.has(String(context.id)) ? changeGlowClass(contextGlow.kindOf(String(context.id)) ?? 'updated') : ''
+                  } ${
+                    isSystem
+                      ? 'bg-accent-primary-bg hover:bg-accent-primary-bg-hover'
+                      : selected.has(context.id) ? 'bg-accent-primary-bg' : 'hover:bg-surface-card'
                   }`}
-                  onClick={(e) => handleContextClick(context, e)}
+                  onClick={(e) => {
+                    handleContextClick(context, e);
+                  }}
                 >
-                  <td className={["py-1.5 px-4", freeze && "sticky left-0 z-10 border-r border-border-subtle", selected.has(context.id) ? "bg-accent-primary-bg" : "bg-surface-card"].filter(Boolean).join(" ")} onClick={(e) => e.stopPropagation()}>
-                    <Checkbox
-                      checked={selected.has(context.id)}
-                      onCheckedChange={() => toggleSelection(context.id)}
-                    />
+                  <td className={["py-1.5 px-4", freeze && "sticky left-0 z-10 border-r border-border-subtle", isSystem ? "bg-accent-primary-bg/50" : (selected.has(context.id) ? "bg-accent-primary-bg" : "bg-surface-card")].filter(Boolean).join(" ")} onClick={(e) => e.stopPropagation()}>
+                    {isSystem ? (
+                      <Checkbox
+                        checked={false}
+                        disabled
+                        onCheckedChange={() => {}}
+                      />
+                    ) : (
+                      <Checkbox
+                        checked={selected.has(context.id)}
+                        onCheckedChange={() => toggleSelection(context.id)}
+                      />
+                    )}
                   </td>
                   <td className="py-1.5 px-4 text-xs text-foreground-subtle font-mono">{context.id}</td>
                   <td className="py-1.5 px-4 text-xs">
                     {context.description ? (
                       <span
-                        className={`${!compactBadges ? 'inline-flex truncate max-w-[150px]' : 'inline-block whitespace-normal break-words max-w-[200px]'} px-2.5 py-1 rounded-full text-[10px] border transition-colors ${
+                        className={`inline-block whitespace-normal break-words max-w-[420px] px-2 py-0.5 rounded-full text-[10px] border transition-colors ${
                           search.trim() && context.description.toLowerCase().includes(search.toLowerCase())
                             ? 'bg-badge-context-bg text-badge-context-fg border-badge-context-bd ring-1 ring-badge-context-fg/50'
                             : 'bg-badge-context-bg text-badge-context-fg border-badge-context-bd'
                         }`}
+                        title={context.description}
                       >
-                        {context.description}
+                        {context.description.split('\n')[0]}
                       </span>
                     ) : (
                       <span className="text-foreground-placeholder text-xs">-</span>
@@ -268,12 +310,12 @@ export default function ContextsPage() {
                       <span className="text-foreground-placeholder text-xs">-</span>
                     )}
                   </td>
-                  <td className="py-1.5 px-4 text-xs text-foreground-faint">{context.generated_by}</td>
-                  <td className="py-1.5 px-4 text-xs text-foreground-subtle">
-                    {formatDistanceToNow(new Date(context.created_at), { addSuffix: true })}
+                  <td className="py-1.5 px-4 text-xs text-foreground-faint">
+                    {context.generated_by}
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>

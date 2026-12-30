@@ -276,10 +276,6 @@ export function ViewControls({
       )}
 
       <div className="grid grid-cols-2 gap-x-3 gap-y-2 mb-3">
-        {slider('Edge-edge', 'edgeToEdgeSpacing', 4, 40)}
-        {slider('Edge-node', 'edgeToNodeSpacing', 4, 32)}
-        {slider('Handle', 'handleSpacing', 0, 24)}
-        {slider('Stub', 'stubSize', 0, 80)}
         {slider('Node-node', 'elkNodeNodeSpacing', 40, 300)}
         {slider('Layer gap', 'elkNodeNodeBetweenLayers', 40, 400)}
         {slider('Edge-edge (layers)', 'elkEdgeEdgeBetweenLayers', 4, 120)}
@@ -314,27 +310,6 @@ export function ViewControls({
             <option value="center">Center</option>
             <option value="bottom">Bottom</option>
           </select>
-        </label>
-      </div>
-
-      <div className="flex items-center gap-4 text-[10px] text-foreground-subtle mb-3">
-        <label className="flex items-center gap-1.5 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={routingTunables.hateCrossings}
-            onChange={(e) => updateTunable('hateCrossings', e.target.checked)}
-            className="rounded border-border-default"
-          />
-          Hate crossings
-        </label>
-        <label className="flex items-center gap-1.5 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={routingTunables.routeOnlyWhenBlocked}
-            onChange={(e) => updateTunable('routeOnlyWhenBlocked', e.target.checked)}
-            className="rounded border-border-default"
-          />
-          Route when blocked
         </label>
       </div>
 

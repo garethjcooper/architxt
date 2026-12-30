@@ -98,24 +98,47 @@ The **Entities** page has two tabs: **Entities** and **Entity Types**.
 
 ### Entities tab
 
-The tab shows every entity in a table with columns for **Entity ID**, **Pattern**, **Name**, **Type**, **Case**, **Boundary**, **Documents**, **Aliases**, and **Created**. You can:
+The tab shows every entity in a table with columns for **Entity ID**, **Pattern**, **Name**, **Type**, **Relations**, **Case**, **Boundary**, **Documents**, and **Aliases**. The **Relations** column shows the instance-level links this entity participates in (for example `SYS-001 -[contains]-> CON-014`) as pills. You can:
 
 - Filter by entity type.
 - Search across entity id, name, aliases, and type name.
 - Select one or more rows and click **Config** to batch-change type, case match, and word-boundary match.
 - Click **Documents** to find the documents that mention the selected entities.
+- Select one or more rows and click **Refactor** to open the **Refactor entities** dialog (see below).
 - Delete selected entities. Deletion removes the entity; document text itself is unchanged, but any references derived from that entity are removed.
-- Click **Import** to paste a CSV of entities. Required columns include `entity_id`, `entity_name`, and `entity_type`; optional columns include `entity_description`, `entity_aliases`, `case_match`, and `word_boundary_match`.
+- Click **Import** to paste a CSV of entities. Required columns include `entity_id`, `entity_name`, and `entity_type`; optional columns include `entity_description`, `entity_aliases`, `case_match`, `word_boundary_match`, and `parent_entity_id`. The `parent_entity_id` column takes another entity's `entity_id` (not its database row id); it is resolved to that entity and sent as the `related_entity_id` parent link. This is required when the entity's type declares a required incoming type relation — importing such a type without a valid `parent_entity_id` fails. An unknown `parent_entity_id` marks the row invalid before import.
 
 ### Entity Types tab
 
-The tab lists all types with columns for **Type Name**, **Description**, **Pattern**, **Case**, **Boundary**, **C4 Element**, **ArchiMate Element**, and **Created**. You can:
+The tab lists all types with columns for **Type Name**, **Description**, **Pattern**, **Case**, **Boundary**, **C4 Element**, **ArchiMate Element**, **Relations**, and **Tags**. You can:
 
 - Add a new type.
 - Delete selected types. Deleting a type is blocked by the database if entities of that type still exist because `entity_types` has an `ON DELETE RESTRICT` foreign key from `entities`.
-- Click a type row to edit its fields in the **Entity Type Details** dialog, including the C4 and ArchiMate mappings.
+- Click a type row to edit its fields in the **Entity Type Details** dialog, including the C4 and ArchiMate mappings **and its relations** — the embedded relations editor lists the typed relations declared for this type (from-type, edge type, to-type, cardinality, required flag) and saves them atomically with the rest of the type.
+
+## Type relations and instance relations
+
+Two levels of declared relationship exist between entities, managed on the **Entities** page:
+
+- **Type relations** (`entity_type_relations`) declare a typed link between two entity *types*: from-type `-[edge type]->` to-type, with a **cardinality** (default `many`) and a **required** flag. A required relation means every entity of the to-type must carry that incoming link. They are edited in the **relations editor** embedded in the Entity Type Details / create dialog and listed in the **Relations** column of the type table. The seeded standard types ship with `a-sys -[contains]-> a-con` and `a-sys -[exposes]-> a-int`, both required, alongside the standard types `a-sys` (SYS-### systems), `a-con` (CON-### containers), `a-svc` (SVC-### services), and `a-int` (INT-### interfaces).
+- **Instance relations** (`entity_relations`) are the concrete links between two entities, e.g. `SYS-001 -[exposes]-> INT-003`. Each instance relation must be backed by a matching type-relation declaration. They appear in the **Relations** column of the entities table and are managed from the create/view entity dialogs: when the entity's type declares a required incoming relation, a **parent picker** (filtered to entities of the declared from-type) is shown and is required before saving.
+
+A special case is **parent-scoped** entity types: when an entity is created under a type with a required incoming relation, you supply only the raw local name (for example `/health`), and the server composes the stored name as `{from-type}:{parent-entity-id}:{local}`. Name and alias uniqueness are then enforced per parent scope, so the same local name can exist under different parents.
 
 See [Edge Types](./edge-types) for the equivalent registry that controls relationship semantics and exports.
+
+## Refactoring entities
+
+Select one or more entities on the **Entities** tab and click **Refactor** to open the **Refactor entities** dialog. It shows an impact table first — every document, mental model, and relation that references the selected entities, with columns for type, name, detail, the **Entities** involved in that row (so you can see overlap when multiple entities are selected), and matched tag counts — plus filter chips (All / Documents / Models / Relations), a tag-count chip, and a search box. Clicking a document row opens its detection dialog; clicking a model row opens the model details.
+
+Two actions are available from the **Action** dropdown:
+
+- **Remove from documents (keep text)** — strips the entities' tags from all documents, leaving the matched text as plain text, and swaps the document-tag links. An optional **delete entities** checkbox also removes the entities from the catalog.
+- **Replace / collapse into another entity** — picks a target entity and rewrites every tag of the selected entities to point at the target (matched text preserved), then swaps the document-tag links. The optional **Add source names + aliases to target's alias list** checkbox (on by default) copies each source entity's name, aliases, and matched texts into the target's **Aliases**, deduplicated, so future scans still re-detect them — the replace stays repeatable even if tags are later cleared.
+
+Both actions report results as a per-document list — each updated document with its tag count and per-entity counts, plus a **Skipped** section listing any document that would have become malformed (with the reason) — so you can see exactly what changed instead of a single toast.
+
+The same operations are exposed to agents as MCP manage tools — `entity_refactor_preview`, `entity_refactor_remove`, and `entity_refactor_replace` — with `entity_tag_scan` to validate the result afterwards (see [MCP tools](../mcp-server/mcp-server-tools)).
 
 ## How entities fit into architxt
 
@@ -137,4 +160,4 @@ Entity types define the shape. Entities are the instances. Document content is s
 
 ## Summary
 
-Entity types classify. Entities identify the concrete items you care about. Aliases, case matching, and word-boundary settings control how architxt recognizes them in documents, and the formatted id pattern keeps entity ids consistent within a type.
+Entity types classify. Entities identify the concrete items you care about. Aliases, case matching, and word-boundary settings control how architxt recognizes them in documents, and the formatted id pattern keeps entity ids consistent within a type. Type relations declare the allowed links between types (and can require a parent); instance relations record the concrete links between entities, shown in the **Relations** columns.

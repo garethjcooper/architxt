@@ -7,8 +7,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Loader2, Plus, Trash2, Pencil, X, Layers } from 'lucide-react';
-import { entityTypesApi, entitiesApi } from '@/lib/api/client';
-import type { EntityType, C4Element, ArchiMateElement, LikeC4Shape } from '@/lib/types';
+import { entityTypesApi, entitiesApi, typeRelationsApi, edgeTypesApi } from '@/lib/api/client';
+import type { EntityType, EntityTypeRelation, EdgeType, C4Element, ArchiMateElement, LikeC4Shape } from '@/lib/types';
 import { toast } from 'sonner';
 import { createLogger } from '@/lib/logger';
 import { CaseMatchToggle } from './case-match-toggle';
@@ -26,6 +26,97 @@ const MIN_DIGITS = 1;
 const MAX_DIGITS = 10;
 const DEFAULT_DIGITS = 3;
 
+/** Relations row with add/delete controls, shown in the edit row of a type. */
+function RelationsCell({
+  typeId, relations, types, edgeTypes, onChanged,
+}: {
+  typeId: number;
+  relations: EntityTypeRelation[];
+  types: EntityType[];
+  edgeTypes: EdgeType[];
+  onChanged: () => void;
+}) {
+  const mine = relations.filter((r) => r.from_type_id === typeId || r.to_type_id === typeId);
+  const [adding, setAdding] = useState(false);
+  const [fromId, setFromId] = useState<number | ''>('');
+  const [toId, setToId] = useState<number | ''>(typeId);
+  const [edgeId, setEdgeId] = useState<number | ''>('');
+  const [required, setRequired] = useState(false);
+
+  const handleAdd = async () => {
+    if (fromId === '' || toId === '' || edgeId === '') {
+      toast.error('From type, to type and edge type are required');
+      return;
+    }
+    try {
+      await typeRelationsApi.create({
+        from_type_id: Number(fromId),
+        to_type_id: Number(toId),
+        edge_type_id: Number(edgeId),
+        cardinality: 'many',
+        required,
+      });
+      toast.success('Relation added');
+      setAdding(false);
+      setFromId(''); setEdgeId(''); setRequired(false);
+      onChanged();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to add relation');
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    try {
+      await typeRelationsApi.delete(id);
+      toast.success('Relation removed');
+      onChanged();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to remove relation');
+    }
+  };
+
+  return (
+    <div className="space-y-1">
+      {mine.length === 0 && !adding && <span className="text-foreground-placeholder">-</span>}
+      {mine.map((r) => (
+        <span key={r.id} className="inline-flex items-center gap-1 mr-2 mb-0.5 px-1.5 py-0.5 rounded bg-surface-card border border-border-subtle text-[10px] font-mono">
+          {`${r.from_type_name ?? r.from_type_id} -[${r.edge_type_name ?? r.edge_type_id}]-> ${r.to_type_name ?? r.to_type_id}`}
+          {r.required && <span className="text-accent-secondary-fg" title="required">*</span>}
+          <button type="button" onClick={() => handleDelete(r.id)} className="text-foreground-subtle hover:text-destructive-fg" title="Remove relation">
+            <X className="h-3 w-3" />
+          </button>
+        </span>
+      ))}
+      {adding ? (
+        <div className="flex flex-wrap items-center gap-1 mt-1">
+          <select value={fromId} onChange={(e) => setFromId(Number(e.target.value) || '')} className="h-6 rounded border border-border-default bg-surface-card px-1 text-[10px] text-foreground-muted outline-none">
+            <option value="">from…</option>
+            {types.map((t) => <option key={t.id} value={t.id}>{t.type_name}</option>)}
+          </select>
+          <select value={edgeId} onChange={(e) => setEdgeId(Number(e.target.value) || '')} className="h-6 rounded border border-border-default bg-surface-card px-1 text-[10px] text-foreground-muted outline-none">
+            <option value="">edge…</option>
+            {edgeTypes.map((et) => <option key={et.id} value={et.id}>{et.type_name}</option>)}
+          </select>
+          <select value={toId} onChange={(e) => setToId(Number(e.target.value) || '')} className="h-6 rounded border border-border-default bg-surface-card px-1 text-[10px] text-foreground-muted outline-none">
+            <option value="">to…</option>
+            {types.map((t) => <option key={t.id} value={t.id}>{t.type_name}</option>)}
+          </select>
+          <label className="flex items-center gap-0.5 text-[10px] text-foreground-subtle">
+            <input type="checkbox" checked={required} onChange={(e) => setRequired(e.target.checked)} className="h-3 w-3" />
+            req
+          </label>
+          <button type="button" onClick={handleAdd} className="h-6 px-1.5 rounded bg-accent-primary-solid text-foreground-default text-[10px]">Add</button>
+          <button type="button" onClick={() => setAdding(false)} className="h-6 px-1.5 rounded border border-border-default text-foreground-subtle text-[10px]">✕</button>
+        </div>
+      ) : (
+        <button type="button" onClick={() => { setAdding(true); setToId(typeId); }} className="mt-0.5 inline-flex items-center gap-0.5 text-[10px] text-accent-secondary-fg hover:text-accent-primary-fg" title="Add relation">
+          <Plus className="h-3 w-3" /> relation
+        </button>
+      )}
+    </div>
+  );
+}
+
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -34,6 +125,8 @@ interface Props {
 
 export function ManageEntityTypesDialog({ open, onOpenChange, onTypesChanged }: Props) {
   const [types, setTypes] = useState<EntityType[]>([]);
+  const [relations, setRelations] = useState<EntityTypeRelation[]>([]);
+  const [edgeTypes, setEdgeTypes] = useState<EdgeType[]>([]);
   const [loading, setLoading] = useState(false);
   const [entityCounts, setEntityCounts] = useState<Record<number, number>>({});
 
@@ -74,11 +167,15 @@ export function ManageEntityTypesDialog({ open, onOpenChange, onTypesChanged }: 
   const fetchTypes = async () => {
     setLoading(true);
     try {
-      const [typeData, entityData] = await Promise.all([
+      const [typeData, entityData, relationData, edgeData] = await Promise.all([
         entityTypesApi.list(),
         entitiesApi.list().catch(() => [] as EntityType[]),
+        typeRelationsApi.list().catch(() => [] as EntityTypeRelation[]),
+        edgeTypesApi.list().catch(() => [] as EdgeType[]),
       ]);
       setTypes(typeData);
+      setRelations(relationData);
+      setEdgeTypes(edgeData);
 
       // Count entities per type
       const counts: Record<number, number> = {};
@@ -95,7 +192,9 @@ export function ManageEntityTypesDialog({ open, onOpenChange, onTypesChanged }: 
   };
 
   useEffect(() => {
-    if (open) fetchTypes();
+    if (open) {
+      fetchTypes();
+    }
   }, [open]);
 
   const resetAddForm = () => {
@@ -332,18 +431,16 @@ export function ManageEntityTypesDialog({ open, onOpenChange, onTypesChanged }: 
                 </div>
               </div>
 
-              <div className="flex items-center justify-between">
-                <div className="space-y-0.5">
-                  <Label className="text-xs text-foreground-faint">Use Entity Id Pattern</Label>
-                  <p className="text-[10px] text-foreground-subtle">Generate formatted ids like PREFIX-001</p>
-                </div>
-                <Switch checked={addUsesPattern} onCheckedChange={(v) => setAddUsesPattern(v)} />
-              </div>
-
               <div className={`space-y-2 transition-opacity ${!addUsesPattern ? disabledClass : ''}`}>
-                <div className="flex gap-3 items-start">
+                <div className="flex gap-3 items-end">
+                  <div className="space-y-1 shrink-0">
+                    <Label className="text-xs text-foreground-faint">Use pattern</Label>
+                    <div className="flex items-center h-8">
+                      <Switch checked={addUsesPattern} onCheckedChange={(v) => setAddUsesPattern(v)} />
+                    </div>
+                  </div>
                   <div className="flex-1 space-y-1 min-w-0">
-                    <Label className="text-xs text-foreground-faint">Id Format Prefix *</Label>
+                    <Label className="text-xs text-foreground-faint">Id Prefix *</Label>
                     <Input
                       value={addIdFormatPrefix}
                       onChange={(e) => handlePrefixChange(setAddIdFormatPrefix)(e.target.value)}
@@ -389,6 +486,15 @@ export function ManageEntityTypesDialog({ open, onOpenChange, onTypesChanged }: 
                   <div className="flex items-center h-8">
                     <CaseMatchToggle checked={addWordBoundaries} onChange={setAddWordBoundaries} />
                   </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-xs text-foreground-faint">Relations</Label>
+                  <p className="text-[11px] text-foreground-subtle px-1 py-1">
+                    Managed via the entity type relations catalog (API/MCP).
+                  </p>
                 </div>
               </div>
 
@@ -443,6 +549,7 @@ export function ManageEntityTypesDialog({ open, onOpenChange, onTypesChanged }: 
                   <th className="text-left py-2 px-3 text-xs uppercase text-foreground-subtle font-medium">C4</th>
                   <th className="text-left py-2 px-3 text-xs uppercase text-foreground-subtle font-medium">ArchiMate</th>
                   <th className="text-left py-2 px-3 text-xs uppercase text-foreground-subtle font-medium">LikeC4</th>
+                  <th className="text-left py-2 px-3 text-xs uppercase text-foreground-subtle font-medium">Relations</th>
                   <th className="text-right py-2 px-3 text-xs uppercase text-foreground-subtle font-medium w-24">Actions</th>
                 </tr>
               </thead>
@@ -549,6 +656,9 @@ export function ManageEntityTypesDialog({ open, onOpenChange, onTypesChanged }: 
                               compact
                             />
                           </td>
+                          <td className="py-2 px-3 text-foreground-subtle text-xs">
+                            <RelationsCell typeId={t.id} relations={relations} types={types} edgeTypes={edgeTypes} onChanged={fetchTypes} />
+                          </td>
                           <td className="py-2 px-3 text-right">
                             <div className="flex items-center justify-end gap-1">
                               <Button
@@ -612,6 +722,9 @@ export function ManageEntityTypesDialog({ open, onOpenChange, onTypesChanged }: 
                           <td className="py-2 px-3 text-foreground-subtle text-xs">{t.c4_element || <span className="text-foreground-placeholder">-</span>}</td>
                           <td className="py-2 px-3 text-foreground-subtle text-xs">{t.archimate_element || <span className="text-foreground-placeholder">-</span>}</td>
                           <td className="py-2 px-3 text-foreground-subtle text-xs">{t.likec4_shape || <span className="text-foreground-placeholder">-</span>}</td>
+                          <td className="py-2 px-3 text-foreground-subtle text-xs">
+                            <RelationsCell typeId={t.id} relations={relations} types={types} edgeTypes={edgeTypes} onChanged={fetchTypes} />
+                          </td>
                           <td className="py-2 px-3 text-right">
                             <div className="flex items-center justify-end gap-1">
                               <Button

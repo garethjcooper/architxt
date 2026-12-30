@@ -29,7 +29,7 @@ function seedOldSchema(db) {
       mm_refresh_mode TEXT DEFAULT 'full' CHECK (mm_refresh_mode IN ('full', 'delta')),
       mm_exclude_all_mental_models TEXT DEFAULT 'false',
       mm_exclude_mental_model_list TEXT,
-      mm_tags_match_mode TEXT DEFAULT 'all_strict' CHECK (mm_tags_match_mode IN ('all_strict', 'any_strict', 'all', 'any', 'exact')),
+      mm_tags_match_mode TEXT DEFAULT 'any_strict' CHECK (mm_tags_match_mode IN ('all_strict', 'any_strict', 'all', 'any', 'exact')),
       mm_is_template TEXT DEFAULT 'false',
       mm_derivation_scope TEXT DEFAULT 'none',
       mm_max_tokens INTEGER DEFAULT 2048,

@@ -44,6 +44,8 @@ import { WorkspacePagePicker, type SaveToFormat } from './components/workspace-p
 import type { EnvelopeCopyEvent } from '@/lib/envelope-copy-event';
 import { ensureEnvelopeIds } from '@/lib/envelope-markdown';
 import type { UnifiedEnvelope } from '@/lib/api/client';
+import { useChangeGlow, changeGlowClass, type ChangeGlowEvent } from '@/lib/use-change-glow';
+import { subscribeChanges } from '@/lib/use-change-monitor';
 
 const logger = createLogger('ViewsPage');
 
@@ -71,43 +73,58 @@ export default function ViewsPage() {
   const tabsHydratedRef = useRef(false);
   const pendingViewIdFromUrl = useRef<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [mcpAssist, setMcpAssist] = useState(false);
-  const [manualSaving, setManualSaving] = useState(false);
-  const mcpAssistRef = useRef(false);
-  const pendingUpdatesRef = useRef<{ graph?: View['graph']; layout?: View['layout'] } | null>(null);
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [dirtyViewIds, setDirtyViewIds] = useState<Set<string>>(new Set());
+  const dirtyViewIdsRef = useRef<Set<string>>(new Set());
+  // Toast on external (MCP) changes detected by the glow diff — one toast per
+  // event, naming items when known.
+  const notifyChanges = useCallback(
+    (kind: 'view group' | 'view') => (events: ChangeGlowEvent[]) => {
+      for (const e of events) {
+        const name = e.label ? `“${e.label}”` : 'item';
+        if (e.type === 'added') toast.success(`${kind[0].toUpperCase() + kind.slice(1)} ${name} added`);
+        else if (e.type === 'removed') toast.warning(`${kind[0].toUpperCase() + kind.slice(1)} removed (${e.id.slice(0, 12)}…)`);
+        else toast.info(`${kind[0].toUpperCase() + kind.slice(1)} ${name} updated`);
+      }
+    },
+    []
+  );
+  const groupGlow = useChangeGlow(
+    viewGroups.map((g) => ({ id: g.id, updated_at: g.updated_at, label: g.name })),
+    { externalOnly: true, onEvents: notifyChanges('view group') }
+  );
+  const viewGlow = useChangeGlow(
+    views.map((v) => ({ id: v.id, updated_at: v.updated_at, label: v.name })),
+    { externalOnly: true, onEvents: notifyChanges('view') }
+  );
+  const dismissGroupChange = groupGlow.dismiss;
+  const dismissViewChange = viewGlow.dismiss;
+  const suppressNextViewGlow = viewGlow.suppressNext;
   const [loadingViews, setLoadingViews] = useState(true);
   const [layoutOptions, setLayoutOptions] = useState<LayoutOptions>(DEFAULT_LAYOUT_OPTIONS);
   const [routingTunables, setRoutingTunables] = useState<RoutingTunables>(DEFAULT_ROUTING_TUNABLES);
   const [nodeTunables, setNodeTunables] = useState<NodeTunables>(DEFAULT_NODE_TUNABLES);
   const [showEdgeLabels, setShowEdgeLabels] = useState<boolean>(true);
   const handleShowEdgeLabelsChange = useCallback((show: boolean) => {
-    controlsChangedRef.current = true;
     setShowEdgeLabels(show);
   }, []);
   const [showNodeIds, setShowNodeIds] = useState<boolean>(true);
   const handleShowNodeIdsChange = useCallback((show: boolean) => {
-    controlsChangedRef.current = true;
     setShowNodeIds(show);
   }, []);
   const [showHandles, setShowHandles] = useState<boolean>(false);
   const handleShowHandlesChange = useCallback((show: boolean) => {
-    controlsChangedRef.current = true;
     setShowHandles(show);
   }, []);
   const [showNodeColorBar, setShowNodeColorBar] = useState<boolean>(false);
   const handleShowNodeColorBarChange = useCallback((show: boolean) => {
-    controlsChangedRef.current = true;
     setShowNodeColorBar(show);
   }, []);
   const [backgroundVariant, setBackgroundVariant] = useState<BackgroundVariantOption>(DEFAULT_BACKGROUND_VARIANT);
   const handleBackgroundVariantChange = useCallback((variant: BackgroundVariantOption) => {
-    controlsChangedRef.current = true;
     setBackgroundVariant(variant);
   }, []);
   const [topK, setTopK] = useState<number | undefined>(undefined);
   const handleTopKChange = useCallback((value: number) => {
-    controlsChangedRef.current = true;
     setTopK(value);
   }, []);
   const [deletingTabIds, setDeletingTabIds] = useState<string[]>([]);
@@ -115,6 +132,7 @@ export default function ViewsPage() {
   const [activeGroupId, setActiveGroupId] = useState<string>('');
   const [groupActionLoading, setGroupActionLoading] = useState(false);
   const [confirmGroupDelete, setConfirmGroupDelete] = useState(false);
+  const [confirmDiscardTab, setConfirmDiscardTab] = useState<string | null>(null);
   const [groupDialogOpen, setGroupDialogOpen] = useState(false);
   const [groupDialogEditing, setGroupDialogEditing] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
@@ -122,8 +140,12 @@ export default function ViewsPage() {
   const editorRef = useRef<ViewEditorHandle | null>(null);
   const graphContainerRef = useRef<HTMLDivElement | null>(null);
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
-  const [selectedItems, setSelectedItems] = useState<{ nodeIds: string[]; edgeIds: string[] }>({ nodeIds: [], edgeIds: [] });
+  const [selectedItems, setSelectedItems] = useState<{ nodeIds: string[]; edgeIds: string[]; nodes: { id: string; type: string; parentId?: string }[] }>({ nodeIds: [], edgeIds: [], nodes: [] });
   const [findTarget, setFindTarget] = useState<{ id: string; kind: 'node' | 'edge' } | null>(null);
+  // Which view the restore effect has loaded its stored controls into; the
+  // controls-fold effect skips until hydration completes so a freshly loaded
+  // view is not marked dirty by the not-yet-restored default control state.
+  const [controlsHydratedViewId, setControlsHydratedViewId] = useState<string | null>(null);
   const handleFindSelected = useCallback(() => {
     // Use the page-level selection state instead of reading the editor ref,
     // because clicking the toolbar can steal focus and clear React Flow's
@@ -137,12 +159,9 @@ export default function ViewsPage() {
     }
   }, [selectedItems]);
 
-  const controlsChangedRef = useRef(false);
-  const controlsSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleLayoutOptionsChange = useCallback(
     (opts: LayoutOptions) => {
-      controlsChangedRef.current = true;
       setLayoutOptions(opts);
     },
     []
@@ -150,7 +169,6 @@ export default function ViewsPage() {
 
   const handleRoutingTunablesChange = useCallback(
     (opts: RoutingTunables) => {
-      controlsChangedRef.current = true;
       setRoutingTunables(opts);
     },
     []
@@ -158,7 +176,6 @@ export default function ViewsPage() {
 
   const handleNodeTunablesChange = useCallback(
     (opts: NodeTunables) => {
-      controlsChangedRef.current = true;
       setNodeTunables(opts);
     },
     []
@@ -602,26 +619,51 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
   }, []);
 
   const handleViewChange = useCallback(
-    async (updates: { graph?: View['graph']; layout?: View['layout'] }) => {
+    async (updates: { graph?: View['graph']; layout?: View['layout'] }, opts?: { save?: boolean }) => {
       if (!serverId || !bankId || !activeView) return;
 
-      // MCP assist mode: don't auto-save on every change (external MCP edits
-      // would be clobbered). Stash locally; the manual Save button persists.
-      if (mcpAssistRef.current) {
-        pendingUpdatesRef.current = {
-          graph: updates.graph ?? pendingUpdatesRef.current?.graph,
-          layout: updates.layout ?? pendingUpdatesRef.current?.layout,
-        };
-        setHasUnsavedChanges(true);
-        return;
-      }
+      // Apply local edits to state immediately so the canvas reflects them;
+      // the toolbar Save button performs the PATCH. External (MCP) refetches
+      // still call this with save:false to keep local state in sync.
+      // Skip the dirty-mark when the update is content-identical to what is
+      // already stored — mount-time effects (viewport restore, control
+      // hydration echoes) can emit no-op updates that would wrongly enable
+      // the Save button on load.
+      const isNoOp =
+        (!updates.graph || JSON.stringify(updates.graph) === JSON.stringify(activeView.graph)) &&
+        (!updates.layout || JSON.stringify(updates.layout) === JSON.stringify(activeView.layout));
+      setViews((prev) =>
+        prev.map((v) => (v.id === activeView.id ? { ...v, ...updates } : v))
+      );
+      if (opts?.save === false || isNoOp) return;
+      dirtyViewIdsRef.current = new Set(dirtyViewIdsRef.current).add(activeView.id);
+      setDirtyViewIds(new Set(dirtyViewIdsRef.current));
+    },
+    [serverId, bankId, activeView]
+  );
 
+  const handleSaveView = useCallback(
+    async () => {
+      if (!serverId || !bankId || !activeView) return;
+      const pending = activeView;
       setSaving(true);
       try {
-        const result = await viewsApi.update(serverId, bankId, activeView.id, updates);
+        // PATCH the local (dirty) graph/layout — local edits were never on the
+        // server, so re-reading server state here would save a no-op.
+        const result = await viewsApi.update(serverId, bankId, pending.id, {
+          graph: pending.graph,
+          layout: pending.layout,
+        });
+        // Own save: suppress the change-glow this update triggers, since the
+        // glow is meant to signal EXTERNAL (MCP) changes only.
+        suppressNextViewGlow(pending.id, result.updated_at);
+        dirtyViewIdsRef.current = new Set(dirtyViewIdsRef.current);
+        dirtyViewIdsRef.current.delete(pending.id);
+        setDirtyViewIds(new Set(dirtyViewIdsRef.current));
         setViews((prev) =>
-          prev.map((v) => (v.id === result.id ? { ...v, ...updates } : v))
+          prev.map((v) => (v.id === result.id ? result : v))
         );
+        toast.success(`Saved ${result.name}`);
       } catch (err) {
         logger.error('Failed to save view', err);
         toast.error('Failed to save view changes');
@@ -629,53 +671,102 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
         setSaving(false);
       }
     },
-    [serverId, bankId, activeView]
+    [serverId, bankId, activeView, suppressNextViewGlow]
   );
 
-  const handleMcpAssistChange = useCallback((on: boolean) => {
-    mcpAssistRef.current = on;
-    setMcpAssist(on);
-    if (!on) {
-      // Turning assist off discards the stashed (unsaved) changes.
-      pendingUpdatesRef.current = null;
-      setHasUnsavedChanges(false);
-    }
-  }, []);
-
-  const handleManualSave = useCallback(async () => {
-    if (!serverId || !bankId || !activeView) return;
-    const pending = pendingUpdatesRef.current;
-    if (!pending || (!pending.graph && !pending.layout)) return;
-    setManualSaving(true);
-    try {
-      const result = await viewsApi.update(serverId, bankId, activeView.id, pending);
-      setViews((prev) =>
-        prev.map((v) => (v.id === result.id ? { ...v, ...pending } : v))
-      );
-      pendingUpdatesRef.current = null;
-      setHasUnsavedChanges(false);
-    } catch (err) {
-      logger.error('Failed to save view', err);
-      toast.error('Failed to save view changes');
-    } finally {
-      setManualSaving(false);
-    }
-  }, [serverId, bankId, activeView]);
-
-  // MCP assist mode: poll the active view every 5s so external (MCP) changes
-  // appear live; unsaved local stashes are kept, not overwritten.
+  // External (MCP) changes to views/groups: on any successful manage-surface
+  // view call, refetch the lists once so the change-glow diff picks it up.
+  // The active view is refreshed from the server so an open ViewEditor tab
+  // reflects external edits immediately. The real action (insert/update/
+  // Refresh + glow when an external (MCP) change touches views or view
+  // groups — driven by the change-log monitor (the single source of truth),
+  // not by tool-name matching. Toast wording now comes from McpEventToasts.
+  const activeTabIdRef = useRef(activeTabId);
+  useEffect(() => { activeTabIdRef.current = activeTabId; }, [activeTabId]);
+  const tabsRef = useRef(tabs);
+  useEffect(() => { tabsRef.current = tabs; }, [tabs]);
   useEffect(() => {
-    if (!mcpAssist || !serverId || !bankId || !activeView) return;
-    const interval = setInterval(async () => {
-      try {
-        const fresh = await viewsApi.get(serverId, bankId, activeView.id);
-        setViews((prev) => prev.map((v) => (v.id === fresh.id ? fresh : v)));
-      } catch (err) {
-        logger.error('Failed to refresh view', err);
-      }
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [mcpAssist, serverId, bankId, activeView?.id]);
+    if (!serverId || !bankId) return;
+    const VIEW_TABLES = new Set(['views', 'view_groups']);
+    return subscribeChanges((e) => {
+      if (e.type !== 'new') return;
+      const relevant = e.changes.some((c) => c.actor === 'mcp' && VIEW_TABLES.has(c.table));
+      if (!relevant) return;
+      void (async () => {
+        try {
+          const [list, groups] = await Promise.all([
+            viewsApi.list(serverId, bankId),
+            viewGroupsApi.list(serverId, bankId),
+          ]);
+          // Live-refresh the ACTIVE view's full graph+layout from the server so
+          // an open ViewEditor tab reflects external (MCP) edits immediately.
+          if (activeTabIdRef.current) {
+            const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+            if (tab?.viewId) {
+              try {
+                const full = await viewsApi.get(serverId, bankId, tab.viewId);
+                setViews((prev) => {
+                  const exists = prev.some((v) => v.id === full.id);
+                  const next = exists
+                    ? prev.map((v) => (v.id === full.id ? full : v))
+                    : [...prev, full];
+                  return next;
+                });
+              } catch { /* view may have been deleted; tab-close logic below handles it */ }
+            }
+          }
+          setViews((prev) => {
+            // Skip when unchanged (by id+updated_at) so downstream effects
+            // don't refire.
+            const same =
+              prev.length === list.length &&
+              prev.every((v) => {
+                const n = list.find((x) => x.id === v.id);
+                return n && n.updated_at === v.updated_at;
+              });
+            return same ? prev : list;
+          });
+          setViewGroups((prev) => {
+            const same =
+              prev.length === groups.length &&
+              prev.every((g) => {
+                const n = groups.find((x) => x.id === g.id);
+                return n && n.updated_at === g.updated_at;
+              });
+            return same ? prev : groups;
+          });
+          // Close tabs whose view was deleted externally (e.g. via MCP),
+          // and keep open tab labels in sync with renames.
+          setTabs((prev) => {
+            const byId = new Map(list.map((v) => [v.id, v.name]));
+            const next = prev
+              .filter((t) => !t.viewId || byId.has(t.viewId))
+              .map((t) => {
+                const latest = t.viewId ? byId.get(t.viewId) : undefined;
+                return latest !== undefined && latest !== t.label ? { ...t, label: latest } : t;
+              });
+            const same =
+              next.length === prev.length &&
+              next.every((t, i) => t.id === prev[i].id && t.label === prev[i].label);
+            if (!same) {
+              // A view-backed tab disappeared -> it was deleted externally;
+              // switch to a surviving tab if the active one was closed.
+              const closedActive = prev.some((t) => t.id === activeTabIdRef.current) &&
+                !next.some((t) => t.id === activeTabIdRef.current);
+              if (closedActive) {
+                const idx = prev.findIndex((t) => t.id === activeTabIdRef.current);
+                const fallback = next[idx] ?? next[next.length - 1] ?? null;
+                setActiveTabId(fallback?.id ?? '');
+              }
+            }
+            return same ? prev : next;
+          });
+        } catch (err) {
+          logger.error('Failed to refresh views', err);
+        }
+      })();
+    });
+  }, [serverId, bankId]);
   const handleResetControls = useCallback(() => {
     setLayoutOptions(DEFAULT_LAYOUT_OPTIONS);
     setRoutingTunables(DEFAULT_ROUTING_TUNABLES);
@@ -730,22 +821,35 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
       setBackgroundVariant(DEFAULT_BACKGROUND_VARIANT);
       setTopK(undefined);
     }
-    controlsChangedRef.current = false;
-    if (controlsSaveTimeoutRef.current) {
-      clearTimeout(controlsSaveTimeoutRef.current);
-      controlsSaveTimeoutRef.current = null;
-    }
+    setControlsHydratedViewId(activeView.id);
   }, [activeView?.id]);
 
-  // Persist control changes back to the active view after a short idle delay.
+  // Mark the active view dirty when control changes occur AND fold the current
+  // control state into the view's layout, so the toolbar Save button PATCHes
+  // controls (edgeMergeMode etc.) along with graph/layout. The actual PATCH
+  // happens on Save (manual-save mode).
   useEffect(() => {
-    if (!activeView || !controlsChangedRef.current) return;
-    if (controlsSaveTimeoutRef.current) {
-      clearTimeout(controlsSaveTimeoutRef.current);
-    }
-    controlsSaveTimeoutRef.current = setTimeout(() => {
-      controlsChangedRef.current = false;
-      const layout: View['layout'] = {
+    if (!activeView) return;
+    // Fold current control state into the view's layout only when it actually
+    // differs from what is already stored — handleViewChange -> setViews gives
+    // a new activeView identity, which refires this effect, so a flag-based
+    // guard would loop forever. Content comparison breaks the loop.
+    if (controlsHydratedViewId !== activeView.id) return;
+    const controls = activeView.layout?.controls;
+    const sameControls =
+      controls &&
+      JSON.stringify(controls.layoutOptions) === JSON.stringify(layoutOptions) &&
+      JSON.stringify(controls.routingTunables) === JSON.stringify(routingTunables) &&
+      JSON.stringify(controls.nodeTunables) === JSON.stringify(nodeTunables) &&
+      controls.showEdgeLabels === showEdgeLabels &&
+      controls.showNodeIds === showNodeIds &&
+      controls.showHandles === showHandles &&
+      controls.showNodeColorBar === showNodeColorBar &&
+      controls.backgroundVariant === backgroundVariant &&
+      (controls.topK ?? undefined) === (topK ?? undefined);
+    if (sameControls) return;
+    handleViewChange({
+      layout: {
         ...activeView.layout,
         controls: {
           layoutOptions,
@@ -758,15 +862,9 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
           backgroundVariant,
           topK,
         },
-      };
-      handleViewChange({ layout });
-    }, 600);
-    return () => {
-      if (controlsSaveTimeoutRef.current) {
-        clearTimeout(controlsSaveTimeoutRef.current);
-      }
-    };
-  }, [activeView, layoutOptions, routingTunables, nodeTunables, showEdgeLabels, showNodeIds, showHandles, showNodeColorBar, backgroundVariant, topK, handleViewChange]);
+      },
+    });
+  }, [activeView, controlsHydratedViewId, layoutOptions, routingTunables, nodeTunables, showEdgeLabels, showNodeIds, showHandles, showNodeColorBar, backgroundVariant, topK, handleViewChange]);
 
   // Load servers
   useEffect(() => {
@@ -829,10 +927,16 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
       // Update labels of open tabs to match latest names.
       setTabs((prev) => {
         const byId = new Map(list.map((v) => [v.id, v.name]));
-        return prev.map((t) => {
+        let changed = false;
+        const next = prev.map((t) => {
           const latest = t.viewId ? byId.get(t.viewId) : undefined;
-          return latest !== undefined && latest !== t.label ? { ...t, label: latest } : t;
+          if (latest !== undefined && latest !== t.label) {
+            changed = true;
+            return { ...t, label: latest };
+          }
+          return t;
         });
+        return changed ? next : prev;
       });
 
       // If a persisted tab was open but the view no longer exists, close it.
@@ -878,6 +982,7 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
       // active, otherwise in the default "Views WIP" group when it exists.
       const targetGroup = activeGroup ?? viewGroups.find((g) => g.name === 'Views WIP') ?? viewGroups[0];
       const { id } = await viewsApi.create(serverId, bankId, { name, group_id: targetGroup?.id ?? null });
+      dismissViewChange(id);
       toast.success('View created');
       await loadViews();
       setTabs((prev) => {
@@ -904,7 +1009,14 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
     setActiveTabId(tabId);
   }, [views]);
 
+  const pendingDiscardTab = confirmDiscardTab ? tabs.find((t) => t.id === confirmDiscardTab) : null;
+
   const handleCloseTab = useCallback((tabId: string) => {
+    const tab = tabs.find((t) => t.id === tabId);
+    if (tab?.viewId && dirtyViewIdsRef.current.has(tab.viewId)) {
+      setConfirmDiscardTab(tabId);
+      return;
+    }
     setTabs((prev) => {
       const index = prev.findIndex((t) => t.id === tabId);
       const next = prev.filter((t) => t.id !== tabId);
@@ -914,7 +1026,7 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
       }
       return next;
     });
-  }, [activeTabId]);
+  }, [activeTabId, tabs]);
 
   const handleRenameView = useCallback(async (tab: ViewTab, nextLabel: string, nextDescription?: string | null) => {
     if (!serverId || !bankId || !tab.viewId) return;
@@ -923,6 +1035,7 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
         name: nextLabel,
         ...(nextDescription !== undefined ? { description: nextDescription } : {}),
       });
+      dismissViewChange(tab.viewId);
       toast.success('View updated');
       await loadViews();
       setTabs((prev) =>
@@ -932,7 +1045,7 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
       logger.error('Failed to rename view', err);
       toast.error('Failed to rename view');
     }
-  }, [serverId, bankId, loadViews]);
+  }, [serverId, bankId, loadViews, dismissViewChange]);
 
   const handleDeleteView = useCallback(async (tab: ViewTab) => {
     if (!serverId || !bankId || !tab.viewId) return;
@@ -949,6 +1062,7 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
         setActiveTabId(fallback?.id ?? '');
       }
       await viewsApi.delete(serverId, bankId, tab.viewId);
+      dismissViewChange(tab.viewId);
       toast.success('View deleted');
       await loadViews();
     } catch (err) {
@@ -962,7 +1076,7 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
     } finally {
       setDeletingTabIds((prev) => prev.filter((id) => id !== tab.id));
     }
-  }, [serverId, bankId, activeTabId, loadViews, deletingTabIds]);
+  }, [serverId, bankId, activeTabId, loadViews, deletingTabIds, dismissViewChange]);
 
   const activeGroup = useMemo(
     () => viewGroups.find((g) => g.id === activeGroupId) ?? null,
@@ -1010,9 +1124,11 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
           name,
           ...(descChanged ? { description: desc || null } : {}),
         });
+        dismissGroupChange(activeGroup.id);
         toast.success('Group updated');
       } else {
         const { id } = await viewGroupsApi.create(serverId, bankId, { name, ...(newGroupDesc.trim() ? { description: newGroupDesc.trim() } : {}) });
+        dismissGroupChange(id);
         setActiveGroupId(id);
         toast.success('Group created');
       }
@@ -1025,7 +1141,7 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
     } finally {
       setGroupActionLoading(false);
     }
-  }, [serverId, bankId, groupDialogEditing, activeGroup, newGroupName, newGroupDesc, loadViews]);
+  }, [serverId, bankId, groupDialogEditing, activeGroup, newGroupName, newGroupDesc, loadViews, dismissGroupChange]);
 
   const handleConfirmDeleteGroup = useCallback(async () => {
     if (!serverId || !bankId || !activeGroup) return;
@@ -1033,6 +1149,7 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
     try {
       const deletedId = activeGroup.id;
       await viewGroupsApi.delete(serverId, bankId, deletedId);
+      dismissGroupChange(deletedId);
       toast.success('Group deleted — its views were deleted too');
       await loadViews();
       setActiveGroupId((prev) => (prev === deletedId ? '' : prev));
@@ -1043,7 +1160,7 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
     } finally {
       setGroupActionLoading(false);
     }
-  }, [serverId, bankId, activeGroup, loadViews]);
+  }, [serverId, bankId, activeGroup, loadViews, dismissGroupChange]);
 
   const pageToolbar = (
     <div className="flex items-center gap-2 justify-between w-full">
@@ -1067,7 +1184,14 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
               if (value) handleSelectGroup(value);
             }}
             disabled={!serverId || !bankId || viewGroups.length === 0}
-            className="h-8 rounded-md border border-border-default bg-surface-card px-2.5 text-sm text-foreground-muted focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none disabled:opacity-50 min-w-[10rem]"
+            className={cn(
+              'h-8 rounded-md border border-border-default bg-surface-card px-2.5 text-sm text-foreground-muted focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none disabled:opacity-50 min-w-[10rem]',
+              groupGlow.hasChanged && changeGlowClass(
+                groupGlow.kindOf([...groupGlow.removedIds][0] ?? [...groupGlow.changedIds][0] ?? '') === 'removed' ? 'removed'
+                  : groupGlow.addedIds.size > 0 ? 'added'
+                    : 'updated'
+              )
+            )}
             title="Active view group"
           >
             <option value="">{viewGroups.length === 0 ? 'No groups' : 'Select group...'}</option>
@@ -1204,8 +1328,21 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
               onCreate={() => void handleCreateView(generateNewViewName(tabs, views))}
               onRename={handleRenameView}
               onDelete={handleDeleteView}
+              onSave={handleSaveView}
+              saving={saving}
+              dirty={!!activeView && dirtyViewIds.has(activeView.id)}
+              dirtyViewIds={dirtyViewIds}
               onToggleTimeline={() => editorRef.current?.toggleTimeline()}
               onFind={handleFindSelected}
+              onGroupSelection={() => editorRef.current?.groupSelection()}
+              canGroup={selectedItems.nodeIds.length >= 2}
+              onAddToGroup={() => editorRef.current?.addToGroup()}
+              canAddToGroup={
+                selectedItems.nodes.filter((n) => n.type === 'group').length === 1 &&
+                selectedItems.nodes.some((n) => n.type !== 'group' && n.parentId !== selectedItems.nodes.find((g) => g.type === 'group')?.id)
+              }
+              onRemoveFromGroup={() => editorRef.current?.removeFromGroup()}
+              canRemoveFromGroup={selectedItems.nodes.some((n) => n.type !== 'group' && !!n.parentId)}
               onUndo={() => editorRef.current?.undo()}
               onRedo={() => editorRef.current?.redo()}
               onSendToWorkspace={handleSendViewToWorkspace}
@@ -1213,11 +1350,10 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
               canUndo={historyState.canUndo}
               canRedo={historyState.canRedo}
               hasWorkspaceSession={!!activeSession}
-              mcpAssist={mcpAssist}
-              onMcpAssistChange={handleMcpAssistChange}
-              onManualSave={handleManualSave}
-              manualSaving={manualSaving}
-              hasUnsavedChanges={hasUnsavedChanges}
+              changedViewIds={viewGlow.changedIds}
+              removedViewIds={viewGlow.removedIds}
+              viewsChanged={viewGlow.hasChanged}
+              viewGlowKind={viewGlow.kindOf}
             />
 
             <CardContent className="flex-1 min-h-0 p-0 relative" ref={graphContainerRef}>
@@ -1238,6 +1374,7 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
                   backgroundVariant={backgroundVariant}
                   onChange={handleViewChange}
                   saving={saving}
+                  onSave={handleSaveView}
                   topK={topK}
                   onHistoryChange={setHistoryState}
                   onSelectionChange={setSelectedItems}
@@ -1282,6 +1419,40 @@ function envelopeFromEvents(events: EnvelopeCopyEvent[]): UnifiedEnvelope {
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={!!confirmDiscardTab}
+        onOpenChange={(open) => !open && setConfirmDiscardTab(null)}
+        title="Discard unsaved changes?"
+        description={
+          pendingDiscardTab
+            ? `"${pendingDiscardTab.label}" has unsaved canvas changes that have not been written to the server. Closing the tab keeps the server version; the local edits will be lost.`
+            : ''
+        }
+        confirmLabel="Discard changes"
+        cancelLabel="Keep tab open"
+        variant="destructive"
+        onConfirm={() => {
+          const tabId = confirmDiscardTab;
+          setConfirmDiscardTab(null);
+          if (!tabId) return;
+          const tab = tabs.find((t) => t.id === tabId);
+          if (tab?.viewId) {
+            dirtyViewIdsRef.current = new Set(dirtyViewIdsRef.current);
+            dirtyViewIdsRef.current.delete(tab.viewId);
+            setDirtyViewIds(new Set(dirtyViewIdsRef.current));
+          }
+          setTabs((prev) => {
+            const index = prev.findIndex((t) => t.id === tabId);
+            const next = prev.filter((t) => t.id !== tabId);
+            if (activeTabId === tabId) {
+              const fallback = next[index] ?? next[next.length - 1] ?? null;
+              setActiveTabId(fallback?.id ?? '');
+            }
+            return next;
+          });
+        }}
+      />
 
       <ConfirmDialog
         open={!!confirmMergePage}

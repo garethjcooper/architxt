@@ -14,6 +14,8 @@ import {
 } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import type { ResearchStepSummary } from '@/lib/api/client';
+import type { ChangeGlowKind } from '@/lib/use-change-glow';
+import { changeGlowClass, changeGlowOptionBg } from '@/lib/use-change-glow';
 import { cn } from '@/lib/utils';
 
 export type TabKind = 'curated' | 'view';
@@ -63,6 +65,10 @@ interface CuratedPageTabsProps {
   onDeleteCuratedPage: (stepId: number) => Promise<void>;
   onCloseTab: (tabId: string, kind: TabKind, isEmpty: boolean) => void;
   onCloseAllViews?: () => void;
+  /** Per-curated-page glow kind, from the change-glow diff over curatedPages. */
+  glowOf?: (stepId: number) => ChangeGlowKind | undefined;
+  /** Whole-dropdown glow class while any page change is active (like the session selector). */
+  glowSelectorClassName?: string;
 }
 
 export function CuratedPageTabs({
@@ -76,6 +82,8 @@ export function CuratedPageTabs({
   onDeleteCuratedPage,
   onCloseTab,
   onCloseAllViews,
+  glowOf,
+  glowSelectorClassName,
 }: CuratedPageTabsProps) {
   const [confirmDelete, setConfirmDelete] = useState<{ stepId: number; title: string } | null>(null);
   const [renamingPage, setRenamingPage] = useState<{ stepId: number; title: string; description: string } | null>(null);
@@ -116,12 +124,14 @@ export function CuratedPageTabs({
         {tabs.map((tab) => {
           const isActive = activeTabId === tab.id;
           const isCurated = tab.kind === 'curated';
+          const tabGlow = isCurated && tab.stepId != null ? glowOf?.(tab.stepId) : undefined;
           return (
             <div
               key={tab.id}
               onClick={() => onSelect(tab.id)}
               className={cn(
                 'group/tab relative flex items-center gap-1.5 pr-7 pl-2 py-1 rounded border text-[11px] cursor-pointer shrink-0 select-none transition-colors max-w-[18rem]',
+                tabGlow ? changeGlowClass(tabGlow) : '',
                 isActive
                   ? 'bg-accent-primary-bg border-accent-primary-bd text-accent-primary-fg'
                   : 'bg-surface-inset border-border-subtle text-foreground-faint hover:bg-surface-card hover:text-foreground-muted'
@@ -183,21 +193,40 @@ export function CuratedPageTabs({
               }
             }
           }}
-          className="h-6 rounded-md border border-border-default bg-surface-panel px-1.5 text-[11px] text-foreground-muted focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none min-w-[6rem] max-w-[10rem]"
+          className={cn(
+            'h-6 rounded-md border border-border-default bg-surface-panel px-1.5 text-[11px] text-foreground-muted focus:border-focus-ring focus:ring-2 focus:ring-focus-ring-subtle outline-none min-w-[6rem] max-w-[10rem]',
+            glowSelectorClassName
+          )}
         >
           <option value="">Pages...</option>
-          {tabs.map((tab) => (
-            <option key={tab.id} value={tab.id}>
+          {tabs.map((tab) => {
+            const tabGlow = tab.kind === 'curated' && tab.stepId != null ? glowOf?.(tab.stepId) : undefined;
+            return (
+            <option
+              key={tab.id}
+              value={tab.id}
+              className={tabGlow ? changeGlowClass(tabGlow) : undefined}
+              style={{ fontWeight: 600, background: changeGlowOptionBg(tabGlow) }}
+            >
               {tab.label}
             </option>
-          ))}
+            );
+          })}
           {curatedPages
             .filter((p) => p.id != null && !curatedTabIds.has(p.id))
-            .map((p) => (
-              <option key={`page-${p.id}`} value={`page-${p.id}`}>
+            .map((p) => {
+              const glow = p.id != null ? glowOf?.(p.id) : undefined;
+              return (
+              <option
+                key={`page-${p.id}`}
+                value={`page-${p.id}`}
+                className={glow ? changeGlowClass(glow) : undefined}
+                style={{ fontWeight: 600, background: changeGlowOptionBg(glow) }}
+              >
                 {p.intent_text || `Page ${p.id}`}
               </option>
-            ))}
+              );
+            })}
         </select>
         <button
           type="button"

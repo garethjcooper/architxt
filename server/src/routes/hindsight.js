@@ -22,7 +22,7 @@ import { listDirectives as hindsightListDirectives } from '../services/hindsight
 import { pushDirective as pushHindsightDirective } from '../services/hindsight/push-directive.js';
 import { pullDirective as pullHindsightDirective } from '../services/hindsight/pull-directive.js';
 import { pushMentalModel, createMentalModel } from '../services/hindsight/push-mental-model.js';
-import { applySystemTraceContext } from '../services/trace/system-context.js';
+import { applySystemTraceContext, stripSystemContextPreamble } from '../services/trace/system-context.js';
 import { pullMentalModels } from '../services/hindsight/pull-mental-model.js';
 import {
   getBankConfig,
@@ -49,13 +49,14 @@ import {
   dryRunExtract,
 } from '../services/hindsight/index.js';
 import { resolveMemoryEvidence } from '../services/hindsight/evidence.js';
-import { getDocumentsForDiff, getDocument, getAllDocumentContexts, getDocumentByExtId } from '../db/crud/documents.js';
+import { getDocumentsForDiff, getDocument, getAllDocumentContexts, getDocumentByExtId, effectiveDocSourceType } from '../db/crud/documents.js';
 import { getAllDocumentTags, getDocumentTagsByDocId } from '../db/crud/document-tags.js';
 import { getContextDescriptionById } from '../db/crud/contexts.js';
 import {
   listMentalModelsForDiff,
   getMentalModelWithRelations,
   getMentalModelRowByExtId,
+  getMentalModelTags,
   deriveMentalModels,
   composeDerivedMentalModels,
   hasEntityPlaceholders,
@@ -77,7 +78,7 @@ const logger = createLogger('hindsight-route');
 const router = Router();
 
 // Divergence helpers shared with the push path (services/hindsight/document-divergence.js)
-import { isAbsent, metadataEquals, computeDocumentDivergence } from '../services/hindsight/document-divergence.js';
+import { isAbsent, metadataEquals, computeDocumentDivergence, parseTimestamp } from '../services/hindsight/document-divergence.js';
 
 const OBSERVATION_SCOPES = ['per_tag', 'combined', 'all_combinations', 'shared'];
 
@@ -266,7 +267,7 @@ router.get('/diff', async (req, res) => {
         retain_extraction_mode_differs: normalizedArch.retain_extraction_mode !== hind.retain_extraction_mode,
         retain_chunk_size_differs: normalizedArch.retain_chunk_size !== hind.retain_chunk_size,
         entities_allow_free_form_differs: normalizedArch.entities_allow_free_form !== hind.entities_allow_free_form,
-        default_observation_scopes_differs: (normalizedArch.default_observation_scopes ?? 'per_tag') !== hind.default_observation_scopes,
+        default_observation_scopes_differs: (normalizedArch.default_observation_scopes ?? 'combined') !== hind.default_observation_scopes,
         disposition_differs: dispositionDiffers,
       };
 
@@ -702,6 +703,7 @@ router.get('/diff', async (req, res) => {
                   exclude_all_mental_models: normaliseBool(templateRow.mm_exclude_all_mental_models),
                   exclude_mental_model_list: templateRow.mm_exclude_mental_model_list,
                   tags_match_mode: templateRow.mm_tags_match_mode || DEFAULT_TAGS_MATCH_MODE,
+                  tags: (getMentalModelTags(db, templateRow.mm_id)?.data || []).map((t) => t.tag_name),
                 };
                 const [composedFallback] = await composeMentalModelPromptBatch(db, [
                   { model_ext_id: spec.model_ext_id, source_query: spec.source_query },
@@ -1023,7 +1025,7 @@ router.get('/diff', async (req, res) => {
     const ctxRows = ctxResult.data;
     const docContextMap = new Map();
     for (const row of ctxRows) {
-      docContextMap.set(row.doc_id, applySystemTraceContext(row.ctxt_desc, row.doc_source_type));
+      docContextMap.set(row.doc_id, applySystemTraceContext(row.ctxt_desc, effectiveDocSourceType(db, row.doc_id, row.doc_source_type)));
     }
 
     // 3. Categorise + divergence detection
@@ -1609,13 +1611,14 @@ router.get('/compare', async (req, res) => {
       }
     }
 
-    // 5. Fetch architxt context
+    // 5. Fetch architxt context (user context only — the system document-type
+    // context is derived and prepended at push time; divergence compares the
+    // user part on both sides, system preamble stripped).
     let archContext = null;
     if (archRow.ctxt_id) {
       const ctxResult = await getContextDescriptionById(db, archRow.ctxt_id);
       archContext = ctxResult.success ? ctxResult.data : null;
     }
-    archContext = applySystemTraceContext(archContext, archRow.doc_source_type);
 
     // 6. Build field comparison
     const hindTags = h.tags || [];
@@ -1646,13 +1649,24 @@ router.get('/compare', async (req, res) => {
         name: 'context',
         architxt: archContext,
         hindsight: hindContext,
-        same: (isAbsent(archContext) && isAbsent(hindContext)) || archContext === hindContext,
+        // Compare the USER context on both sides: strip the system preamble
+        // (system-trace / system-repository) that push prepends on the
+        // Hindsight side. The system part is derived identically and must
+        // not flag a divergence.
+        same: (() => {
+          const a = stripSystemContextPreamble(archContext).user;
+          const b = stripSystemContextPreamble(hindContext).user;
+          return (isAbsent(a) && isAbsent(b)) || a === b;
+        })(),
       },
       {
         name: 'event_date',
         architxt: archRow.doc_timestamp || null,
         hindsight: hindDate,
-        same: (isAbsent(archRow.doc_timestamp) && isAbsent(hindDate)) || (archRow.doc_timestamp === hindDate),
+        // Compare by instant, not string — architxt may store `.000Z` while
+        // Hindsight returns `+00:00` for the same timestamp.
+        same: (isAbsent(archRow.doc_timestamp) && isAbsent(hindDate)) ||
+          (parseTimestamp(archRow.doc_timestamp).getTime() === parseTimestamp(hindDate).getTime()),
       },
     ];
 
@@ -1971,7 +1985,7 @@ router.post('/bank-settings/push', async (req, res) => {
       retain_extraction_mode: arch.retain_extraction_mode,
       retain_chunk_size: arch.retain_chunk_size,
       entities_allow_free_form: arch.entities_allow_free_form,
-      default_observation_scopes: arch.default_observation_scopes ?? 'per_tag',
+      default_observation_scopes: arch.default_observation_scopes ?? 'combined',
       disposition_empathy: arch.disposition.empathy,
       disposition_literalism: arch.disposition.literalism,
       disposition_skepticism: arch.disposition.skepticism,
@@ -2063,7 +2077,7 @@ router.post('/bank-settings/pull', async (req, res) => {
         ? hindConfig.retain_chunk_size
         : defaults.retain_chunk_size,
       entities_allow_free_form: typeof hindConfig.entities_allow_free_form === 'boolean' ? hindConfig.entities_allow_free_form : defaults.entities_allow_free_form,
-      default_observation_scopes: normalizeObservationScopes(hindConfig.default_observation_scopes, defaults.default_observation_scopes ?? 'per_tag'),
+      default_observation_scopes: normalizeObservationScopes(hindConfig.default_observation_scopes, defaults.default_observation_scopes ?? 'combined'),
       disposition,
     };
 

@@ -72,6 +72,18 @@ export const STANDARD_EDGE_TYPES = Object.freeze([
     c4_description: 'depends on',
     archimate_relationship: 'association',
   },
+  {
+    type_name: 'contains',
+    description: 'A contains or is composed of B as a structural part.',
+    c4_description: 'contains',
+    archimate_relationship: 'composition',
+  },
+  {
+    type_name: 'exposes',
+    description: 'An application component exposes an interface; the interface is the access point through which the component is used.',
+    c4_description: 'exposes interface via',
+    archimate_relationship: 'serving',
+  },
 ]);
 
 /**

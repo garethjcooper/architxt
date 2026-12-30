@@ -33,6 +33,10 @@ const router = Router();
  *         name: client
  *         schema: { type: string }
  *         description: Filter by caller identity (x-architxt-client header value)
+ *       - in: query
+ *         name: session
+ *         schema: { type: string }
+ *         description: Filter by conversation label (x-session-id header value)
  *     responses:
  *       200:
  *         description: Trace rows, newest first
@@ -50,6 +54,7 @@ router.get('/trace', (req, res) => {
     tool: typeof req.query.tool === 'string' ? req.query.tool : undefined,
     method: typeof req.query.method === 'string' ? req.query.method : undefined,
     client: typeof req.query.client === 'string' ? req.query.client : undefined,
+    session: typeof req.query.session === 'string' ? req.query.session : undefined,
   });
   if (!result.success) {
     logger.error('mcp trace list failed', { error: result.error });

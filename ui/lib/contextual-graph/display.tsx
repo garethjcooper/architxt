@@ -122,8 +122,16 @@ export function isCandidateNode(node: DisplayNode): boolean {
   return node.labels.includes('candidate');
 }
 
+export function isStaleNode(node: DisplayNode): boolean {
+  return node.labels.includes('stale');
+}
+
 export function isCandidateEdge(edge: DisplayEdge): boolean {
   return edge.properties.labels?.includes('candidate') ?? false;
+}
+
+export function isStaleEdge(edge: DisplayEdge): boolean {
+  return edge.properties.labels?.includes('stale') ?? false;
 }
 
 export function isGroundedEdge(edge: DisplayEdge): boolean {

@@ -43,6 +43,8 @@ The following fields are shown when you create or edit a mental model in the arc
 | **Any** | Documents matching any model tag are included. |
 | **Exact** | Only documents with exactly the same tag set are included. |
 
+**Any Strict** is the default for newly created mental models and seed templates (changed in v0.5.7 from All Strict). Existing models keep their stored mode — no data migration is applied.
+
 ### Managing settings in bulk
 
 The **Mental Models** page and the **Contextual Graph → Mental Models** tab both let you select one or more models and open **Manage Model Configuration**. The dialog shows one row per setting:
@@ -59,8 +61,10 @@ Check the fields you want to change, choose the new value, and click **Save Chan
 
 A mental model can have:
 
-- **Tags** — Narrow which documents feed the model. Use the **Tags** button on the **Mental Models** page to add or remove tags in bulk.
+- **Tags** — Narrow which documents feed the model. Use the **Tags** button on the **Mental Models** page to add or remove tags in bulk. In the models table, taxonomy and scope tags are shown in their own **Taxonomy** and **Scope** columns, separate from plain **Tags**.
 - **Entities** — Attach specific entities from architxt's contextual graph. Use the **Entities** button to manage them. Entities are used by templates to generate derived models per entity.
+
+Mental models may mix taxonomy **children** and scope tags freely across roots; taxonomy **root** tags (`ARCHITXT-MODEL` / `ARCHITXT-REFERENCE` / `ARCHITXT-CHANGE`) are never allowed on a model — the same rule as documents, which carry only children (enforced server-side with `400 TAXONOMY_CONFLICT`; existing root tags on models are pruned at boot). See [Tags](./tags).
 
 Entities attached to a template carry the parent model's configuration by default, but each attachment can override:
 
@@ -111,7 +115,7 @@ When a mental model has **Entity Template** enabled and attached entities, archi
 
 For each attached entity, architxt:
 
-1. Copies the parent model's settings.
+1. Copies the parent model's settings **and tags** — derived (contextual) model specs inherit the template's tag names, so pushed instances carry the same tags as their backing template and match correctly in the Hindsight diff.
 2. Substitutes placeholder tokens in **External ID**, **Name**, and **Source Query** with entity-specific values.
 3. Applies any per-entity overrides.
 4. Marks the result as derived and records the source entity.

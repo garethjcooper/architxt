@@ -25,14 +25,15 @@ const MAX_ROWS = 5000;
  * @param {string} [row.resultPreview] - short preview of the result payload (<=400 chars)
  * @param {string} [row.operationId]
  * @param {string} [row.client] - caller identity from the x-architxt-client header (or _meta vendor key)
+ * @param {string} [row.session] - conversation label from x-session-id header or _meta['architxt/session']
  */
 export const recordToolCall = (db, row) => dbExec(() => {
   // mtc_ts has a CURRENT_TIMESTAMP default (second precision); write an explicit
   // ms-precision ISO timestamp so the monitoring UI can show sub-second times.
   const ts = row.ts ?? new Date().toISOString();
   stmt(db, `INSERT INTO ${TABLE}
-    (mtc_ts, mtc_method, mtc_tool, mtc_arg_keys, mtc_preview, mtc_params, mtc_budget, mtc_mode, mtc_max_tokens, mtc_duration_ms, mtc_status, mtc_is_error, mtc_result_bytes, mtc_result_preview, mtc_operation_id, mtc_client)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    (mtc_ts, mtc_method, mtc_tool, mtc_arg_keys, mtc_preview, mtc_params, mtc_budget, mtc_mode, mtc_max_tokens, mtc_duration_ms, mtc_status, mtc_is_error, mtc_result_bytes, mtc_result_preview, mtc_operation_id, mtc_client, mtc_session)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     ts,
     row.method ?? '',
     row.tool ?? '',
@@ -49,6 +50,7 @@ export const recordToolCall = (db, row) => dbExec(() => {
     row.resultPreview ?? null,
     row.operationId ?? null,
     row.client ?? null,
+    row.session ?? null,
   );
   // Enforce the cap: delete everything beyond the newest MAX_ROWS.
   stmt(db, `DELETE FROM ${TABLE} WHERE mtc_id NOT IN (
@@ -69,6 +71,36 @@ export const traceToolCall = (db, row) => {
 };
 
 /**
+ * Update outcome fields of a pre-inserted trace row (duration, status,
+ * result preview, ...). Used by the stateless MCP route so the mtc_id exists
+ * before the tool runs and change_log rows can reference it.
+ * @param {Object} db - Database connection
+ * @param {number} mtcId - mtc_id of the pre-inserted row
+ * @param {Object} fields - any of: preview, params, durationMs, status, isError, resultBytes, resultPreview, operationId
+ */
+export const updateToolCall = (db, mtcId, fields) => dbExec(() => {
+  const sets = [];
+  const args = [];
+  const map = {
+    preview: ['mtc_preview', (v) => v ?? null],
+    params: ['mtc_params', (v) => (v ? JSON.stringify(v) : null)],
+    durationMs: ['mtc_duration_ms', (v) => v ?? null],
+    status: ['mtc_status', (v) => v ?? null],
+    isError: ['mtc_is_error', (v) => (v ? 1 : 0)],
+    resultBytes: ['mtc_result_bytes', (v) => v ?? null],
+    resultPreview: ['mtc_result_preview', (v) => v ?? null],
+    operationId: ['mtc_operation_id', (v) => v ?? null],
+  };
+  for (const [key, [col, conv]] of Object.entries(map)) {
+    if (fields[key] !== undefined) { sets.push(`${col} = ?`); args.push(conv(fields[key])); }
+  }
+  if (sets.length === 0) return false;
+  args.push(parseInt(mtcId, 10));
+  const info = stmt(db, `UPDATE ${TABLE} SET ${sets.join(', ')} WHERE mtc_id = ?`).run(...args);
+  return info.changes > 0;
+}, 'mcp-trace.update');
+
+/**
  * Delete all trace rows. Returns the number of rows removed.
  * @param {Object} db
  */
@@ -80,7 +112,7 @@ export const clearToolCalls = (db) => dbExec(() => {
 /**
  * List recent MCP tool calls, newest first.
  * @param {Object} db
- * @param {{limit?: number, tool?: string, method?: string, client?: string}} [opts]
+ * @param {{limit?: number, tool?: string, method?: string, client?: string, session?: string}} [opts]
  */
 export const listToolCalls = (db, opts = {}) => dbExec(() => {
   const limit = Math.min(Math.max(parseInt(opts.limit ?? 200, 10) || 200, 1), 500);
@@ -90,6 +122,7 @@ export const listToolCalls = (db, opts = {}) => dbExec(() => {
   if (opts.tool) { where.push('mtc_tool = ?'); params.push(opts.tool); }
   if (opts.method) { where.push('mtc_method = ?'); params.push(opts.method); }
   if (opts.client) { where.push('mtc_client = ?'); params.push(opts.client); }
+  if (opts.session) { where.push('mtc_session = ?'); params.push(opts.session); }
   if (where.length) sql += ` WHERE ${where.join(' AND ')}`;
   sql += ` ORDER BY mtc_id DESC LIMIT ?`;
   params.push(limit);

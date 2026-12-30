@@ -168,6 +168,18 @@
   --diagram-edge-mental-default: oklch(0.65 0.18 255);
   --diagram-text: oklch(0.75 0 0);
 
+  /* Taxonomy root palette — pills for MODEL/REFERENCE/CHANGE/SCOPE and any
+     future top-level roots (see taxonomyRootColor in lib/taxonomy-rules.ts).
+     Pill surfaces use -bg/-fg/-bd trios derived from the single hue. */
+  --tax-root-scope: oklch(0.65 0.14 300);   /* purple */
+  --tax-root-change: oklch(0.70 0.15 75);  /* amber  */
+  --tax-root-reference: oklch(0.70 0.17 255); /* blue */
+  --tax-root-model: oklch(0.60 0.18 155);  /* green  */
+  --tax-extra-1: oklch(0.70 0.12 25);       /* red    */
+  --tax-extra-2: oklch(0.65 0.15 195);      /* cyan   */
+  --tax-extra-3: oklch(0.72 0.14 330);      /* pink   */
+  --tax-extra-4: oklch(0.70 0.10 180);       /* teal   */
+
   /* Destructive/error surfaces */
   --destructive-bg: oklch(0.55 0.22 25 / 0.15);
   --destructive-bg-hover: oklch(0.55 0.22 25 / 0.25);
@@ -368,6 +380,16 @@
   --diagram-edge-mental-writes: oklch(0.60 0.12 25);
   --diagram-edge-mental-default: oklch(0.55 0.18 255);
   --diagram-text: oklch(0.45 0 0);
+
+  /* Taxonomy root palette — slightly darker for contrast on light surfaces */
+  --tax-root-scope: oklch(0.55 0.14 300);
+  --tax-root-change: oklch(0.60 0.15 75);
+  --tax-root-reference: oklch(0.55 0.17 255);
+  --tax-root-model: oklch(0.50 0.18 155);
+  --tax-extra-1: oklch(0.60 0.12 25);
+  --tax-extra-2: oklch(0.55 0.15 195);
+  --tax-extra-3: oklch(0.62 0.14 330);
+  --tax-extra-4: oklch(0.60 0.10 180);
 
   /* Destructive */
   --destructive-bg: oklch(0.55 0.22 25 / 0.08);
@@ -706,4 +728,48 @@
   border-radius: 0.25rem;
   position: relative;
   z-index: 1;
+}
+
+/* Persistent glow marking an element whose data changed externally
+   (e.g. MCP server edits) since the last refresh. Cleared by state,
+   not by the animation ending. */
+.change-glow {
+  outline: 2px solid var(--accent-primary-solid);
+  outline-offset: -2px;
+  border-color: var(--accent-primary-solid) !important;
+  box-shadow: 0 0 10px 2px var(--accent-primary-solid);
+  border-radius: 0.375rem;
+}
+
+/* Colour-coded change glow variants. Colours come from the semantic
+   presets so light/dark mode stay correct: added = success green,
+   removed = destructive red, updated = tertiary warning orange. */
+.change-glow-added {
+  outline-color: var(--diff-match-fg);
+  border-color: var(--diff-match-bd) !important;
+  box-shadow: 0 0 10px 2px var(--diff-match-bg);
+}
+.change-glow-added { border-color: var(--diff-match-fg) !important; }
+
+.change-glow-removed {
+  outline-color: var(--destructive-fg);
+  border-color: var(--destructive-bd) !important;
+  box-shadow: 0 0 10px 2px var(--destructive-bg);
+}
+.change-glow-removed { border-color: var(--destructive-fg) !important; }
+
+.change-glow-updated {
+  outline-color: var(--accent-tertiary-bd);
+  border-color: var(--accent-tertiary-bd) !important;
+  box-shadow: 0 0 10px 2px var(--accent-tertiary-bg);
+}
+.change-glow-updated { border-color: var(--accent-tertiary-bd) !important; }
+
+/* Group nodes render their own dashed container; suppress React Flow's
+   default .react-flow__node-group box (border/padding/background). */
+.react-flow__node-group {
+  border: none !important;
+  padding: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
 }

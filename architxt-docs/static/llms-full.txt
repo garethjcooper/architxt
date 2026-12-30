@@ -964,16 +964,36 @@ These settings control the `extract-trace` pipeline stage that runs when a trace
 
 All variables are optional. If the model variable is empty, the selected provider's default model is used. The system prompt can be overridden in `.env` if you need to adjust the parser-authoring role; leaving it empty uses the built-in prompt.
 
-## GitDiagram repository analysis service (gds)
+## Entity candidate discovery (LLM)
 
-Repository documents are analyzed by a separate [gitdiagram-serve](https://github.com/garethjcooper/gitdiagram-serve) service. architxt only needs to reach it:
+These settings control the LLM behind the `entity_candidates` MCP manage tool, which proposes new entities from a histogram of recurring terms in your documents (see [Entities](../core-concepts/entities)):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `GITDIAGRAM_SERVICE_URL` | `http://localhost:5002` | URL of the gds service. With the `gitdiagram` Docker Compose profile this is overridden internally to `http://gitdiagram:5002`. |
-| `GITDIAGRAM_TIMEOUT_MS` | `600000` | Max wait for a repository analysis (ms). Analysis is LLM-driven and can take minutes for large codebases. |
+| `ARCHITXT_ENTITY_CANDIDATES_PROVIDER` | `ollama_cloud` | Provider for the candidate-proposal call. |
+| `ARCHITXT_ENTITY_CANDIDATES_MODEL` | *(provider default)* | Model used to propose the candidate markdown table. |
+| `ARCHITXT_ENTITY_CANDIDATES_TEMPERATURE` | `0.0` | Sampling temperature. |
+| `ARCHITXT_ENTITY_CANDIDATES_MAX_TOKENS` | `8192` | Maximum tokens in the response. |
+| `ARCHITXT_ENTITY_CANDIDATES_TIMEOUT_MS` | `300000` | Request timeout in milliseconds (5 minutes). |
+| `ARCHITXT_ENTITY_CANDIDATES_SYSTEM_PROMPT` | *(built-in)* | Custom system prompt override for the proposal call. |
+| `ARCHITXT_ENTITY_CANDIDATES_TASK_PROMPT` | *(built-in)* | Custom task prompt override (`}`, `}`, `}`, `}`, `}` placeholders). |
 
-The gds **service itself** is configured exclusively via `GITDIAGRAM_SERVE_*` variables in the same `.env` (read by compose): `GITDIAGRAM_SERVE_LLM_BASE_URL`, `GITDIAGRAM_SERVE_LLM_API_KEY`, `GITDIAGRAM_SERVE_LLM_MODEL`, `GITDIAGRAM_SERVE_LLM_TEMPERATURE`. The model is service-level only — there is no per-document model override; every repository analysis uses `GITDIAGRAM_SERVE_LLM_MODEL` (gds default `gpt-4o-mini`). Compose-only: `GITDIAGRAM_REPOS_MOUNT` mounts a host directory into the container read-only for analyzing repos by local path.
+## architxt-repo repository analysis service
+
+Repository documents are analyzed by a separate **architxt-repo** service (Forgejo `team-oc/architxt-repo`). architxt only needs to reach it:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ARCHITXT_REPO_SERVICE_URL` | `http://localhost:5002` | URL of the architxt-repo service. With Docker Compose this is overridden internally to `http://architxt-repo:5002`. |
+| `ARCHITXT_REPO_TIMEOUT_MS` | `600000` | Max wait for a repository analysis (ms). Analysis is deterministic and scales with repo size. |
+
+The architxt-repo **service itself** is configured exclusively via `ARCHITXT_REPO_*` variables in the same `.env` (read by compose): `ARCHITXT_REPO_PORT`, `ARCHITXT_REPO_LLM` (default **off**), `ARCHITXT_REPO_LLM_BASE_URL`, `ARCHITXT_REPO_LLM_API_KEY`, `ARCHITXT_REPO_LLM_MODEL`, `ARCHITXT_REPO_LLM_TEMPERATURE`, `ARCHITXT_REPO_GIT_TOKEN`, `ARCHITXT_REPO_REPOS_CACHE_DIR`, `ARCHITXT_REPO_REPOS_FETCH_INTERVAL_MS`, `ARCHITXT_REPO_TS_PARSER`, `ARCHITXT_REPO_TS_GRAMMAR_DIR`. The LLM explanation is opt-in (env `ARCHITXT_REPO_LLM=1` or per-document `processing_options.architxt_repo.explain: true`); analysis runs LLM-free by default. Per-document `processing_options.architxt_repo` fields (`depth`, `maxBlocks`, `maxFiles`, `explain`) override the defaults when set. Compose-only: `ARCHITXT_REPO_REPOS_MOUNT` mounts a host directory into the container read-only for analyzing repos by local path.
+
+:::note No explanation in a repository document
+By design the analysis is deterministic — the document contains the Components/Relationships report tables and External Surface, and `explanation` is `null` unless LLM explanations are enabled (`ARCHITXT_REPO_LLM=1` or the per-document `explain` override).
+:::
+
+The architxt-repo image ships the public CA bundle (`ca-certificates`), so HTTPS clones of public hosts such as GitHub work out of the box. For **internal/self-signed git servers**, set `GIT_SSL_CAINFO` in `server/.env` to the container-internal path of a CA bundle mounted into the `architxt-repo` container (see `server/.env.example`); `GIT_SSL_NO_VERIFY=true` is an internal-only escape hatch.
 
 ## Next steps
 
@@ -1383,24 +1403,47 @@ The **Entities** page has two tabs: **Entities** and **Entity Types**.
 
 ### Entities tab
 
-The tab shows every entity in a table with columns for **Entity ID**, **Pattern**, **Name**, **Type**, **Case**, **Boundary**, **Documents**, **Aliases**, and **Created**. You can:
+The tab shows every entity in a table with columns for **Entity ID**, **Pattern**, **Name**, **Type**, **Relations**, **Case**, **Boundary**, **Documents**, and **Aliases**. The **Relations** column shows the instance-level links this entity participates in (for example `SYS-001 -[contains]-> CON-014`) as pills. You can:
 
 - Filter by entity type.
 - Search across entity id, name, aliases, and type name.
 - Select one or more rows and click **Config** to batch-change type, case match, and word-boundary match.
 - Click **Documents** to find the documents that mention the selected entities.
+- Select one or more rows and click **Refactor** to open the **Refactor entities** dialog (see below).
 - Delete selected entities. Deletion removes the entity; document text itself is unchanged, but any references derived from that entity are removed.
-- Click **Import** to paste a CSV of entities. Required columns include `entity_id`, `entity_name`, and `entity_type`; optional columns include `entity_description`, `entity_aliases`, `case_match`, and `word_boundary_match`.
+- Click **Import** to paste a CSV of entities. Required columns include `entity_id`, `entity_name`, and `entity_type`; optional columns include `entity_description`, `entity_aliases`, `case_match`, `word_boundary_match`, and `parent_entity_id`. The `parent_entity_id` column takes another entity's `entity_id` (not its database row id); it is resolved to that entity and sent as the `related_entity_id` parent link. This is required when the entity's type declares a required incoming type relation — importing such a type without a valid `parent_entity_id` fails. An unknown `parent_entity_id` marks the row invalid before import.
 
 ### Entity Types tab
 
-The tab lists all types with columns for **Type Name**, **Description**, **Pattern**, **Case**, **Boundary**, **C4 Element**, **ArchiMate Element**, and **Created**. You can:
+The tab lists all types with columns for **Type Name**, **Description**, **Pattern**, **Case**, **Boundary**, **C4 Element**, **ArchiMate Element**, **Relations**, and **Tags**. You can:
 
 - Add a new type.
 - Delete selected types. Deleting a type is blocked by the database if entities of that type still exist because `entity_types` has an `ON DELETE RESTRICT` foreign key from `entities`.
-- Click a type row to edit its fields in the **Entity Type Details** dialog, including the C4 and ArchiMate mappings.
+- Click a type row to edit its fields in the **Entity Type Details** dialog, including the C4 and ArchiMate mappings **and its relations** — the embedded relations editor lists the typed relations declared for this type (from-type, edge type, to-type, cardinality, required flag) and saves them atomically with the rest of the type.
+
+## Type relations and instance relations
+
+Two levels of declared relationship exist between entities, managed on the **Entities** page:
+
+- **Type relations** (`entity_type_relations`) declare a typed link between two entity *types*: from-type `-[edge type]->` to-type, with a **cardinality** (default `many`) and a **required** flag. A required relation means every entity of the to-type must carry that incoming link. They are edited in the **relations editor** embedded in the Entity Type Details / create dialog and listed in the **Relations** column of the type table. The seeded standard types ship with `a-sys -[contains]-> a-con` and `a-sys -[exposes]-> a-int`, both required, alongside the standard types `a-sys` (SYS-### systems), `a-con` (CON-### containers), `a-svc` (SVC-### services), and `a-int` (INT-### interfaces).
+- **Instance relations** (`entity_relations`) are the concrete links between two entities, e.g. `SYS-001 -[exposes]-> INT-003`. Each instance relation must be backed by a matching type-relation declaration. They appear in the **Relations** column of the entities table and are managed from the create/view entity dialogs: when the entity's type declares a required incoming relation, a **parent picker** (filtered to entities of the declared from-type) is shown and is required before saving.
+
+A special case is **parent-scoped** entity types: when an entity is created under a type with a required incoming relation, you supply only the raw local name (for example `/health`), and the server composes the stored name as `::`. Name and alias uniqueness are then enforced per parent scope, so the same local name can exist under different parents.
 
 See [Edge Types](./edge-types) for the equivalent registry that controls relationship semantics and exports.
+
+## Refactoring entities
+
+Select one or more entities on the **Entities** tab and click **Refactor** to open the **Refactor entities** dialog. It shows an impact table first — every document, mental model, and relation that references the selected entities, with columns for type, name, detail, the **Entities** involved in that row (so you can see overlap when multiple entities are selected), and matched tag counts — plus filter chips (All / Documents / Models / Relations), a tag-count chip, and a search box. Clicking a document row opens its detection dialog; clicking a model row opens the model details.
+
+Two actions are available from the **Action** dropdown:
+
+- **Remove from documents (keep text)** — strips the entities' tags from all documents, leaving the matched text as plain text, and swaps the document-tag links. An optional **delete entities** checkbox also removes the entities from the catalog.
+- **Replace / collapse into another entity** — picks a target entity and rewrites every tag of the selected entities to point at the target (matched text preserved), then swaps the document-tag links. The optional **Add source names + aliases to target's alias list** checkbox (on by default) copies each source entity's name, aliases, and matched texts into the target's **Aliases**, deduplicated, so future scans still re-detect them — the replace stays repeatable even if tags are later cleared.
+
+Both actions report results as a per-document list — each updated document with its tag count and per-entity counts, plus a **Skipped** section listing any document that would have become malformed (with the reason) — so you can see exactly what changed instead of a single toast.
+
+The same operations are exposed to agents as MCP manage tools — `entity_refactor_preview`, `entity_refactor_remove`, and `entity_refactor_replace` — with `entity_tag_scan` to validate the result afterwards (see [MCP tools](../mcp-server/mcp-server-tools)).
 
 ## How entities fit into architxt
 
@@ -1422,7 +1465,7 @@ Entity types define the shape. Entities are the instances. Document content is s
 
 ## Summary
 
-Entity types classify. Entities identify the concrete items you care about. Aliases, case matching, and word-boundary settings control how architxt recognizes them in documents, and the formatted id pattern keeps entity ids consistent within a type.
+Entity types classify. Entities identify the concrete items you care about. Aliases, case matching, and word-boundary settings control how architxt recognizes them in documents, and the formatted id pattern keeps entity ids consistent within a type. Type relations declare the allowed links between types (and can require a parent); instance relations record the concrete links between entities, shown in the **Relations** columns.
 ---
 
 # Edge Types
@@ -1620,7 +1663,7 @@ Conceptually, a document is a bundle of three things:
 A document can be linked to:
 
 - **One Context** — a bucket such as "Architecture" or "Research 2026". You set this from the documents table using the **Context** button or inside **Document Details**.
-- **Many Tags** — ad-hoc labels used for grouping and bulk operations. The **Tags** button opens a dialog to add or remove tags for selected documents.
+- **Many Tags** — ad-hoc labels used for grouping and bulk operations. The **Tags** button opens a dialog to add or remove tags for selected documents. Taxonomy and scope tags are managed separately via the **Scope** button (see [Tags](./tags)).
 - **Many Metadata entries** — key/value pairs such as `author` or `revision`. The **Metadata** button edits these in bulk.
 - **Authors** — a list of names parsed from the file. You can add or remove authors in the **Document Details** dialog.
 - **Document Date** — the document's own date, independent of when it was uploaded. Set this via the **Config** bulk action or in **Document Details**.
@@ -1640,7 +1683,7 @@ You view this on the **Document Content** tab inside **Document Details**, where
 
 The **View Document** dialog has an **Entity Detection** action that opens a three-pane review modal:
 
-- **Match Review** (left) — the existing **Existing** / **Found** tabs. **Scan** proposes entity tags found in the document; **Insert Tags** applies the selected matches; **Remove Tags** strips all entity markup; **Repair** fixes malformed tags.
+- **Match Review** (left) — the **Existing** / **Found** / **Ambiguous** tabs. **Scan** proposes entity tags found in the document; **Insert Tags** applies the selected matches; **Remove Tags** strips all entity markup; **Repair** fixes malformed tags; **Refresh** re-reads the entity list (left of **Add Entity**). The **Ambiguous** tab holds texts that match more than one entity (same span, different parent scopes) — each ambiguous text is a group of rival matches, and applying it tags **only the radio-chosen entity**, one occurrence at a time (per-occurrence selection), so the same visible text can resolve to different entities in different places.
 - **Document content** (middle) — the document with highlighted entity tags, or plain text via the **Show Plain** toggle. Clicking a match in either sidebar scrolls the document to it.
 - **Helper** (right) — a reference list of all entities, each row showing the entity name, its `TYPE:ENTITY_ID`, and an alias count. Rows expand to show the alias sub-list. A search box filters by entity name, entity id, type name, or alias.
 
@@ -1719,7 +1762,9 @@ The documents table in the architxt UI surfaces the most important facts about e
 |---|---|---|
 | **Document ID** | Internal architxt identifier. | Used throughout the UI and API to refer to the document. |
 | **External ID** | Stable identifier you supply during upload or import. | Maps to Hindsight's [`document_id`](https://hindsight.vectorize.io/developer/api/retain#document_id), so the same id can survive re-imports. |
-| **Type** | Whether the source is an ordinary **Document** or a **Trace** (log/trace file). | Shown as a badge; trace documents use a trace profile during extraction. |
+| **Taxonomy** | The document's taxonomy tags (root base type + child), shown as pills. | Gives the document its structured type — see [Tags](./tags). One root only, enforced server-side. |
+| **Scope** | The document's scope tags (CHANGE documents only), shown as pills. | Qualifies change documents; at least one scope is required. |
+| **Tags** | Plain (non-taxonomy, non-scope) tags only. | Ad-hoc grouping labels. |
 | **Trace Profile** | For trace documents, the name of the trace profile stored in its processing options. | Shows `-` for ordinary documents. Changeable in **Document Details** and via the bulk **Config** action. |
 | **Status** | Current lifecycle state such as **Uploaded**, **Extracting**, or **Extracted**. | Tells you whether the document is ready to use or still being processed. |
 | **Overrides** | Caution badges for any processing stage explicitly disabled in **Document Details**. | Shows at a glance which documents deviate from the default extraction pipeline. |
@@ -1728,7 +1773,8 @@ The documents table in the architxt UI surfaces the most important facts about e
 | **Full Path** | Stored location of the original file. | Used for re-download, re-processing, and integrity checks. |
 | **Processing History** | Log of every status transition. | Audit trail you can inspect in **Document Details**. |
 | **Progress** | Optional extraction progress object. | Shown while a document is actively being extracted. |
-| **Context** | The document's assigned context, if any. | Groups related documents and is sent to Hindsight during sync. Trace documents additionally get a built-in `system-trace` context prepended automatically (see below). |
+| **Context** | The document's assigned (user) context, stored as-is — if any. | Groups related documents and is sent to Hindsight during sync. Trace and repository documents additionally carry a built-in system context (see **Sys Ctxt**); when the document is pushed to Hindsight the system text is prepended automatically, so you never need to type it. |
+| **Sys Ctxt** | The built-in **system context** attached to the document (trace or repository documents), shown as a pill with the full description in its tooltip. Stored separately from the user context (`system_context`) — click any row — including system rows — to read it. | Tells downstream consumers (Hindsight sync, Reflect) what kind of generated content the document holds. |
 | **Document Date** | Timestamp you assign to the document itself. | Independent of upload time; useful for filtering and sorting. |
 
 ## Document states
@@ -1860,7 +1906,7 @@ Documents remain in the table unless explicitly deleted; architxt does not use a
 
 ## Trace documents
 
-A **trace document** is a special source type for log files, trace dumps, and other structured telemetry you want to parse into structured records before they are stored as architxt documents. Trace documents are uploaded through the same **Upload Documents** dialog as ordinary documents, but with the **Trace upload** switch turned on.
+A **trace document** is a special source type for log files, trace dumps, and other structured telemetry you want to parse into structured records before they are stored as architxt documents. Trace documents are uploaded through the same **Upload Documents** dialog as ordinary documents, but with the taxonomy child **ARCHITXT-TRACE** (Model → Trace) selected.
 
 ### When to use a trace document
 
@@ -1876,7 +1922,7 @@ The goal is to extract caller/callee relationships, service names, and operation
 ### Uploading a trace document
 
 1. Open **Upload Documents** from the documents page.
-2. Turn on the **Trace upload** switch.
+2. In the left pane, pick the taxonomy child **`ARCHITXT-TRACE`** (Model → Trace). The document type is now derived from the selected taxonomy child's source type — there is no separate type dropdown.
 3. Optional: choose a **trace profile** from the dropdown. The dropdown lists every profile configured on the **Trace Profiles** page and shows its engine (for example `delimited` or `plaintext`).
 4. Drag files into the drop zone, or click to select them.
 5. Click **Upload**.
@@ -1885,7 +1931,7 @@ Each file becomes a separate trace document with `source_type = trace`. The sele
 
 ### System trace context
 
-Every trace document automatically gets a built-in **`system-trace`** context prepended to whatever context you assign it. This is a fixed code constant (not a row in the Contexts page — it can't be edited, deleted, or counted). It briefly describes the stored **Trace Sequence Analysis** report — the header metadata, one section per mined sequence with its signature, frequency, and Step | Entity | Direction | Token table (Entity and Direction are the key columns, always first, identifying who performed each step and in which direction), and the optional transitions section — so downstream consumers such as Hindsight sync and Reflect know how to read the document. Your selected context text is appended after it, separated by a divider.
+Every trace document automatically carries a built-in **`system-trace`** context, shown in the **Sys Ctxt** column (not a row in the Contexts page — it can't be edited, deleted, or counted). It briefly describes the stored **Trace Sequence Analysis** report — the header metadata, one section per mined sequence with its signature, frequency, and Step | Entity | Direction | Token table (Entity and Direction are the key columns, always first, identifying who performed each step and in which direction), and the optional transitions section — so downstream consumers such as Hindsight sync and Reflect know how to read the document. Your assigned context (the **Context** column) is stored separately and unchanged; when the document is pushed to Hindsight, the system text is prepended to it automatically, separated by a divider.
 
 ### What happens after upload
 
@@ -1905,10 +1951,10 @@ At upload time the UI only needs the **profile name**. The profile itself is res
 
 ### Managing the trace profile on existing documents
 
-The documents list shows each document's **Type** and, for trace documents, its **Trace Profile**. You can change the profile in two places:
+The documents list shows each document's **Taxonomy** and **Trace Profile**. You can change the profile in two places:
 
-- **Document Details dialog** — for a trace document, a **Trace Profile** selector (with a "— none —" option) next to the type badge. Changing it shows a warning that re-extraction with a different profile **may invalidate existing extracted data**, since the stored content was produced by the previous profile. The new value is saved into `processing_options.trace_profile` and applies on the next extraction.
-- **Bulk Config action** — select multiple documents in the list and open **Config**. The dialog has a **Document Date** field (as before) and, when the selection contains trace documents, a **Trace Profile** row showing the majority value across the selected trace documents. Setting it sends `POST /api/v1/documents/batch/updateconfig` with both `timestamp` and `trace_profile`; the timestamp applies to **all** selected documents, while `trace_profile` applies **only to documents of type Trace** — non-trace documents in the selection are skipped for that field (the response reports `trace_docs_updated` and `trace_docs_skipped`). The same re-extraction warning is shown when the profile value actually changes.
+- **Document Details dialog** — for a trace document (taxonomy child `ARCHITXT-TRACE`), a **Trace Profile** selector (with a "— none —" option). Changing it shows a warning that re-extraction with a different profile **may invalidate existing extracted data**, since the stored content was produced by the previous profile. The new value is saved into `processing_options.trace_profile` and applies on the next extraction.
+- **Bulk Config action** — select multiple documents in the list and open **Config**. The dialog has a **Document Date** field (as before) and, when the selection contains trace documents, a **Trace Profile** row showing the majority value across the selected trace documents. Setting it sends `POST /api/v1/documents/batch/updateconfig` with both `timestamp` and `trace_profile`; the timestamp applies to **all** selected documents, while `trace_profile` applies **only to documents whose taxonomy child is `ARCHITXT-TRACE`** — other documents in the selection are skipped for that field (the response reports `trace_docs_updated` and `trace_docs_skipped`). The same re-extraction warning is shown when the profile value actually changes.
 
 ### What extraction stores for a trace document
 
@@ -1916,25 +1962,39 @@ The trace extraction stage (`extract-trace` pipeline stage) reads the raw source
 
 ## Repository documents
 
-A **repository document** analyzes a git repository through the gitdiagram-serve (gds) service and stores the result as an architecture diagram. Instead of uploading a file, you give architxt a **repository URI** — an `https://…`/`git@…` remote URL or a local path the gds service can reach.
+A **repository document** analyzes a git repository through the **architxt-repo** service and stores the result as an architecture report. Instead of uploading a file, you give architxt a **repository URI** — an `https://…`/`git@…` remote URL or a local path the architxt-repo service can reach.
 
 ### Uploading a repository
 
 1. Open **Upload Documents** from the documents page.
-2. Switch the upload mode to **Repository** and enter the repo URI (remote URL or path).
+2. In the left pane, pick the taxonomy child **`ARCHITXT-REPO`** (Model → Repository). You can add **several repository URIs at once** — each becomes its own repository document in one upload.
 3. Click **Upload**.
 
-The repo URI is validated server-side and stored on the document as its **source path** and **full path** (`doc_full_path = repo_uri`); the display filename is derived from the URI. There is no uploaded file — the repository itself is the source. The document is stamped with the `ARCHITXT-REPO` system tag and gets the built-in **`system-repository`** context auto-prepended (like `system-trace`), so Hindsight sync and Reflect know the content is a repository analysis.
+The repo URI is validated server-side and stored on the document as its **source path** and **full path** (`doc_full_path = repo_uri`); the display filename is derived from the URI. There is no uploaded file — the repository itself is the source. The document is stamped with the `ARCHITXT-REPO` taxonomy tag and carries the built-in **`system-repository`** context in its **Sys Ctxt** column (like `system-trace`, and prepended automatically when pushed to Hindsight), so sync and Reflect know the content is a repository analysis.
 
 ### What extraction stores for a repository document
 
-The `extract-repository` stage sends the URI to the gds service and builds the document's Markdown as:
+The `extract-repository` stage sends the URI to the architxt-repo service and builds the document's Markdown as:
 
-- a **provenance header** — `> <repo URI> @ <full commit SHA> · <commit date>`, so the document records exactly which commit the diagram describes;
-- the **explanation prose** returned by gds;
-- the **Mermaid diagram** in a fenced code block.
+- a **provenance header** — `> <repo URI> @ <full commit SHA> · <commit date>`, so the document records exactly which commit the report describes;
+- an optional **explanation paragraph** (only when the analysis ran with LLM explanations enabled — off by default);
+- the deterministic **graph report** — `## Components` (every grouping box: parts, folders, fold groups, files, externals, with depth/kind/LOC) and `## Relationships` (box-level edges with counts and `file:line` evidence);
+- the **External Surface** tables: **Exposed** routes with **Kind / Detail / Component / Confidence** columns, and **Consumed** external hosts (target + via).
 
-The stored diagram updates only when you re-run extraction — gds has no cache, so a re-extract after pulling the repo produces the current state.
+The stored report updates only when you re-run extraction — a re-extract after pulling the repo produces the current state.
+
+### Per-document architxt-repo overrides
+
+In the **Document Details** dialog of a repository document, the **architxt-repo overrides** section lets you override report settings for that document only. Blank fields fall back to the service env defaults. Available fields:
+
+| Field | Service default | Effect |
+|---|---|---|
+| Max files scanned | 100000 | Cap on source files scanned for facts |
+| Max top-level parts | 12 | Cap on top-level parts in the report |
+| **Report depth** | **overview** | `overview` = top-level parts; `detailed` = parts + 1 level; `everything` = as deep as the 300-box budget allows; `all` = full flat box tree |
+| LLM explanation | off | `on` adds a one-paragraph LLM summary of the architecture |
+
+Overrides are stored in `processing_options.architxt_repo` and sent to architxt-repo on the next extraction.
 ---
 
 # Mental Models
@@ -1980,6 +2040,8 @@ The following fields are shown when you create or edit a mental model in the arc
 | **Any** | Documents matching any model tag are included. |
 | **Exact** | Only documents with exactly the same tag set are included. |
 
+**Any Strict** is the default for newly created mental models and seed templates (changed in v0.5.7 from All Strict). Existing models keep their stored mode — no data migration is applied.
+
 ### Managing settings in bulk
 
 The **Mental Models** page and the **Contextual Graph → Mental Models** tab both let you select one or more models and open **Manage Model Configuration**. The dialog shows one row per setting:
@@ -1996,8 +2058,10 @@ Check the fields you want to change, choose the new value, and click **Save Chan
 
 A mental model can have:
 
-- **Tags** — Narrow which documents feed the model. Use the **Tags** button on the **Mental Models** page to add or remove tags in bulk.
+- **Tags** — Narrow which documents feed the model. Use the **Tags** button on the **Mental Models** page to add or remove tags in bulk. In the models table, taxonomy and scope tags are shown in their own **Taxonomy** and **Scope** columns, separate from plain **Tags**.
 - **Entities** — Attach specific entities from architxt's contextual graph. Use the **Entities** button to manage them. Entities are used by templates to generate derived models per entity.
+
+Mental models may mix taxonomy **children** and scope tags freely across roots; taxonomy **root** tags (`ARCHITXT-MODEL` / `ARCHITXT-REFERENCE` / `ARCHITXT-CHANGE`) are never allowed on a model — the same rule as documents, which carry only children (enforced server-side with `400 TAXONOMY_CONFLICT`; existing root tags on models are pruned at boot). See [Tags](./tags).
 
 Entities attached to a template carry the parent model's configuration by default, but each attachment can override:
 
@@ -2048,7 +2112,7 @@ When a mental model has **Entity Template** enabled and attached entities, archi
 
 For each attached entity, architxt:
 
-1. Copies the parent model's settings.
+1. Copies the parent model's settings **and tags** — derived (contextual) model specs inherit the template's tag names, so pushed instances carry the same tags as their backing template and match correctly in the Hindsight diff.
 2. Substitutes placeholder tokens in **External ID**, **Name**, and **Source Query** with entity-specific values.
 3. Applies any per-entity overrides.
 4. Marks the result as derived and records the source entity.
@@ -2381,50 +2445,67 @@ Metadata is a flexible key/value layer for documents. Create your own pairs, imp
 URL: https://architxtlabs.com/core-concepts/tags
 # Tags
 
-Tags in architxt are simple badge-style labels you attach to documents. They work like lightweight categories: `Project-Alpha`, `Billing-Module`, `Draft`, or `Reviewed`. Tags help you group documents in the UI, scope mental models, and drive Hindsight retention through both [`tags`](https://hindsight.vectorize.io/developer/api/retain#tags-and-document_tags) and [`document_tags`](https://hindsight.vectorize.io/developer/api/retain#tags-and-document_tags).
+Tags in architxt are badge-style labels you attach to documents and mental models. Plain tags work like lightweight categories: `Project-Alpha`, `Billing-Module`, `Draft`, or `Reviewed`. On top of plain tags, architxt has a **taxonomy** meta layer (v0.5.7) that gives every document a structured type, and **scopes** that qualify change documents.
 
-A document can have **many tags** at once. Tags are managed on the **Tags** page and applied from the **Documents** page.
+A document or model can have **many tags** at once. Tags are managed on the **Tags** page and applied from the **Documents** page and the **Mental Models** page.
 
-## Creating and managing tags
+## Tag kinds
 
-Open the **Tags** page from the main navigation. The page lists every tag with its **Tag ID**, **Name**, **Documents** count, **Generated By** source, and creation time.
+Every tag carries a **kind**:
 
-You can:
+| Kind | What it is | Example |
+|---|---|---|
+| *(plain)* | A user-created free-form label. | `Draft`, `Billing-Module` |
+| **Taxonomy** | Part of the built-in document-type tree: a base root (`ARCHITXT-MODEL` / `ARCHITXT-REFERENCE` / `ARCHITXT-CHANGE`) with child types underneath it. | `ARCHITXT-CHANGE` → `ARCHITXT-HLD` |
+| **Scope** | A user-defined qualifier that applies to **CHANGE** documents only. Named with the `ARCHITXT-SCOPE-` prefix. | `ARCHITXT-SCOPE-PAYMENTS` |
 
-- Click **Add** to create a tag. Only a name is required.
-- Click **Import** to paste a CSV of tag names. The optional header is `tag_name`; one tag per row.
-- Select one or more tags and click **Delete**. Deleting a tag removes it from any documents that use it; the documents themselves stay in architxt.
-- Search by name or generated-by source.
+Names starting with `ARCHITXT-` are **reserved** for the taxonomy/scope meta layer: creating or renaming a plain tag to an `ARCHITXT-*` name is rejected with `400` — use the Taxonomy or Scopes tabs instead.
 
-Click a tag row to open **Tag Details**. From there you can edit the name. If the tag is assigned to any documents that have already been synced to Hindsight, the dialog warns you that renaming it may cause a mismatch on the next sync.
+## The Tags page
+
+The **Tags** page has three tabs:
+
+- **Tags** — every plain tag with its **Tag ID**, **Name**, **Documents** count, **Generated By** source, and creation time. Click **Add** to create one (only a name is required), **Import** to paste a CSV (`tag_name` header, one per row), or select rows and **Delete** (the tag is removed from all documents that use it). Click a row to open **Tag Details** and rename it. If the tag is assigned to documents already synced to Hindsight, the dialog warns that renaming may cause a mismatch on the next sync.
+- **Taxonomy** — the document-type tree grouped by base type. Base types and their built-in children are **system tags** (`generated_by = system`) and are read-only: they cannot be edited, renamed, or deleted (attempts return `403 FORBIDDEN`). You can add your own **user-defined children** under a base type via the add/edit modal (name must start with `ARCHITXT-`, plus a display name and description).
+- **Scopes** — all scope tags (system + user). Add a scope with **Add** (name must start with `ARCHITXT-SCOPE-`); user scopes can be edited and deleted.
+
+### Taxonomy structure
+
+The seeded taxonomy is:
+
+| Base type | Display name | Built-in children |
+|---|---|---|
+| `ARCHITXT-MODEL` | Model | `ARCHITXT-COMPONENT-DESIGN` (Component Design), `ARCHITXT-REPO` (Repository), `ARCHITXT-TRACE` (Trace) |
+| `ARCHITXT-REFERENCE` | Reference | `ARCHITXT-DOMAINS` (Domains), `ARCHITXT-ADRS` (ADRs), `ARCHITXT-BUSINESS-CAPABILITIES` (Business Capabilities), `ARCHITXT-SYSTEM-DOCUMENTATION` (System Documentation) |
+| `ARCHITXT-CHANGE` | Change | `ARCHITXT-REQUIREMENTS` (Requirements), `ARCHITXT-MSD-SAD` (MSD / SAD), `ARCHITXT-DSD` (DSD), `ARCHITXT-HLD` (HLD) |
+
+A taxonomy tag's **parent is locked at creation**: `PUT /tags/:id` rejects `parent_id` changes (the dropdown is disabled in the edit modal). Display name and description remain editable.
+
+Some taxonomy children also carry a **source type** (`tag_source_type`): `ARCHITXT-COMPONENT-DESIGN` = `document`, `ARCHITXT-REPO` = `repository`, `ARCHITXT-TRACE` = `trace`. A document's source type is derived from its taxonomy child tag — see [Documents](./documents).
+
+### The taxonomy guard
+
+A document may carry taxonomy tags from **one root only** — you cannot put `ARCHITXT-MODEL` + `ARCHITXT-CHANGE` on the same document. A taxonomy **root and its children are mutually exclusive**: selecting a root tag means "the whole root" (coarse scope), while child tags alone select just those children (fine grain) — adding a root removes its children and vice versa; siblings of the same root may be combined. This is enforced **server-side** on every write path (batch tag updates, single-document updates, upload): violations return `400 TAXONOMY_CONFLICT`. On startup, existing documents that still carry a root+child pair are cleaned up automatically: the **child** is kept (matching fresh installs) and the redundant root link is removed.
+
+Mental models are looser: they may mix taxonomy and scope tags freely, but a taxonomy root and its own children are mutually exclusive in the same way.
+
+## Scopes
+
+Scopes qualify **CHANGE** documents. MODEL and REFERENCE documents are 1:1 with their root, so they take no scopes — scopes are user-defined only (there are no seeded `ARCHITXT-SCOPE-*` system tags). In the documents table the **Scopes** toolbar button is enabled only when every selected document carries the `ARCHITXT-CHANGE` taxonomy, and saving requires **at least one scope** to remain on each change document.
 
 ## Applying tags to documents
 
 Tags are assigned from the **Documents** page:
 
 1. Select one or more documents.
-2. Click the **Tags** button.
-3. The **Manage Tags** dialog shows:
-   - **On All Documents** — tags currently shared by every selected document.
-   - **On Some Documents** — tags that apply to only a subset.
-   - **Marked for Removal** — tags that will be removed when you save.
-   - **Available to Add** — tags not currently on any selected document.
+2. Click **Tags** to manage plain tags, or **Scope** to set taxonomy + scope tags. The dialogs show pill lists: **On All Documents**, **On Some Documents**, **Marked for Removal**, and **Available to Add**.
+3. Click **Save Changes** to apply.
 
-Click a tag to add it, click it again to remove it, and click **Save Changes** to apply the result to all selected documents. A document can have **many tags** at the same time.
-
-You can also assign tags at upload time. In the **Upload** dialog, choose tags from the shared batch settings and every uploaded document will receive them automatically.
+The documents table shows **Taxonomy** and **Scope** columns separately from the plain **Tags** column. The **View Document** dialog splits the same three groups into separate sections. You can also assign tags at upload time in the **Upload** dialog, which has dedicated taxonomy/scope/plain-tag columns.
 
 ## System tags
 
-In addition to user-created tags, architxt maintains a small set of **system tags** (`generated_by = system`) that mark a document's source type:
-
-| Tag | Stamped on |
-|---|---|
-| `ARCHITXT-DOC` | Every ordinary document |
-| `ARCHITXT-TRACE` | Every trace document |
-| `ARCHITXT-REPO` | Every repository document |
-
-The matching tag is applied automatically when the document is created — you don't add it manually. System tags are **read-only**: they cannot be edited, renamed, or deleted (delete/update attempts are rejected with `403 FORBIDDEN`), following the same pattern as system metadata. Tag *associations* are still allowed, so you can remove a system tag from a document or re-add it via the Manage Tags dialog, but the tag itself stays. Existing documents created before this feature are not backfilled; the stamp applies to new documents only.
+In addition to user-created tags, architxt maintains **system tags** (`generated_by = system`). The seeded taxonomy base types and their built-in children are system tags. System tags are **read-only**: they cannot be edited, renamed, or deleted (`403 FORBIDDEN`), following the same pattern as system metadata. Tag *associations* are still allowed, so you can remove a system tag from a document or re-add it via the dialogs, but the tag itself stays. Existing documents created before the taxonomy layer are **backfilled**: each document is linked to the taxonomy root and the child matching its legacy source type.
 
 ## Where tags are used
 
@@ -2438,19 +2519,18 @@ In architxt, tags are also used to scope **Mental Models**. A mental model's **T
 ## How tags fit into architxt
 
 ```text
-         Tags
-          │
-          ├──► Mental Models / Reflect
-          │
-          ▼
-     Documents  ──────►  Hindsight Memory Bank
+       Taxonomy / Scopes / Tags
+                 │
+     ┌───────────┼───────────┐
+     ▼           ▼           ▼
+ Documents   Mental Models  Hindsight Memory Bank
 ```
 
 Tags sit above individual documents. They are not part of the document text, but they travel with the document into Hindsight and influence which documents participate in mental models and Reflect workflows.
 
 ## Summary
 
-Tags are quick, flexible labels for documents. Create them once, apply them to many documents, and they become part of both the architxt filtering model and the Hindsight memory-bank tagging model.
+Plain tags are quick, flexible labels. The taxonomy layer gives documents a structured type (one root, children under it), and scopes qualify change documents. Create tags once, apply them to many documents, and they become part of both the architxt filtering model and the Hindsight memory-bank tagging model.
 ---
 
 # Bank Settings
@@ -2486,7 +2566,7 @@ Extraction settings control how Hindsight breaks up and processes source materia
 | **Retain Extraction Mode** | Chooses the extraction strategy: `concise`, `verbose`, `custom`, `verbatim`, or `chunks`. | [`retain_extraction_mode`](https://hindsight.vectorize.io/developer/api/memory-banks#retain_extraction_mode) |
 | **Retain Chunk Size** | Maximum chunk size, in tokens, used when splitting documents for retention. | [`retain_chunk_size`](https://hindsight.vectorize.io/developer/api/memory-banks#retain_chunk_size) |
 | **Entities Allow Free Form** | When enabled, the model can create free-form entity labels instead of only using pre-defined architxt entities. | Part of the retain configuration sent to Hindsight |
-| **Default Observation Scopes** | How observations are scoped during consolidation: `per_tag` (one pass per tag), `combined` (single pass with all tags), `all_combinations`, or `shared` (one global untagged scope). Defaults to `per_tag`. | [`default_observation_scopes`](https://hindsight.vectorize.io/developer/api/memory-banks) |
+| **Default Observation Scopes** | How observations are scoped during consolidation: `per_tag` (one pass per tag), `combined` (single pass with all tags), `all_combinations`, or `shared` (one global untagged scope). Defaults to `combined`. | [`default_observation_scopes`](https://hindsight.vectorize.io/developer/api/memory-banks) |
 
 ### Disposition
 
@@ -2892,10 +2972,12 @@ Views are opened as tabs in the panel header.
 The **MCP assist** slider sits in the panel header, left of the **Controls** slider. It is off by default and everything behaves as usual. When you turn it **on** — useful when an agent is editing the same view over MCP — auto-save on every change is suspended:
 
 - Your local edits (node moves, graph changes, control tweaks) are held unsaved instead of overwriting the server state, so MCP-side changes are not clobbered.
-- A **Save** button (disk icon) appears next to the rename pencil; it is highlighted when there are unsaved changes. Click it to persist everything at once.
+- A **Save** button (disk icon) appears next to the rename pencil; it is highlighted when there are unsaved changes (dirty dot on the tab). Click it to persist everything at once.
 - The active view **refreshes automatically every 5 seconds**, so changes made over MCP appear live on the canvas.
 
-Turn the slider off to return to per-change auto-save; any still-unsaved local changes are discarded.
+Turn the slider off to return to per-change auto-save; any still-unsaved local changes are discarded (you'll be asked to confirm).
+
+While an agent works over MCP, external edits surface here and elsewhere as **toasts** and a **three-colour change glow** (green = added, orange = updated, red = removed) — see [MCP UI assist](../mcp-server/mcp-ui-assist) for the standard meaning of these signals.
 
 ### View groups
 
@@ -2968,6 +3050,7 @@ The **Entities** panel is the left column of the Views page. It lists every grou
 - Expanding an entity reveals its edges grouped by directed endpoint pair (`source → target`).
 - The group header represents all edges between the same two entities, regardless of edge type or label.
 - Expanding a group shows the individual edges underneath, including the underlying grounded edge and any contextualised variants.
+- Entities deleted from the entity catalog are **stale**: their working-graph node is marked stale and the entity is excluded from this palette (and from view sync) until re-created.
 
 ## Filters
 
@@ -3344,9 +3427,14 @@ Click the **Options** switch to show the Reflect-specific options. The defaults 
 |---|---|---|
 | **Fact types** | `world`, `observation` | Restricts the kinds of facts Reflect can draw on. |
 | **Budget** | `high` | How much retrieval and generation effort to spend. Options are `low`, `mid`, `high`. |
+| **Tags match** | `any` | How the tag filter (below) is matched: **Any** / **All** (a fact with any/all of the tags), the strict variants, or **Exact** (the exact tag set). Shown under Budget in the options. |
 | **Max tokens** | `4096` | Maximum length of the generated response. |
 | **Include source facts** | Off | When on, the response includes the source facts used to generate it. |
 | **Exclude mental models** | Off | When on, Reflect ignores plain and derived mental models attached to entities. |
+
+### Tag filter
+
+Next to the query bar, the **Tags** button opens a picker that filters Reflect results to facts carrying the selected tags. It offers **plain tags alongside taxonomy children and scopes** (all shown as colour-coded pills). The chosen tags and match mode apply to the query; the selection is session-scoped — navigating away clears it.
 
 ### Submitting and status
 
@@ -4420,6 +4508,7 @@ The table columns are:
 | Column | What it shows |
 |---|---|
 | **Model** | The display name of the template the model was derived from, such as `Entity Summary`, `Edge Context`, or a custom template. |
+| **TYPE** | The model kind as a pill: **PLAIN** (stored directly on the entity), **DERIVED** (expanded from an entity template), or **CONTEXTUAL** (managed by the contextual graph). |
 | **Scope** | Whether the model is scoped to a **Node** or an **Edge**. |
 | **Target** | The concrete node or edge pair the model is bound to. |
 | **External ID** | The stable Hindsight `ext_id` of the model. |
@@ -4858,7 +4947,7 @@ In the UI:
 5. If it does not exist, a new document is created with `doc_generated_by: import`, the source file is written to storage, and tags/metadata are attached.
 
 :::tip[Tags and metadata on pull]
-Pulled tags and metadata are created with `import` provenance so they can be identified as coming from a Hindsight sync rather than user input. Reserved system keys (`architxt-*`) are **not** re-created as import rows — the document is linked to the existing system preset row, whose value is computed live from the document's own fields. If the pulled context begins with a system document-type preamble (e.g. `system-trace`), the preamble is stripped before storing the user context, since it is re-derived automatically on the next push.
+Pulled tags and metadata are created with `import` provenance so they can be identified as coming from a Hindsight sync rather than user input. Reserved system keys (`architxt-*`) are **not** re-created as import rows — the document is linked to the existing system preset row, whose value is computed live from the document's own fields. The pulled context may begin with a system document-type preamble (e.g. `system-trace`); the preamble is stripped and the document's separate system context (`doc_system_ctxt_id`) is set from the effective source type, while the remaining user context is stored unchanged in `ctxt_id`.
 :::
 
 ## Field mapping
@@ -5272,7 +5361,7 @@ Bank settings map to the Hindsight bank config fields described in the [memory b
 | Retain Extraction Mode | `retain_extraction_mode` | One of `concise`, `verbose`, `custom`, `verbatim`, `chunks`. |
 | Retain Chunk Size | `retain_chunk_size` | Integer token budget. |
 | Entities Allow Free Form | `entities_allow_free_form` | Boolean. |
-| Default Observation Scopes | `default_observation_scopes` | One of `per_tag`, `combined`, `all_combinations`, `shared`; architxt defaults to `per_tag`. |
+| Default Observation Scopes | `default_observation_scopes` | One of `per_tag`, `combined`, `all_combinations`, `shared`; architxt defaults to `combined`. |
 | Disposition | `disposition_empathy`, `disposition_literalism`, `disposition_skepticism` | Three integer traits, typically 1–5. |
 
 ## Typical workflows
@@ -5307,8 +5396,8 @@ This section documents the current profile model end to end:
 
 Trace profiles are used in three places:
 
-1. **Trace document upload** — when you upload a file with **Trace upload** enabled, you can pick a profile. The profile name is stored in the document's processing options and applied during extraction.
-2. **Document management** — the documents list shows each document's **Type** (`Document` or `Trace`) and, for trace documents, its **Trace Profile**. The **Document Details** dialog and the multi-select **Config** bulk action let you change the profile on existing trace documents.
+1. **Trace document upload** — when you upload a file with the taxonomy child **ARCHITXT-TRACE** selected, you can pick a profile. The profile name is stored in the document's processing options and applied during extraction.
+2. **Document management** — the documents list shows each document's **Taxonomy** and, for trace documents, its **Trace Profile**. The **Document Details** dialog and the multi-select **Config** bulk action let you change the profile on existing trace documents.
 3. **The Trace Profiles page** — where you create, edit, version, and test profiles against sample data without uploading a full document.
 
 A profile is not tied to a single file. Any number of trace documents can reference the same profile, and the profile is resolved at extraction time, so editing a profile affects the next extraction run. Changing a trace document's profile warns that re-extraction may invalidate existing extracted data.
@@ -5377,7 +5466,7 @@ Validation and previews always run against the **current** config JSON in the ed
 Once a profile is ready, you apply it by uploading a trace document:
 
 1. Go to **Documents → Upload Documents**.
-2. Enable the **Trace upload** switch.
+2. Select the taxonomy child **ARCHITXT-TRACE** (Model → Trace) — the document type is derived from the taxonomy tag.
 3. Select the profile from the dropdown.
 4. Upload the file.
 
@@ -5773,13 +5862,14 @@ Each architxt server row can declare an **MCP default server and bank** (managed
 - [Tools and exploration ladder](./mcp-server-tools) — every tool, what it returns, and the required answer workflow
 - [Async operations](./mcp-server-async) — the handle/poll pattern for the long-running `ask` call
 - [Protocols, envelopes, and conventions](./mcp-server-protocol) — request shape, result envelope, error model, payload-trimming knobs
+- [MCP UI assist](./mcp-ui-assist) — how the UI shows live agent edits (activity pill, toasts, change-glow colours) and caller authentication
 ---
 
 # Tools and the Exploration Ladder
 URL: https://architxtlabs.com/mcp-server/mcp-server-tools
 # Tools and the Exploration Ladder
 
-The MCP server exposes **37 query tools** on `POST /mcp` plus two manage tools on `POST /mcp/manage`, and three resources on the query endpoint. Tool descriptions are the primary guidance surface: each one names when to use it, its place in the workflow, and its tuning knobs. The server `instructions` and the `architxt://workflow` resource define the required answer sequence (below).
+The MCP server exposes **37 query tools** on `POST /mcp` plus thirty-one manage tools on `POST /mcp/manage`, and five resources on the query endpoint. Tool descriptions are the primary guidance surface: each one names when to use it, its place in the workflow, and its tuning knobs. The server `instructions` and the `architxt://workflow` resource define the required answer sequence (below).
 
 ## The answer workflow (required sequence)
 
@@ -5800,6 +5890,17 @@ DECISION 1: enough to answer? YES → answer now (cite mental-model ext_ids / me
 PHASE B — ask ONCE with a narrow question (optionally AQL-structured) targeting the named gaps
           (async handle → get_operation; default is synchronous).
 DECISION 2: enough now? YES → answer. NO → formulate the deeper question but ASK THE USER first.
+PHASE C — persist the results:
+  - Curated page: list_sessions / create_session → save_curated_page (section refs + payloads
+    from the ask result); mutate afterwards with add_curated_section / delete_curated_section,
+    update_session / delete_session.
+  - View: search_entities / get_entity_graph / find_paths → save_view with bare canonical ids.
+    Edges: "all" = induced subgraph of nodes[]; an explicit list of  or
+     (from/to accepted as aliases, so ask graph-section edges
+    drop straight in); omitted = hindsight skeleton edges only. Prefer contextual-graph-sourced
+    edges (detail="with_graph" / find_paths hops) — hindsight skeleton edges are co-occurrence
+    only and are auto-attached anyway. Then update_view / arrange_view (auto ELK: group-preserving,
+    non-overlapping) / group_view_nodes / delete_view; organize with the view-group tools.
 ```
 
 Rules: never call `ask` before Phase A; never call it twice without user approval; graph node selection happens in `search_entities`/`get_entity_graph`, not inside `query` text; `search_content` takes keywords (not NL questions — that is `ask_initial`'s job), and `ask_initial` output is a discovery probe, not a final answer.
@@ -5828,15 +5929,17 @@ Rules: never call `ask` before Phase A; never call it twice without user approva
 | `update_session` | `session_id` | Partial patch — `title` and/or `description` (empty string clears); status/scope changes are parked |
 | `delete_session` | `session_id`, `confirm: true` | Permanently deletes the workspace and cascades its steps/pages — rejected without `confirm: true` |
 | `save_curated_page` | `session_id`, `title`, `sections[]` | Save ask sections as a curated page; optional `description` shown in `list_context_artifacts kind=curated_page` |
+| `save_curated_page_from_view` | `view_id`, `formats[]` | Convert a saved view into curated-page sections (the "Save to..." equivalent). Create a new page with `session_id` + `title` (optional `description`), or append to an existing page with `page_id` (rstep:id) — graph replaces, tables/diagrams append |
 
 ### Views and view groups (local writes, sub-100ms)
 
 | Tool | Required args | Returns |
 |---|---|---|
-| `save_view` | `name`, `nodes[]` | Create a view from canonical graph refs; optional `description`, `diagram_type`, `group_id` (`vg:<uuid>` — omit to file under the default "Views WIP" group). Returns `view:<uuid>` |
+| `save_view` | `name`, `nodes[]` | Create a view from canonical graph refs; optional `description`, `diagram_type`, `group_id` (`vg:<uuid>` — omit to file under the default "Views WIP" group). `edges`: `"all"` = induced subgraph, an explicit list (`ref_id` exact edge, or `source_ref_id`/`target_ref_id` — `from`/`to` accepted as aliases), or omitted = hindsight skeleton edges only (auto-attached per included node pair). Prefer contextual-graph-sourced edges over hindsight skeleton. Returns `view:<uuid>` |
 | `update_view` | `view_id` | Patch a view — `name`, `description`, `diagram_type`, `group_id` (move between groups), or replacement `graph` |
 | `delete_view` | `view_id`, `confirm: true` | Permanently deletes one view and cascade-deletes its timeline snapshots — rejected without `confirm: true`; for whole groups use `delete_view_group` |
-| `arrange_view` | `view_id`, `mode` | Layout: `auto` (server ELK), `manual` positions, or `viewport` |
+| `arrange_view` | `view_id`, `mode` | Layout: `auto` (server ELK — preserves canvas group membership, non-overlapping boxes; tune `node_spacing`/`layer_spacing`), `manual` positions (entries accept optional `parent` = group node id to file a node under a canvas group; `replace=true` drops unlisted nodes' positions and parents), or `viewport` |
+| `group_view_nodes` | `view_id`, `node_ids[]` | Atomically create a canvas group (omit `group_id`, optional `label`), add nodes to an existing `group_id`, or ungroup via `remove_from` — enforces group membership invariants in one update |
 | `list_view_groups` | — | View groups in scope, ids as `vg:<uuid>`, with optional `description` per group |
 | `save_view_group` | `name` | Create a view group (optional `description`, like workspaces) — returns `vg:<uuid>` |
 | `update_view_group` | `group_id` | Rename a group and/or set its `description` (empty string clears); move *views* with `update_view group_id` instead |
@@ -5848,6 +5951,49 @@ Rules: never call `ask` before Phase A; never call it twice without user approva
 |---|---|---|
 | `health` | — | ``; use first to confirm reachability |
 | `list_documents` | — | Ingested documents, newest first, optional status filter |
+| `list_contexts_manage` | — | All contexts: id, description, generated_by, usage_count (documents referencing it), timestamps. System contexts (derived from doc_source_type) are read-only |
+| `save_context` | `description` | Create a context; `generated_by` is `user` (default) or `import` — `system` is reserved. Returns `` |
+| `update_context` | `id`, `description` | Patch a context's description; system contexts rejected |
+| `delete_context` | `id` | Delete a context; referencing documents become context-less (FK `ON DELETE SET NULL`); system contexts rejected |
+| `set_document_context` | `document_ids[]`, `context_id` | Attach a context to documents (sets the user context, separate from the system one); `context_id: null` detaches. Returns `` |
+| `list_entity_types_manage` | — | All entity types with id-pattern settings and architecture mappings. Typed relationships between types are listed via `list_entity_type_relations_manage` |
+| `save_entity_type` | `type_name` | Create an entity type; pattern fields validated when `uses_entity_id_pattern` is true. Typed relationships to other types are declared separately via `save_entity_type_relation`; returns `` |
+| `update_entity_type` | `id` | Patch an entity type (≥1 field); turning the pattern off clears pattern fields |
+| `delete_entity_type` | `id` | Delete an entity type; fails while entities still reference it |
+| `get_next_entity_id` | `type_id` | Next formatted entity id from the type's pattern (`ENT-001` style), or `null` if no pattern; `exclude_entity_id` skips an existing id when editing |
+| `list_entity_type_relations_manage` | — | All typed relations between entity types (from_type `-[edge]->` to_type, e.g. `a-sys -[exposes]-> a-int`) with cardinality and required flag |
+| `save_entity_type_relation` | `from_type_id`, `to_type_id`, `edge_type_id` | Create a typed relation between two entity types; `cardinality` is free text (default `many`); `required` marks relations every entity of the to-type must have |
+| `update_entity_type_relation` | `id` | Patch a type relation (cardinality and/or required only; from/to/edge are its identity) |
+| `delete_entity_type_relation` | `id` | Delete a type relation by numeric id |
+| `list_entity_relations_manage` | — | All instance-level relations (from_entity `-[edge]->` to_entity, e.g. `SYS-001 -[exposes]-> INT-003`) |
+| `save_entity_relation` | `from_ent_id`, `to_ent_id`, `edge_type_id` | Create an instance-level relation; both entities' types must match a declared type relation |
+| `delete_entity_relation` | `id` | Delete an instance relation |
+| `get_entity_relations` | `entity_id` | Relations of one entity, split into incoming/outgoing |
+| `list_entities_manage` | — | All entities with type name + aliases; optional `type_name`/`query` filters, `limit`/`offset` paging, returns `` |
+| `save_entity` | `type_name`, `name` | Create an entity by type **name**; `entity_id` is optional for patterned types (auto-allocated from the id pattern). `name` is the raw matched text only — for parent-scoped types the server composes `::`. When the type declares a required incoming relation, `related_entity_id` is **required** and accepts a numeric id, an entity_id string, or a name/alias (resolved server-side); the parent link is stored as an instance relation |
+| `save_entities` | `entities[]` | Batch create — same fields as `save_entity` per entry. **Not atomic**: each entry is attempted and reported individually (`` with per-item ok/error); patterned entries without `entity_id` get sequential auto-allocated ids |
+| `update_entity` | `id` | Patch an entity (≥1 field); id/name/alias changes re-run the uniqueness check (per parent scope for parent-scoped types); `entity_id` is immutable; `type_id` change is rejected for entities linked by a relation; `related_entity_id` re-points the parent link, `null` clears it |
+| `delete_entity` | `id` | Delete an entity |
+| `list_edge_types_manage` | — | All edge (relationship) types |
+| `save_edge_type` | `type_name`, `description` | Create an edge type; `type_name` must be a lowercase slug, unique; returns `` |
+| `update_edge_type` | `id` | Patch an edge type (≥1 field) |
+| `delete_edge_type` | `id` | Delete an edge type |
+| `entity_histogram` | `document_ids` | Value histogram across the lines of the given documents; each entry flagged `matched` when it exists as an entity name/alias. Token values + short context windows only, never full document text — use to find entity candidates, then `save_entity` |
+| `entity_tag_scan` | `document_ids`, optional `entity_ids[]` | Validate entity-tag changes: scans documents with the full catalog (name + id + aliases) and returns per-entity counts split into `tagMatches` (existing tags) vs `textMatches` (raw text), with a few sample matched texts. Counts only, never document text. STEP 3 of the refactor loop — see below |
+| `entity_candidates` | `document_ids` | LLM-proposed entity candidates (COST LLM). Builds the histogram, then one model call proposes a **markdown table** (`Value | Count | Type | Alias Of | Parent | Rationale`) returned as `candidates_markdown`, plus `type_relations`, `parent_options` (concrete existing entities per declared relation), `root_options` (attach-to choices per from-type), and `matched`. Human-in-the-loop: present the table, let the human accept/review/skip per group, pass the picked parent from `root_options` as `related_entity_id` to `save_entity`, pass the RAW matched text as `name`, and re-call after saves — accepted candidates flip to matched |
+| `list_changes` | — | Rows from the append-only **change log** (`change_log` table, newest first): `table`, `rowId`, `op` (`insert`/`update`/`delete`/`undo`), `before`/`after` row JSON, `actor` (`ui`/`mcp`/`sync`/`system`), `actorRef` (for `actor=mcp` this is the `mcp_tool_calls` id that caused the change), `batch`, `undoneBy`. Optional `limit` (1–500, default 100), `table`, `rowId`, `actor`, `batch` filters. Every write through the REST or MCP surface is recorded here. |
+| `undo_change` | `change_id` | Undo one change-log row: restores the before-image (deletes the row for an insert, re-inserts it for a delete, reverts the fields for an update), appends an `op="undo"` row, and marks the original `undoneBy`. The log is never rewritten. Refuses already-undone rows and undo rows. Use after a bad `save_entity`/`update_view`/etc. |
+
+### Entity refactoring (manage endpoint, local writes)
+
+A three-step loop for removing or collapsing entities across documents. Descriptions are self-documenting: each tool names its step and the expected post-condition.
+
+| Tool | Required args | Returns |
+|---|---|---|
+| `entity_refactor_preview` | `source_ids[]` | STEP 1 — impact analysis: affected documents, mental models, and relations with matched texts and per-row source entity ids. Keep the affected `document_ids` for step 3 |
+| `entity_refactor_remove` | `source_ids[]`, optional `delete_entities`, `confirm_models` | STEP 2 — strips the sources' tags from all documents (matched text kept), swaps document-tag junctions, optionally deletes the entities. Aborts with `MODEL_IMPACT` when models are affected and `confirm_models` is not `true`. Returns a per-document report (updated/failed rows, per-entity counts) |
+| `entity_refactor_replace` | `source_ids[]`, `target_entity_id`, optional `harvest_aliases` | STEP 2 — rewrites the sources' tags to the target (matched text preserved), swaps junctions, and with `harvest_aliases: true` copies source names/aliases/matched texts into the target's alias list so future scans re-detect them. Returns per-document report, coverage warnings, harvested aliases |
+| `entity_tag_scan` | `document_ids`, optional `entity_ids[]` | STEP 3 — validates the write: removed sources should show `tagMatches: 0` (text matches may remain when aliases were harvested); a replace target should show its new tag count |
 
 ### Local contextual graph (sub-100ms, no Hindsight call)
 
@@ -5887,7 +6033,7 @@ Rules: never call `ask` before Phase A; never call it twice without user approva
 
 | URI | Content |
 |---|---|
-| `architxt://workflow` | The required answer workflow: Phase A local gathering → Decision 1 → one targeted `ask` → Decision 2 → ask before deeper analysis |
+| `architxt://workflow` | The required answer workflow: Phase A local gathering → Decision 1 → one targeted `ask` → Decision 2 → ask before deeper analysis → Phase C persist (curated page via `save_curated_page`, view via `save_view` + `update_view`/`arrange_view`/`group_view_nodes`) |
 | `aql://grammar` | Compact reference for the Architxt Query Language used by `ask` |
 | `architxt://envelope` | UnifiedEnvelope schema — output shape of `ask` and mental models, and how evidence ids trace to source memories |
 | `architxt://mermaid` | Index of all per-diagram-type syntax resources |
@@ -6301,6 +6447,57 @@ architxt lowers this barrier by shipping a domain-aware architecture pipeline ra
 | Legacy Modernization | Model-Driven Legacy System Modernization at Scale | [2602.04341](https://arxiv.org/abs/2602.04341) | 2026 | Forward-looking |
 ---
 
+# MCP UI Assist
+URL: https://architxtlabs.com/mcp-server/mcp-ui-assist
+# MCP UI Assist
+
+When an external agent edits architxt over MCP, the UI shows that activity live. This page is the single reference for those signals — the same concepts apply on every page that uses them: Views, Entities, the entity detection dialog, Workspace (sessions, session items, curated-page tabs, and the Pages dropdown), Documents, and Contexts.
+
+## Activity pill (top bar)
+
+A small pill in the top bar shows MCP activity over a rolling 5-minute window. It appears when at least one tool call has been recorded and shows the call count; hover it for details. It is the fastest way to notice that an agent is connected and working.
+
+## Toasts
+
+Each external change raises a toast in the bottom corner, labelled by what happened:
+
+| Toast | Meaning |
+|---|---|
+| **added** (success) | A row was inserted (e.g. an entity or view created over MCP) |
+| **updated** (info) | An existing row was modified |
+| **removed** (warning) | A row was deleted |
+
+Toasts name the affected item (view, entity, group) when known. They come from the `change_log` table, joined to the MCP call trace — the UI polls both every 3 seconds.
+
+## Change glow (colour code)
+
+Rows, tabs, dropdown entries, and panes briefly outline when they change externally. The colour is the standard three-state code used everywhere:
+
+| Colour | Class | Meaning |
+|---|---|---|
+| 🟢 Green | `change-glow-added` | Item was **added** by an external (MCP) change |
+| 🟠 Orange | `change-glow-updated` | Item was **updated** externally |
+| 🔴 Red | `change-glow-removed` | Item was **removed** externally (e.g. a deleted view's tab turns red) |
+
+The glow appears within ~3 seconds of the change and lasts 5 seconds. It only ever marks **external** changes — your own edits (including your own Save) never glow. An empty result list resets the baseline silently rather than glowing.
+
+## Dirty dot and discard-confirm (Views tabs)
+
+On the Views page, a tab carrying unsaved local edits shows a **dirty dot**. Closing a dirty tab asks for confirmation before discarding those edits.
+
+## MCP assist slider (Views page)
+
+The **MCP assist** slider in the Views panel header (off by default) is the manual counterpart to this feedback: while an agent edits the same view over MCP, turn it on to suspend per-change auto-save — local edits are held unsaved (dirty dot + **Save** button to persist), and the open view refreshes live every 5 seconds so MCP-side changes appear on the canvas without clobbering your edits. See [Views overview](../views/overview#mcp-assist).
+
+## Correlating UI activity with agent calls
+
+Every MCP tool call is recorded in the [MCP call trace](../monitoring#mcp-call-trace) (`mtc_tool_calls`), and every external write lands in the [change log](../monitoring#change-log) with actor `mcp` and a `#mtc_id` linking back to the trace row. Callers can also attach a **session label** per request — the `x-session-id` header or `params._meta["architxt/session"]` — which is stored as `mtc_session` and filterable via `GET /api/v1/mcp/trace?session=<label>`. This is a conversation-correlation label, not a credential; authentication is separate (see below).
+
+## Authentication
+
+Set `ARCHITXT_API_KEY` to require `Authorization: Bearer <key>` on `/api/v1/*` and `/mcp*`. When unset (the default), auth is off for local development. `/health` always stays open.
+---
+
 # Monitoring
 URL: https://architxtlabs.com/monitoring
 # Monitoring
@@ -6333,7 +6530,7 @@ The **Services** table lists every external dependency architxt checks, plus the
 
 | Column | What it means |
 |---|---|
-| **Service** | Name of the service — `docling-serve`, `gotenberg`, `gitdiagram-serve`, or one row per registered Hindsight server. A status icon shows health at a glance. |
+| **Service** | Name of the service — `docling-serve`, `gotenberg`, `architxt-repo`, or one row per registered Hindsight server. A status icon shows health at a glance. |
 | **URL** | The configured endpoint for the service (blank for Hindsight servers, which are managed on the [Servers](./getting-started/servers) page). |
 | **Status** | A **healthy** / **down** badge. Each check runs with a 5-second timeout, so one unreachable service only marks its own row as down. |
 | **Detail** | Extra information — `ok` or `unreachable` for external services, the Hindsight version for healthy Hindsight servers, and the protocol plus response time for the self-check row. |
@@ -6360,6 +6557,7 @@ The live **MCP call trace** has its own page now — open **Monitoring → MCP C
 |---|---|
 | **When** | Timestamp with milliseconds; hover for a relative time ("3 minutes ago"). |
 | **Client** | The caller, taken from the `x-architxt-client` header. Calls without the header show `—` (hover explains "unattributed caller"). |
+| **Session** | The conversation label, if the caller sent the `x-session-id` header or `params._meta["architxt/session"]`. |
 | **Tool** | The MCP tool or method name. Repeated `get_operation` polls for the same operation are collapsed into one row with a ×N badge. |
 | **Question** | A short preview of the request (for example the Reflect question). |
 | **Params** | The call's parameters, excluding `question`/`query`, rendered as `key=value` pairs. |
@@ -6372,6 +6570,7 @@ Click the chevron at the end of a row to expand it and see the full JSON record 
 ### Filtering and collapsing
 
 - **Client filter** — a dropdown (shown when at least one caller has identified itself) narrows the trace to a single client; **all clients** clears the filter.
+- **Session filter** — `GET /api/v1/mcp/trace?session=<label>` narrows the trace to one conversation label.
 - **collapse polls** — a slider, enabled by default; turn it off to see every `get_operation` poll as its own row.
 
 The footer line summarizes the view: how many rows are shown versus raw calls, the number of calls in the last 24 hours, and the error count.
@@ -6380,10 +6579,27 @@ The footer line summarizes the view: how many rows are shown versus raw calls, t
 
 Click **Clear trace** (disabled when the trace is empty) to delete all recorded MCP call rows. A confirmation dialog shows how many rows will be deleted; the action cannot be undone. Clearing the trace removes history only — it does not affect servers, daemons, or queued work.
 
+## Change log
+
+Below the call trace, the **Change log** panel shows the append-only row-level history (`change_log` table) behind every write architxt accepts — whether it came from the UI, an MCP client, or the sync daemon. Every `save_*`/`update_*`/`delete_*` call on entities, entity relations, views, view groups, documents, and contexts appends one row with the op (`insert`/`update`/`delete`/`undo`), the full before/after row JSON, the actor (`ui`, `mcp`, `sync`, `system`), and for MCP writes the `mcp_tool_calls` id that caused it. Batch document operations (e.g. attaching a context to several documents via `set_document_context`) append one row per affected document. The log is capped (20k rows, oldest pruned first) and is never rewritten.
+
+| Column | What it means |
+|---|---|
+| **When** | Timestamp of the change. |
+| **Op** | `insert` / `update` / `delete` / `undo`, colour-coded. Rows already undone are dimmed and badged `undone`. |
+| **Table** | Source table — `entities`, `entity_relations`, `views`, `view_groups`, `documents`, `contexts`. |
+| **Row** | Primary key of the changed row. |
+| **Actor** | Who made the change; MCP rows show `#mtc_id` linking back to the call trace. |
+| **Batch** | Batch id for multi-row operations, `—` for single writes. |
+
+Click the chevron on a row to expand a **before → after field diff** (changed fields highlighted red→green). Click **Undo** on an undoable row to restore the before-state; a confirmation dialog explains what will be reverted, and the undo itself is appended to the log as an `op="undo"` row — the original stays, marked `undone by #id`.
+
+The same data is available over REST (`GET /api/v1/changes`, `GET /api/v1/changes/:id`, `POST /api/v1/changes/:id/undo`) and to MCP agents via the `list_changes` / `undo_change` manage tools.
+
 ## Where monitoring fits into architxt
 
 ```text
-   Monitoring  ──►  services (Hindsight, docling-serve, Gotenberg, gitdiagram-serve)
+   Monitoring  ──►  services (Hindsight, docling-serve, Gotenberg, architxt-repo)
       │
       ├──►  daemons (extract / Hindsight poll / graph sync)
       ├──►  queues (documents processing, pending MCP operations, Hindsight consolidation)

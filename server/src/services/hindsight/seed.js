@@ -109,11 +109,18 @@ export async function ensureDefaultHindsightServer(db) {
       logger.debug('Default Hindsight server already exists', { url: defaultUrl });
       serverId = existingServer.svr_id;
     } else {
+      // Fresh-install only: become the MCP default only when no server has
+      // claimed the default flag yet. Never touch existing rows — a user
+      // who set their own default keeps it.
+      const hasDefault = db.prepare('SELECT COUNT(*) AS c FROM servers WHERE svr_mcp_default = 1').get().c > 0;
+      const isMcpDefault = !hasDefault && Boolean(defaultBank);
       const createResult = createServer(db, {
         svr_name: 'Hindsight (auto)',
         svr_base_url: defaultUrl,
         svr_api_key: null,
         svr_api_version: null,
+        svr_mcp_default: isMcpDefault,
+        svr_mcp_default_bank: isMcpDefault ? defaultBank : null,
       });
 
       if (!createResult.success) {

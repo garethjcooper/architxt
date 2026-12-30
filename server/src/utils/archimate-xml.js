@@ -40,6 +40,7 @@ function makeIdGenerator(prefix) {
 const ELEMENT_LAYER = {
   // Business layer
   BusinessActor: 'business',
+  BusinessCapability: 'business',
   BusinessRole: 'business',
   BusinessCollaboration: 'business',
   BusinessInterface: 'business',
